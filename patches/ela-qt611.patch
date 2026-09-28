@@ -1,0 +1,687 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 09e6222..7d2f5e6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -11,18 +11,32 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+ 
+ #在这里配置QT路径 例如 D:/Qt/6.6.2/msvc2019_64 D:/Qt/5.15.2/msvc2019_64 /home/liniyous/Qt/5.15.2/gcc_64
+-SET(QT_SDK_DIR D:/Qt/5.15.2/msvc2019_64 CACHE PATH "QT SDK DIR" FORCE)
++# [patch] 去掉 FORCE，让命令行 -DQT_SDK_DIR=... 生效（原版 FORCE 会覆盖用户传的值）
++SET(QT_SDK_DIR "D:/Qt/5.15.2/msvc2019_64" CACHE PATH "QT SDK DIR")
++if (NOT QT_SDK_DIR AND CMAKE_PREFIX_PATH)
++    list(GET CMAKE_PREFIX_PATH 0 QT_SDK_DIR)
++endif()
+ message("在CMAKE中配置 QT_SDK_DIR 选项指定QT路径; 当前路径: ${QT_SDK_DIR}")
+-SET(CMAKE_INSTALL_PREFIX ${CMAKE_SOURCE_DIR}/Install/${QT_VERSION} CACHE PATH "Installation path" FORCE)
++# [patch] 原版用 FORCE 把安装前缀写死到源码树内，作为子模块/依赖使用时
++# 无法把产物装到指定位置。改为仅在用户未显式指定时才套用默认值。
++if (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
++    SET(CMAKE_INSTALL_PREFIX ${CMAKE_SOURCE_DIR}/Install/${QT_VERSION} CACHE PATH "Installation path" FORCE)
++endif()
+ 
+ list(APPEND CMAKE_PREFIX_PATH ${QT_SDK_DIR})
+ 
+ find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
+ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
+ 
++# [patch] 原版在 QT > 6.7.0 时直接 FATAL_ERROR，此处降级为警告以便在 6.11 上构建
+ if (${QT_VERSION} VERSION_GREATER 6.7.0 OR ${QT_VERSION} VERSION_LESS 5.12.0)
+-    message(FATAL_ERROR "你当前使用的QT版本不在维护范围内！可能出现编译失败或使用时崩溃问题，推荐QT版本为QT5.15.2 QT6.6.2 QT6.6.3！请知悉~")
+-    message(FATAL_ERROR "The QT version you are currently using is no longer under maintenance! There may be issues such as compilation failures or crashes during use. The recommended QT versions are QT5.15.2, QT6.6.2, and QT6.6.3! Please be advised")
++    message(WARNING "你当前使用的QT版本不在官方维护范围内！可能出现编译失败或使用时崩溃问题，推荐QT版本为QT5.15.2 QT6.6.2 QT6.6.3！请知悉~ [patch: 已降级为警告]")
++endif ()
++
++# [patch] Qt 6.10 起 private 模块必须显式 find_package，否则 WidgetsPrivate 目标不存在
++if (QT_VERSION VERSION_GREATER_EQUAL 6.10)
++    set(QT_NO_PRIVATE_MODULE_WARNING ON)
++    find_package(Qt6 REQUIRED COMPONENTS WidgetsPrivate)
+ endif ()
+ 
+ if (${QT_VERSION} VERSION_GREATER_EQUAL 6.5.3 AND ${QT_VERSION} VERSION_LESS_EQUAL 6.6.1)
+@@ -37,7 +51,12 @@ if (NOT WIN32)
+ endif ()
+ 
+ add_subdirectory(ElaWidgetTools)
+-add_subdirectory(ElaWidgetToolsExample)
++# [patch] 示例程序改为可选，默认 ON 保持上游行为；
++# 集成到实际工程时置 OFF 可省掉一个约 19MB 的示例可执行文件
++option(ELAWIDGETTOOLS_BUILD_EXAMPLE "Build ElaWidgetToolsExample" ON)
++if (ELAWIDGETTOOLS_BUILD_EXAMPLE)
++    add_subdirectory(ElaWidgetToolsExample)
++endif()
+ 
+ if (${QT_VERSION} VERSION_LESS 6.1.0)
+     set(BUNDLE_ID_OPTION MACOSX_BUNDLE_GUI_IDENTIFIER com.example.ElaWidgetTools)
+diff --git a/ElaWidgetTools/Development/ElaActionCommanderViewStyle.cpp b/ElaWidgetTools/Development/ElaActionCommanderViewStyle.cpp
+index f3fb510..0a7bc82 100644
+--- a/ElaWidgetTools/Development/ElaActionCommanderViewStyle.cpp
++++ b/ElaWidgetTools/Development/ElaActionCommanderViewStyle.cpp
+@@ -79,7 +79,7 @@ void ElaActionCommanderViewStyle::drawPrimitive(PrimitiveElement element, const
+                 iconFont.setPixelSize(eApp->getFontPixelSize() + 4);
+                 painter->setFont(iconFont);
+                 painter->setPen(ElaThemeColor(_themeMode, BasicText));
+-                painter->drawText(indicatorRect, Qt::AlignVCenter | Qt::AlignRight, vopt->state.testFlag(QStyle::State_Open) ? QChar(ElaIconType::AngleDown) : QChar(ElaIconType::AngleRight));
++                painter->drawText(indicatorRect, Qt::AlignVCenter | Qt::AlignRight, vopt->state.testFlag(QStyle::State_Open) ? elaIconChar(ElaIconType::AngleDown) : elaIconChar(ElaIconType::AngleRight));
+                 painter->restore();
+             }
+         }
+@@ -196,7 +196,7 @@ void ElaActionCommanderViewStyle::drawControl(ControlElement element, const QSty
+                     iconFont.setPixelSize(checkRect.width() * 0.85);
+                     painter->setFont(iconFont);
+                     painter->setPen(ElaThemeColor(ElaThemeType::Dark, BasicText));
+-                    painter->drawText(checkRect, Qt::AlignCenter, QChar(ElaIconType::Check));
++                    painter->drawText(checkRect, Qt::AlignCenter, elaIconChar(ElaIconType::Check));
+                 }
+                 else if (vopt->checkState == Qt::PartiallyChecked)
+                 {
+@@ -239,7 +239,7 @@ void ElaActionCommanderViewStyle::drawControl(ControlElement element, const QSty
+                     iconFont.setPixelSize(fontPixelSize - 1);
+                     painter->setFont(iconFont);
+                     painter->setPen(Qt::black);
+-                    painter->drawText(textRect.x() - 5, textRect.y(), textRect.width(), textRect.height(), Qt::AlignVCenter | Qt::AlignLeft, QChar(ElaIconType::Check));
++                    painter->drawText(textRect.x() - 5, textRect.y(), textRect.width(), textRect.height(), Qt::AlignVCenter | Qt::AlignLeft, elaIconChar(ElaIconType::Check));
+                     break;
+                 }
+                 case ElaMessageBarType::Information:
+@@ -277,7 +277,7 @@ void ElaActionCommanderViewStyle::drawControl(ControlElement element, const QSty
+                     iconFont.setPixelSize(fontPixelSize);
+                     painter->setFont(iconFont);
+                     painter->setPen(Qt::white);
+-                    painter->drawText(textRect.x() - 5, textRect.y(), textRect.width(), textRect.height(), Qt::AlignVCenter | Qt::AlignLeft, QChar(ElaIconType::Xmark));
++                    painter->drawText(textRect.x() - 5, textRect.y(), textRect.width(), textRect.height(), Qt::AlignVCenter | Qt::AlignLeft, elaIconChar(ElaIconType::Xmark));
+                     break;
+                 }
+                 default:
+diff --git a/ElaWidgetTools/Development/ElaBreadcrumbBarDelegate.cpp b/ElaWidgetTools/Development/ElaBreadcrumbBarDelegate.cpp
+index 4a07ac3..3a1d3c4 100644
+--- a/ElaWidgetTools/Development/ElaBreadcrumbBarDelegate.cpp
++++ b/ElaWidgetTools/Development/ElaBreadcrumbBarDelegate.cpp
+@@ -51,7 +51,7 @@ void ElaBreadcrumbBarDelegate::paint(QPainter* painter, const QStyleOptionViewIt
+         iconFont.setPixelSize(painter->font().pixelSize() * 0.785);
+         painter->setFont(iconFont);
+         itemRect.setX(itemRect.x() - itemRect.width() * 0.36);
+-        painter->drawText(itemRect, Qt::AlignCenter, QChar(ElaIconType::AngleRight));
++        painter->drawText(itemRect, Qt::AlignCenter, elaIconChar(ElaIconType::AngleRight));
+     }
+     painter->restore();
+ }
+diff --git a/ElaWidgetTools/Development/ElaCheckBoxStyle.cpp b/ElaWidgetTools/Development/ElaCheckBoxStyle.cpp
+index d1a73db..fc3805d 100644
+--- a/ElaWidgetTools/Development/ElaCheckBoxStyle.cpp
++++ b/ElaWidgetTools/Development/ElaCheckBoxStyle.cpp
+@@ -82,7 +82,7 @@ void ElaCheckBoxStyle::drawControl(ControlElement element, const QStyleOption* o
+                 QFont iconFont = QFont("ElaAwesome");
+                 iconFont.setPixelSize(_pCheckIndicatorWidth * 0.75);
+                 painter->setFont(iconFont);
+-                painter->drawText(checkRect, Qt::AlignCenter, QChar(ElaIconType::Check));
++                painter->drawText(checkRect, Qt::AlignCenter, elaIconChar(ElaIconType::Check));
+                 painter->restore();
+             }
+             else if (bopt->state.testFlag(QStyle::State_NoChange))
+diff --git a/ElaWidgetTools/Development/ElaComboBoxStyle.cpp b/ElaWidgetTools/Development/ElaComboBoxStyle.cpp
+index c01848c..6a41f8b 100644
+--- a/ElaWidgetTools/Development/ElaComboBoxStyle.cpp
++++ b/ElaWidgetTools/Development/ElaComboBoxStyle.cpp
+@@ -181,7 +181,7 @@ void ElaComboBoxStyle::drawComplexControl(ComplexControl control, const QStyleOp
+                 painter->translate(expandIconRect.x() + (qreal)expandIconRect.width() / 2, expandIconRect.y() + (qreal)expandIconRect.height() / 2);
+                 painter->rotate(_pExpandIconRotate);
+                 painter->translate(-expandIconRect.x() - (qreal)expandIconRect.width() / 2, -expandIconRect.y() - (qreal)expandIconRect.height() / 2);
+-                painter->drawText(expandIconRect, Qt::AlignCenter, QChar(ElaIconType::AngleDown));
++                painter->drawText(expandIconRect, Qt::AlignCenter, elaIconChar(ElaIconType::AngleDown));
+                 painter->restore();
+             }
+         }
+diff --git a/ElaWidgetTools/Development/ElaDrawerHeader.cpp b/ElaWidgetTools/Development/ElaDrawerHeader.cpp
+index e648934..5bbac3d 100644
+--- a/ElaWidgetTools/Development/ElaDrawerHeader.cpp
++++ b/ElaWidgetTools/Development/ElaDrawerHeader.cpp
+@@ -143,7 +143,7 @@ void ElaDrawerHeader::paintEvent(QPaintEvent* event)
+     painter.translate(expandIconRect.x() + (qreal)expandIconRect.width() / 2 - 2, expandIconRect.y() + (qreal)expandIconRect.height() / 2);
+     painter.rotate(_pExpandIconRotate);
+     painter.translate(-expandIconRect.x() - (qreal)expandIconRect.width() / 2 + 2, -expandIconRect.y() - (qreal)expandIconRect.height() / 2);
+-    painter.drawText(expandIconRect, Qt::AlignVCenter, QChar(ElaIconType::AngleDown));
++    painter.drawText(expandIconRect, Qt::AlignVCenter, elaIconChar(ElaIconType::AngleDown));
+ 
+     painter.restore();
+ }
+diff --git a/ElaWidgetTools/Development/ElaFooterDelegate.cpp b/ElaWidgetTools/Development/ElaFooterDelegate.cpp
+index 1a26295..c0cde96 100644
+--- a/ElaWidgetTools/Development/ElaFooterDelegate.cpp
++++ b/ElaWidgetTools/Development/ElaFooterDelegate.cpp
+@@ -176,7 +176,7 @@ void ElaFooterDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
+         QFont iconFont = QFont("ElaAwesome");
+         iconFont.setPixelSize(fontPixelSize + 4);
+         painter->setFont(iconFont);
+-        painter->drawText(QRect(itemRect.x(), itemRect.y(), _iconAreaWidth, itemRect.height()), Qt::AlignCenter, QChar(node->getAwesome()));
++        painter->drawText(QRect(itemRect.x(), itemRect.y(), _iconAreaWidth, itemRect.height()), Qt::AlignCenter, elaIconChar(node->getAwesome()));
+         painter->restore();
+     }
+ 
+diff --git a/ElaWidgetTools/Development/ElaMenuBarStyle.cpp b/ElaWidgetTools/Development/ElaMenuBarStyle.cpp
+index c09707d..fc02178 100644
+--- a/ElaWidgetTools/Development/ElaMenuBarStyle.cpp
++++ b/ElaWidgetTools/Development/ElaMenuBarStyle.cpp
+@@ -56,7 +56,7 @@ void ElaMenuBarStyle::drawControl(ControlElement element, const QStyleOption* op
+             QFont iconFont = QFont("ElaAwesome");
+             iconFont.setPixelSize(eApp->getFontPixelSize() + 5);
+             painter->setFont(iconFont);
+-            painter->drawText(topt->rect, Qt::AlignCenter, QChar(ElaIconType::AngleRight));
++            painter->drawText(topt->rect, Qt::AlignCenter, elaIconChar(ElaIconType::AngleRight));
+             painter->restore();
+         }
+         return;
+diff --git a/ElaWidgetTools/Development/ElaMenuStyle.cpp b/ElaWidgetTools/Development/ElaMenuStyle.cpp
+index be76786..39db121 100644
+--- a/ElaWidgetTools/Development/ElaMenuStyle.cpp
++++ b/ElaWidgetTools/Development/ElaMenuStyle.cpp
+@@ -98,7 +98,7 @@ void ElaMenuStyle::drawControl(ControlElement element, const QStyleOption* optio
+                     QFont iconFont = QFont("ElaAwesome");
+                     iconFont.setPixelSize(_pMenuItemHeight * 0.57);
+                     painter->setFont(iconFont);
+-                    painter->drawText(QRectF(menuRect.x() + contentPadding, menuRect.y(), _iconWidth, menuRect.height()), Qt::AlignCenter, mopt->checked ? QChar(ElaIconType::Check) : QChar(ElaIconType::None));
++                    painter->drawText(QRectF(menuRect.x() + contentPadding, menuRect.y(), _iconWidth, menuRect.height()), Qt::AlignCenter, mopt->checked ? elaIconChar(ElaIconType::Check) : elaIconChar(ElaIconType::None));
+                     painter->restore();
+                 }
+                 else
+@@ -154,7 +154,7 @@ void ElaMenuStyle::drawControl(ControlElement element, const QStyleOption* optio
+                     QFont iconFont = QFont("ElaAwesome");
+                     iconFont.setPixelSize(eApp->getFontPixelSize() + 5);
+                     painter->setFont(iconFont);
+-                    painter->drawText(QRect(menuRect.right() - 25, menuRect.y(), 25, menuRect.height()), Qt::AlignVCenter, QChar(ElaIconType::AngleRight));
++                    painter->drawText(QRect(menuRect.right() - 25, menuRect.y(), 25, menuRect.height()), Qt::AlignVCenter, elaIconChar(ElaIconType::AngleRight));
+                     painter->restore();
+                 }
+                 painter->restore();
+diff --git a/ElaWidgetTools/Development/ElaNavigationStyle.cpp b/ElaWidgetTools/Development/ElaNavigationStyle.cpp
+index 8e8775d..1cfa911 100644
+--- a/ElaWidgetTools/Development/ElaNavigationStyle.cpp
++++ b/ElaWidgetTools/Development/ElaNavigationStyle.cpp
+@@ -208,7 +208,7 @@ void ElaNavigationStyle::drawControl(ControlElement element, const QStyleOption*
+                 QFont iconFont = QFont("ElaAwesome");
+                 iconFont.setPixelSize(fontPixelSize + 4);
+                 painter->setFont(iconFont);
+-                painter->drawText(QRect(itemRect.x(), itemRect.y(), _iconAreaWidth, itemRect.height()), Qt::AlignCenter, QChar(node->getAwesome()));
++                painter->drawText(QRect(itemRect.x(), itemRect.y(), _iconAreaWidth, itemRect.height()), Qt::AlignCenter, elaIconChar(node->getAwesome()));
+                 painter->restore();
+             }
+ 
+@@ -268,7 +268,7 @@ void ElaNavigationStyle::drawControl(ControlElement element, const QStyleOption*
+                             }
+                         }
+                         painter->translate(-expandIconRect.x() - (qreal)expandIconRect.width() / 2 + 1, -expandIconRect.y() - (qreal)expandIconRect.height() / 2);
+-                        painter->drawText(expandIconRect, Qt::AlignVCenter, QChar(ElaIconType::AngleDown));
++                        painter->drawText(expandIconRect, Qt::AlignVCenter, elaIconChar(ElaIconType::AngleDown));
+                         painter->restore();
+                     }
+                     if (node->getIsChildHasKeyPoints())
+diff --git a/ElaWidgetTools/Development/ElaRibbonBarDelegate.cpp b/ElaWidgetTools/Development/ElaRibbonBarDelegate.cpp
+index 8b9ac7f..274c1d6 100644
+--- a/ElaWidgetTools/Development/ElaRibbonBarDelegate.cpp
++++ b/ElaWidgetTools/Development/ElaRibbonBarDelegate.cpp
+@@ -122,7 +122,7 @@ void ElaRibbonBarDelegate::paint(QPainter* painter, const QStyleOptionViewItem&
+             QFont iconFont = QFont("ElaAwesome");
+             iconFont.setPixelSize(fontPixelSize + 4);
+             painter->setFont(iconFont);
+-            painter->drawText(itemRect.adjusted(0, 0, -6, 0), Qt::AlignVCenter | Qt::AlignRight, QChar(ElaIconType::AngleDown));
++            painter->drawText(itemRect.adjusted(0, 0, -6, 0), Qt::AlignVCenter | Qt::AlignRight, elaIconChar(ElaIconType::AngleDown));
+             painter->restore();
+         }
+     }
+diff --git a/ElaWidgetTools/Development/ElaRibbonBarModel.cpp b/ElaWidgetTools/Development/ElaRibbonBarModel.cpp
+index ab736bb..122d9c2 100644
+--- a/ElaWidgetTools/Development/ElaRibbonBarModel.cpp
++++ b/ElaWidgetTools/Development/ElaRibbonBarModel.cpp
+@@ -26,7 +26,7 @@ QAction* ElaRibbonBarModel::addRibbonAction(const QString& actionName, ElaIconTy
+ {
+     auto action = new QAction(actionName, this);
+     beginResetModel();
+-    action->setProperty("ElaRibbonIcon", QChar(icon));
++    action->setProperty("ElaRibbonIcon", elaIconChar(icon));
+     _ribbonDataList[0].ribbonDataList.append(action);
+     endResetModel();
+     return action;
+@@ -72,7 +72,7 @@ QAction* ElaRibbonBarModel::addRibbonAction(const QString& groupName, const QStr
+ {
+     auto action = new QAction(actionName, this);
+     action->setProperty("ElaRibbonGroupName", groupName);
+-    action->setProperty("ElaRibbonIcon", QChar(icon));
++    action->setProperty("ElaRibbonIcon", elaIconChar(icon));
+     // 查找指定Group
+     beginResetModel();
+     bool isFindGroup = false;
+diff --git a/ElaWidgetTools/Development/ElaRollerPickerContainer.cpp b/ElaWidgetTools/Development/ElaRollerPickerContainer.cpp
+index 281b301..c2a0321 100644
+--- a/ElaWidgetTools/Development/ElaRollerPickerContainer.cpp
++++ b/ElaWidgetTools/Development/ElaRollerPickerContainer.cpp
+@@ -166,9 +166,9 @@ void ElaRollerPickerContainer::paintEvent(QPaintEvent* event)
+         painter.setFont(iconFont);
+         painter.setPen(ElaThemeColor(_themeMode, BasicText));
+         // 确定
+-        painter.drawText(_overButtonRect, Qt::AlignCenter, QChar(ElaIconType::Check));
++        painter.drawText(_overButtonRect, Qt::AlignCenter, elaIconChar(ElaIconType::Check));
+         // 取消
+-        painter.drawText(_cancelButtonRect, Qt::AlignCenter, QChar(ElaIconType::Xmark));
++        painter.drawText(_cancelButtonRect, Qt::AlignCenter, elaIconChar(ElaIconType::Xmark));
+     }
+     painter.restore();
+ }
+diff --git a/ElaWidgetTools/Development/ElaSpinBoxStyle.cpp b/ElaWidgetTools/Development/ElaSpinBoxStyle.cpp
+index 954f71c..01841a9 100644
+--- a/ElaWidgetTools/Development/ElaSpinBoxStyle.cpp
++++ b/ElaWidgetTools/Development/ElaSpinBoxStyle.cpp
+@@ -111,9 +111,9 @@ void ElaSpinBoxStyle::drawComplexControl(ComplexControl control, const QStyleOpt
+         iconFont.setPixelSize(eApp->getFontPixelSize() + 4);
+         painter->setFont(iconFont);
+         painter->setPen(isEnable ? ElaThemeColor(_themeMode, BasicText) : ElaThemeColor(_themeMode, BasicTextDisable));
+-        painter->drawText(addLineRect, Qt::AlignCenter, _pButtonMode == ElaSpinBoxType::PMSide ? QChar(ElaIconType::Plus) : QChar(ElaIconType::AngleUp));
++        painter->drawText(addLineRect, Qt::AlignCenter, _pButtonMode == ElaSpinBoxType::PMSide ? elaIconChar(ElaIconType::Plus) : elaIconChar(ElaIconType::AngleUp));
+         //减小图标
+-        painter->drawText(subLineRect, Qt::AlignCenter, _pButtonMode == ElaSpinBoxType::PMSide ? QChar(ElaIconType::Minus) : QChar(ElaIconType::AngleDown));
++        painter->drawText(subLineRect, Qt::AlignCenter, _pButtonMode == ElaSpinBoxType::PMSide ? elaIconChar(ElaIconType::Minus) : elaIconChar(ElaIconType::AngleDown));
+         painter->restore();
+         return;
+     }
+diff --git a/ElaWidgetTools/Development/ElaSuggestDelegate.cpp b/ElaWidgetTools/Development/ElaSuggestDelegate.cpp
+index e0f67a0..7096dbd 100644
+--- a/ElaWidgetTools/Development/ElaSuggestDelegate.cpp
++++ b/ElaWidgetTools/Development/ElaSuggestDelegate.cpp
+@@ -69,7 +69,7 @@ void ElaSuggestDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
+         QFont iconFont = QFont("ElaAwesome");
+         iconFont.setPixelSize(eApp->getFontPixelSize() + 4);
+         painter->setFont(iconFont);
+-        painter->drawText(option.rect.x() + 11, option.rect.y() + 26, QChar(suggest->getElaIcon()));
++        painter->drawText(option.rect.x() + 11, option.rect.y() + 26, elaIconChar(suggest->getElaIcon()));
+     }
+     painter->restore();
+ }
+diff --git a/ElaWidgetTools/Development/ElaTabBarStyle.cpp b/ElaWidgetTools/Development/ElaTabBarStyle.cpp
+index 70bd41c..ab5d9a6 100644
+--- a/ElaWidgetTools/Development/ElaTabBarStyle.cpp
++++ b/ElaWidgetTools/Development/ElaTabBarStyle.cpp
+@@ -61,7 +61,7 @@ void ElaTabBarStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption* opt,
+         iconFont.setPixelSize(eApp->getFontPixelSize() + 3);
+         p->setFont(iconFont);
+         p->setPen(ElaThemeColor(_themeMode, BasicText));
+-        p->drawText(opt->rect, Qt::AlignCenter, QChar(ElaIconType::Xmark));
++        p->drawText(opt->rect, Qt::AlignCenter, elaIconChar(ElaIconType::Xmark));
+         p->restore();
+         return;
+     }
+diff --git a/ElaWidgetTools/Development/ElaToolBarStyle.cpp b/ElaWidgetTools/Development/ElaToolBarStyle.cpp
+index b6191cc..be9d7ac 100644
+--- a/ElaWidgetTools/Development/ElaToolBarStyle.cpp
++++ b/ElaWidgetTools/Development/ElaToolBarStyle.cpp
+@@ -114,7 +114,7 @@ void ElaToolBarStyle::drawControl(ControlElement element, const QStyleOption* op
+                 QFont iconFont = QFont("ElaAwesome");
+                 iconFont.setPixelSize(eApp->getFontPixelSize() + 5);
+                 painter->setFont(iconFont);
+-                painter->drawText(bopt->rect, Qt::AlignCenter, QChar(ElaIconType::AngleRight));
++                painter->drawText(bopt->rect, Qt::AlignCenter, elaIconChar(ElaIconType::AngleRight));
+             }
+             else
+             {
+diff --git a/ElaWidgetTools/Development/ElaToolButtonStyle.cpp b/ElaWidgetTools/Development/ElaToolButtonStyle.cpp
+index 6179c63..e0e9aa8 100644
+--- a/ElaWidgetTools/Development/ElaToolButtonStyle.cpp
++++ b/ElaWidgetTools/Development/ElaToolButtonStyle.cpp
+@@ -167,13 +167,13 @@ void ElaToolButtonStyle::_drawIndicator(QPainter* painter, const QStyleOptionToo
+         QFont iconFont = QFont("ElaAwesome");
+         iconFont.setPixelSize(0.75 * std::min(iconSize.width(), iconSize.height()));
+         painter->setFont(iconFont);
+-        int indicatorWidth = painter->fontMetrics().horizontalAdvance(QChar(ElaIconType::AngleDown));
++        int indicatorWidth = painter->fontMetrics().horizontalAdvance(elaIconChar(ElaIconType::AngleDown));
+         QRect expandIconRect(toolButtonRect.right() - _contentMargin - indicatorWidth, toolButtonRect.y() + 1, indicatorWidth, toolButtonRect.height());
+         painter->setPen(ElaThemeColor(_themeMode, BasicText));
+         painter->translate(expandIconRect.center().x(), expandIconRect.y() + (qreal)expandIconRect.height() / 2);
+         painter->rotate(_pExpandIconRotate);
+         painter->translate(-expandIconRect.center().x() - 1, -expandIconRect.y() - (qreal)expandIconRect.height() / 2);
+-        painter->drawText(expandIconRect, Qt::AlignCenter, QChar(ElaIconType::AngleDown));
++        painter->drawText(expandIconRect, Qt::AlignCenter, elaIconChar(ElaIconType::AngleDown));
+         painter->restore();
+     }
+ }
+@@ -353,7 +353,7 @@ qreal ElaToolButtonStyle::_calculateExpandIndicatorWidth(const QStyleOptionToolB
+     QFont iconFont = QFont("ElaAwesome");
+     iconFont.setPixelSize(0.75 * std::min(iconSize.width(), iconSize.height()));
+     painter->setFont(iconFont);
+-    int indicatorWidth = painter->fontMetrics().horizontalAdvance(QChar(ElaIconType::AngleDown));
++    int indicatorWidth = painter->fontMetrics().horizontalAdvance(elaIconChar(ElaIconType::AngleDown));
+     painter->restore();
+     return indicatorWidth;
+ }
+diff --git a/ElaWidgetTools/Development/ElaTreeViewStyle.cpp b/ElaWidgetTools/Development/ElaTreeViewStyle.cpp
+index 362a1ff..130faa3 100644
+--- a/ElaWidgetTools/Development/ElaTreeViewStyle.cpp
++++ b/ElaWidgetTools/Development/ElaTreeViewStyle.cpp
+@@ -77,7 +77,7 @@ void ElaTreeViewStyle::drawPrimitive(PrimitiveElement element, const QStyleOptio
+                 iconFont.setPixelSize(eApp->getFontPixelSize() + 4);
+                 painter->setFont(iconFont);
+                 painter->setPen(ElaThemeColor(_themeMode, BasicText));
+-                painter->drawText(indicatorRect, Qt::AlignVCenter | Qt::AlignRight, vopt->state.testFlag(QStyle::State_Open) ? QChar(ElaIconType::AngleDown) : QChar(ElaIconType::AngleRight));
++                painter->drawText(indicatorRect, Qt::AlignVCenter | Qt::AlignRight, vopt->state.testFlag(QStyle::State_Open) ? elaIconChar(ElaIconType::AngleDown) : elaIconChar(ElaIconType::AngleRight));
+                 painter->restore();
+             }
+         }
+@@ -194,7 +194,7 @@ void ElaTreeViewStyle::drawControl(ControlElement element, const QStyleOption* o
+                     iconFont.setPixelSize(checkRect.width() * 0.85);
+                     painter->setFont(iconFont);
+                     painter->setPen(ElaThemeColor(ElaThemeType::Dark, BasicText));
+-                    painter->drawText(checkRect, Qt::AlignCenter, QChar(ElaIconType::Check));
++                    painter->drawText(checkRect, Qt::AlignCenter, elaIconChar(ElaIconType::Check));
+                 }
+                 else if (vopt->checkState == Qt::PartiallyChecked)
+                 {
+diff --git a/ElaWidgetTools/ElaAcrylicUrlCard.cpp b/ElaWidgetTools/ElaAcrylicUrlCard.cpp
+index cce478f..b66aa81 100644
+--- a/ElaWidgetTools/ElaAcrylicUrlCard.cpp
++++ b/ElaWidgetTools/ElaAcrylicUrlCard.cpp
+@@ -125,6 +125,6 @@ void ElaAcrylicUrlCard::paintEvent(QPaintEvent* event)
+     iconFont.setPixelSize(eApp->getFontPixelSize());
+     painter.setFont(iconFont);
+     painter.setPen(ElaThemeColor(d->_themeMode, BasicText));
+-    painter.drawText(width - 1.5 * iconFont.pixelSize(), height() - iconFont.pixelSize(), QChar(ElaIconType::UpRightFromSquare));
++    painter.drawText(width - 1.5 * iconFont.pixelSize(), height() - iconFont.pixelSize(), elaIconChar(ElaIconType::UpRightFromSquare));
+     painter.restore();
+ }
+diff --git a/ElaWidgetTools/ElaCalendarPicker.cpp b/ElaWidgetTools/ElaCalendarPicker.cpp
+index 84e6fe8..2b38288 100644
+--- a/ElaWidgetTools/ElaCalendarPicker.cpp
++++ b/ElaWidgetTools/ElaCalendarPicker.cpp
+@@ -78,6 +78,6 @@ void ElaCalendarPicker::paintEvent(QPaintEvent* event)
+     QFont iconFont = QFont("ElaAwesome");
+     iconFont.setPixelSize(eApp->getFontPixelSize() + 4);
+     painter.setFont(iconFont);
+-    painter.drawText(QRect(baseRect.right() - 25, 0, 15, height()), Qt::AlignVCenter | Qt::AlignRight, QChar(ElaIconType::CalendarRange));
++    painter.drawText(QRect(baseRect.right() - 25, 0, 15, height()), Qt::AlignVCenter | Qt::AlignRight, elaIconChar(ElaIconType::CalendarRange));
+     painter.restore();
+ }
+diff --git a/ElaWidgetTools/ElaIcon.cpp b/ElaWidgetTools/ElaIcon.cpp
+index f880c43..0c18f01 100644
+--- a/ElaWidgetTools/ElaIcon.cpp
++++ b/ElaWidgetTools/ElaIcon.cpp
+@@ -24,7 +24,7 @@ QIcon ElaIcon::getElaIcon(ElaIconType::IconName awesome)
+     // painter.setBrush(QColor("#1570A5"));
+     iconFont.setPixelSize(eApp->getFontPixelSize() + 12);
+     painter.setFont(iconFont);
+-    painter.drawText(pix.rect(), Qt::AlignCenter, QChar(awesome));
++    painter.drawText(pix.rect(), Qt::AlignCenter, elaIconChar(awesome));
+     painter.end();
+     return QIcon(pix);
+ }
+@@ -41,7 +41,7 @@ QIcon ElaIcon::getElaIcon(ElaIconType::IconName awesome, QColor iconColor)
+     // painter.setBrush(QColor("#1570A5"));
+     iconFont.setPixelSize(eApp->getFontPixelSize() + 12);
+     painter.setFont(iconFont);
+-    painter.drawText(pix.rect(), Qt::AlignCenter, QChar(awesome));
++    painter.drawText(pix.rect(), Qt::AlignCenter, elaIconChar(awesome));
+     painter.end();
+     return QIcon(pix);
+ }
+@@ -57,7 +57,7 @@ QIcon ElaIcon::getElaIcon(ElaIconType::IconName awesome, int pixelSize)
+     iconFont.setPixelSize(pixelSize);
+     painter.setFont(iconFont);
+     // 画图形字体
+-    painter.drawText(pix.rect(), Qt::AlignCenter, QChar(awesome));
++    painter.drawText(pix.rect(), Qt::AlignCenter, elaIconChar(awesome));
+     painter.end();
+     return QIcon(pix);
+ }
+@@ -74,7 +74,7 @@ QIcon ElaIcon::getElaIcon(ElaIconType::IconName awesome, int pixelSize, QColor i
+     iconFont.setPixelSize(pixelSize);
+     painter.setFont(iconFont);
+     // 画图形字体
+-    painter.drawText(pix.rect(), Qt::AlignCenter, QChar(awesome));
++    painter.drawText(pix.rect(), Qt::AlignCenter, elaIconChar(awesome));
+     painter.end();
+     return QIcon(pix);
+ }
+@@ -90,7 +90,7 @@ QIcon ElaIcon::getElaIcon(ElaIconType::IconName awesome, int pixelSize, int fixe
+     iconFont.setPixelSize(pixelSize);
+     painter.setFont(iconFont);
+     // 画图形字体
+-    painter.drawText(pix.rect(), Qt::AlignCenter, QChar(awesome));
++    painter.drawText(pix.rect(), Qt::AlignCenter, elaIconChar(awesome));
+     painter.end();
+     return QIcon(pix);
+ }
+@@ -107,7 +107,7 @@ QIcon ElaIcon::getElaIcon(ElaIconType::IconName awesome, int pixelSize, int fixe
+     iconFont.setPixelSize(pixelSize);
+     painter.setFont(iconFont);
+     // 画图形字体
+-    painter.drawText(pix.rect(), Qt::AlignCenter, QChar(awesome));
++    painter.drawText(pix.rect(), Qt::AlignCenter, elaIconChar(awesome));
+     painter.end();
+     return QIcon(pix);
+ }
+diff --git a/ElaWidgetTools/ElaIconButton.cpp b/ElaWidgetTools/ElaIconButton.cpp
+index 92cbc82..f102539 100644
+--- a/ElaWidgetTools/ElaIconButton.cpp
++++ b/ElaWidgetTools/ElaIconButton.cpp
+@@ -63,7 +63,7 @@ ElaIconButton::ElaIconButton(ElaIconType::IconName awesome, QWidget* parent)
+     iconFont.setPixelSize(eApp->getFontPixelSize() + 2);
+     this->setFont(iconFont);
+     d->_pAwesome = awesome;
+-    this->setText(QChar(awesome));
++    this->setText(elaIconChar(awesome));
+     connect(this, &ElaIconButton::pIsSelectedChanged, this, [=]() {
+         update();
+     });
+@@ -92,7 +92,7 @@ ElaIconButton::ElaIconButton(ElaIconType::IconName awesome, int pixelSize, QWidg
+     iconFont.setPixelSize(pixelSize);
+     this->setFont(iconFont);
+     d->_pAwesome = awesome;
+-    this->setText(QChar(awesome));
++    this->setText(elaIconChar(awesome));
+     connect(this, &ElaIconButton::pIsSelectedChanged, this, [=]() {
+         update();
+     });
+@@ -121,7 +121,7 @@ ElaIconButton::ElaIconButton(ElaIconType::IconName awesome, int pixelSize, int f
+     iconFont.setPixelSize(pixelSize);
+     this->setFont(iconFont);
+     d->_pAwesome = awesome;
+-    this->setText(QChar(awesome));
++    this->setText(elaIconChar(awesome));
+     this->setFixedSize(fixedWidth, fixedHeight);
+     connect(this, &ElaIconButton::pIsSelectedChanged, this, [=]() {
+         update();
+@@ -139,7 +139,7 @@ void ElaIconButton::setAwesome(ElaIconType::IconName awesome)
+ {
+     Q_D(ElaIconButton);
+     d->_pAwesome = awesome;
+-    this->setText(QChar(awesome));
++    this->setText(elaIconChar(awesome));
+ }
+ 
+ ElaIconType::IconName ElaIconButton::getAwesome() const
+@@ -238,7 +238,7 @@ void ElaIconButton::paintEvent(QPaintEvent* event)
+         painter.setPen(isEnabled() ? d->_themeMode == ElaThemeType::Light ? underMouse() ? d->_pLightHoverIconColor : d->_pLightIconColor : underMouse() ? d->_pDarkHoverIconColor
+                                                                                                                                                          : d->_pDarkIconColor
+                                    : ElaThemeColor(d->_themeMode, BasicTextDisable));
+-        painter.drawText(rect(), Qt::AlignCenter, QChar(d->_pAwesome));
++        painter.drawText(rect(), Qt::AlignCenter, elaIconChar(d->_pAwesome));
+     }
+     painter.restore();
+ }
+diff --git a/ElaWidgetTools/ElaKeyBinder.cpp b/ElaWidgetTools/ElaKeyBinder.cpp
+index e140355..dd0bd32 100644
+--- a/ElaWidgetTools/ElaKeyBinder.cpp
++++ b/ElaWidgetTools/ElaKeyBinder.cpp
+@@ -119,7 +119,7 @@ void ElaKeyBinder::paintEvent(QPaintEvent* event)
+     painter.setPen(ElaThemeColor(d->_themeMode, BasicText));
+     QRect iconRect = rect();
+     iconRect.adjust(0, 0, -10, 0);
+-    painter.drawText(iconRect, Qt::AlignVCenter | Qt::AlignRight, QChar(ElaIconType::Pencil));
++    painter.drawText(iconRect, Qt::AlignVCenter | Qt::AlignRight, elaIconChar(ElaIconType::Pencil));
+     painter.restore();
+     QLabel::paintEvent(event);
+ }
+\ No newline at end of file
+diff --git a/ElaWidgetTools/ElaMenu.cpp b/ElaWidgetTools/ElaMenu.cpp
+index 0fdf7ef..955a0e8 100644
+--- a/ElaWidgetTools/ElaMenu.cpp
++++ b/ElaWidgetTools/ElaMenu.cpp
+@@ -1,4 +1,4 @@
+-﻿#include "ElaMenu.h"
++#include "ElaMenu.h"
+ 
+ #include <QApplication>
+ #include <QCloseEvent>
+@@ -71,14 +71,14 @@ ElaMenu* ElaMenu::addMenu(ElaIconType::IconName icon, const QString& title)
+ {
+     ElaMenu* menu = new ElaMenu(title, this);
+     QMenu::addAction(menu->menuAction());
+-    menu->menuAction()->setProperty("ElaIconType", QChar(icon));
++    menu->menuAction()->setProperty("ElaIconType", elaIconChar(icon));
+     return menu;
+ }
+ 
+ QAction* ElaMenu::addElaIconAction(ElaIconType::IconName icon, const QString& text)
+ {
+     QAction* action = new QAction(text, this);
+-    action->setProperty("ElaIconType", QChar(icon));
++    action->setProperty("ElaIconType", elaIconChar(icon));
+     QMenu::addAction(action);
+     return action;
+ }
+@@ -87,7 +87,7 @@ QAction* ElaMenu::addElaIconAction(ElaIconType::IconName icon, const QString& te
+ {
+     QAction* action = new QAction(text, this);
+     action->setShortcut(shortcut);
+-    action->setProperty("ElaIconType", QChar(icon));
++    action->setProperty("ElaIconType", elaIconChar(icon));
+     QMenu::addAction(action);
+     return action;
+ }
+diff --git a/ElaWidgetTools/ElaMenuBar.cpp b/ElaWidgetTools/ElaMenuBar.cpp
+index 0b2faab..b9d42d1 100644
+--- a/ElaWidgetTools/ElaMenuBar.cpp
++++ b/ElaWidgetTools/ElaMenuBar.cpp
+@@ -64,7 +64,7 @@ ElaMenu* ElaMenuBar::addMenu(ElaIconType::IconName icon, const QString& title)
+ {
+     ElaMenu* menu = new ElaMenu(title, this);
+     menu->setMenuItemHeight(27);
+-    menu->menuAction()->setProperty("ElaIconType", QChar(icon));
++    menu->menuAction()->setProperty("ElaIconType", elaIconChar(icon));
+     menu->menuAction()->setIcon(ElaIcon::getInstance()->getElaIcon(ElaIconType::Broom, 1));
+     QMenuBar::addAction(menu->menuAction());
+     return menu;
+@@ -73,7 +73,7 @@ ElaMenu* ElaMenuBar::addMenu(ElaIconType::IconName icon, const QString& title)
+ QAction* ElaMenuBar::addElaIconAction(ElaIconType::IconName icon, const QString& text)
+ {
+     QAction* action = new QAction(text, this);
+-    action->setProperty("ElaIconType", QChar(icon));
++    action->setProperty("ElaIconType", elaIconChar(icon));
+     action->setIcon(ElaIcon::getInstance()->getElaIcon(ElaIconType::Broom, 1));
+     QMenuBar::addAction(action);
+     return action;
+@@ -83,7 +83,7 @@ QAction* ElaMenuBar::addElaIconAction(ElaIconType::IconName icon, const QString&
+ {
+     QAction* action = new QAction(text, this);
+     action->setShortcut(shortcut);
+-    action->setProperty("ElaIconType", QChar(icon));
++    action->setProperty("ElaIconType", elaIconChar(icon));
+     action->setIcon(ElaIcon::getInstance()->getElaIcon(ElaIconType::Broom, 1));
+     QMenuBar::addAction(action);
+     return action;
+diff --git a/ElaWidgetTools/ElaMultiSelectComboBox.cpp b/ElaWidgetTools/ElaMultiSelectComboBox.cpp
+index 8820af3..e385d11 100644
+--- a/ElaWidgetTools/ElaMultiSelectComboBox.cpp
++++ b/ElaWidgetTools/ElaMultiSelectComboBox.cpp
+@@ -200,7 +200,7 @@ void ElaMultiSelectComboBox::paintEvent(QPaintEvent* e)
+         painter.translate(expandIconRect.x() + (qreal)expandIconRect.width() / 2 - 2, expandIconRect.y() + (qreal)expandIconRect.height() / 2);
+         painter.rotate(d->_pExpandIconRotate);
+         painter.translate(-expandIconRect.x() - (qreal)expandIconRect.width() / 2 + 2, -expandIconRect.y() - (qreal)expandIconRect.height() / 2);
+-        painter.drawText(expandIconRect, Qt::AlignVCenter, QChar(ElaIconType::AngleDown));
++        painter.drawText(expandIconRect, Qt::AlignVCenter, elaIconChar(ElaIconType::AngleDown));
+         painter.restore();
+     }
+ }
+diff --git a/ElaWidgetTools/ElaText.cpp b/ElaWidgetTools/ElaText.cpp
+index aca4e43..6d0bec2 100644
+--- a/ElaWidgetTools/ElaText.cpp
++++ b/ElaWidgetTools/ElaText.cpp
+@@ -170,7 +170,7 @@ void ElaText::paintEvent(QPaintEvent* event)
+         iconFont.setPixelSize(this->font().pixelSize());
+         painter.setFont(iconFont);
+         painter.setPen(ElaThemeColor(d->_themeMode, BasicText));
+-        painter.drawText(rect(), Qt::AlignCenter, QChar(d->_pElaIcon));
++        painter.drawText(rect(), Qt::AlignCenter, elaIconChar(d->_pElaIcon));
+         painter.restore();
+     }
+     else
+diff --git a/ElaWidgetTools/ElaToolBar.cpp b/ElaWidgetTools/ElaToolBar.cpp
+index 813cd71..f360d38 100644
+--- a/ElaWidgetTools/ElaToolBar.cpp
++++ b/ElaWidgetTools/ElaToolBar.cpp
+@@ -78,7 +78,7 @@ const QSize& ElaToolBar::getToolButtonSize() const
+ QAction* ElaToolBar::addElaIconAction(ElaIconType::IconName icon, const QString& text)
+ {
+     QAction* action = new QAction(text, this);
+-    action->setProperty("ElaIconType", QChar(icon));
++    action->setProperty("ElaIconType", elaIconChar(icon));
+     action->setIcon(ElaIcon::getInstance()->getElaIcon(ElaIconType::Broom, 1));
+     addAction(action);
+     return action;
+@@ -88,7 +88,7 @@ QAction* ElaToolBar::addElaIconAction(ElaIconType::IconName icon, const QString&
+ {
+     QAction* action = new QAction(text, this);
+     action->setShortcut(shortcut);
+-    action->setProperty("ElaIconType", QChar(icon));
++    action->setProperty("ElaIconType", elaIconChar(icon));
+     action->setIcon(ElaIcon::getInstance()->getElaIcon(ElaIconType::Broom, 1));
+     addAction(action);
+     return action;
+diff --git a/ElaWidgetTools/ElaToolButton.cpp b/ElaWidgetTools/ElaToolButton.cpp
+index 2f3b17f..85ccc25 100644
+--- a/ElaWidgetTools/ElaToolButton.cpp
++++ b/ElaWidgetTools/ElaToolButton.cpp
+@@ -81,7 +81,7 @@ void ElaToolButton::setMenu(ElaMenu* menu)
+ 
+ void ElaToolButton::setElaIcon(ElaIconType::IconName icon)
+ {
+-    setProperty("ElaIconType", QChar(icon));
++    setProperty("ElaIconType", elaIconChar(icon));
+     setIcon(ElaIcon::getInstance()->getElaIcon(ElaIconType::Broom, 1));
+ }
+ 
+diff --git a/ElaWidgetTools/ElaWidgetToolsDef.h b/ElaWidgetTools/ElaWidgetToolsDef.h
+index 5574799..5801fe1 100644
+--- a/ElaWidgetTools/ElaWidgetToolsDef.h
++++ b/ElaWidgetTools/ElaWidgetToolsDef.h
+@@ -3577,4 +3577,13 @@ enum IconName
+ };
+ Q_ENUM_CREATE(IconName)
+ Q_END_ENUM_CREATE(ElaIconType)
++
++// [patch] Qt 6.11 起 QChar 的构造函数变成了受约束模板（qchar.h 的
++// if_implicit_conversion_char），枚举类型不再能隐式转换成 QChar。
++// 原先遍布各处、把图标枚举直接交给 QChar 的写法会全部编译失败，
++// 这里统一走一个显式转换的辅助函数，避免逐处 cast。
++inline QChar elaIconChar(ElaIconType::IconName name)
++{
++    return QChar(static_cast<char16_t>(name));
++}
+ #endif // ELAWORKSPACE_ELAWIDGETTOOLS_ELAWIDGETTOOLSDEF_H_
+diff --git a/ElaWidgetTools/private/ElaMessageBarPrivate.cpp b/ElaWidgetTools/private/ElaMessageBarPrivate.cpp
+index abb9ab4..3bd9ad0 100644
+--- a/ElaWidgetTools/private/ElaMessageBarPrivate.cpp
++++ b/ElaWidgetTools/private/ElaMessageBarPrivate.cpp
+@@ -341,7 +341,7 @@ void ElaMessageBarPrivate::_drawSuccess(QPainter* painter)
+     QFont iconFont = QFont("ElaAwesome");
+     iconFont.setPixelSize(eApp->getFontPixelSize() - 1);
+     painter->setFont(iconFont);
+-    painter->drawText(_leftPadding, 0, q->width(), q->height(), Qt::AlignVCenter, QChar(ElaIconType::Check));
++    painter->drawText(_leftPadding, 0, q->width(), q->height(), Qt::AlignVCenter, elaIconChar(ElaIconType::Check));
+     // 时间进度条绘制
+     QPainterPath clipPath;
+     clipPath.addRoundedRect(foregroundRect, _borderRadius, _borderRadius);
+@@ -423,7 +423,7 @@ void ElaMessageBarPrivate::_drawError(QPainter* painter)
+     QFont iconFont = QFont("ElaAwesome");
+     iconFont.setPixelSize(eApp->getFontPixelSize());
+     painter->setFont(iconFont);
+-    painter->drawText(_leftPadding + 1, 0, q->width(), q->height(), Qt::AlignVCenter, QChar(ElaIconType::Xmark));
++    painter->drawText(_leftPadding + 1, 0, q->width(), q->height(), Qt::AlignVCenter, elaIconChar(ElaIconType::Xmark));
+     // 时间进度条绘制
+     QPainterPath clipPath;
+     clipPath.addRoundedRect(foregroundRect, _borderRadius, _borderRadius);
