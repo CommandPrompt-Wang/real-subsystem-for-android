@@ -1,6 +1,7 @@
 # RealSubsystem4Android
 
-Android 相关子系统的主工程仓库。当前已完成 **ElaWidgetTools 的非侵入式部署**，等待主项目接入。
+Android 相关子系统的主工程仓库。**ElaWidgetTools 已完成非侵入式接入**，主项目
+（Qt Widgets + Qt Designer）可直接使用 ELA 控件。
 
 ---
 
@@ -12,7 +13,75 @@ Android 相关子系统的主工程仓库。当前已完成 **ElaWidgetTools 的
 | `patches/ela-qt611.patch` | Qt 6.11 兼容补丁（32 文件 / +79 −60） |
 | `cmake/ElaWidgetTools.cmake` | 非侵入挂载逻辑（暂存 → 打补丁 → 引入目标） |
 | `tests/smoke/` | 接入冒烟测试，可离屏渲染出 PNG 验证 |
-| `CMakeLists.txt` | 根构建脚本，含主项目接入点 |
+| `CMakeLists.txt` | Qt Creator 生成的主项目 + ELA 接入两块 |
+| `main.cpp` / `mainwindow.*` | 主项目骨架（**注意：`main.cpp` 里已加 `eApp->init()`**） |
+
+---
+
+## 构建与运行
+
+本项目用 Qt Creator 的 **`Desktop_Qt_6_11_0_llvm_mingw_64_bit`** Kit：
+
+| 项 | 值 |
+|---|---|
+| Qt | `F:/Qt/6.11.0/llvm-mingw_64`（**注意不是 `mingw_64`**） |
+| 编译器 | `clang++` 17.0.6（`F:/Qt/Tools/llvm-mingw1706_64`） |
+| 构建目录 | `build/Desktop_Qt_6_11_0_llvm_mingw_64_bit-Debug` |
+
+> ⚠️ `F:/Qt/6.11.0/` 下同时存在 `mingw_64`（GCC 13.1）与 `llvm-mingw_64`（clang 17），
+> 这是**两套不同的 Qt 构建**。ELA 是链接 `Qt6::WidgetsPrivate` 的库，
+> **不能跨 Qt 构建混用**。请始终使用你 Kit 对应的那一套。
+
+### 命令行构建
+
+```powershell
+$env:PATH = "F:\Qt\6.11.0\llvm-mingw_64\bin;F:\Qt\Tools\llvm-mingw1706_64\bin;F:\Qt\Tools\Ninja;F:\Qt\Tools\CMake_64\bin;" + $env:PATH
+
+cmake -S . -B build-cli -G Ninja -DCMAKE_BUILD_TYPE=Debug `
+      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ `
+      -DCMAKE_PREFIX_PATH=F:/Qt/6.11.0/llvm-mingw_64 `
+      -DCMAKE_MAKE_PROGRAM=F:/Qt/Tools/Ninja/ninja.exe
+cmake --build build-cli
+```
+
+### 开发态运行需要 PATH
+
+开发态的 exe **没有被 deploy**，所以要让它能找到 Qt 与 llvm-mingw 的运行时 DLL：
+
+```powershell
+$env:PATH = "F:\Qt\6.11.0\llvm-mingw_64\bin;F:\Qt\Tools\llvm-mingw1706_64\bin;" + $env:PATH
+.\build-cli\RealSubsystem4Android.exe
+```
+
+`ElaWidgetTools.dll` 无需手动处理 —— `ela_widget_tools_link()` 会自动拷到 exe 旁。
+**但 Qt 自身的 DLL 要 `cmake --install` / 用 windeployqt 之后才不依赖 PATH。**
+
+### 冒烟测试
+
+```powershell
+# 已随主工程一起构建（-DELA_BUILD_SMOKE=OFF 可关掉）
+.\build-cli\ela_smoke.exe
+```
+
+打印主题色 + 用 `ElaWindow` 搭一个真实应用壳并离屏渲染成 PNG，末尾输出 `RESULT=OK`：
+
+```
+ElaWidgetTools smoke test
+  Qt            = 6.11.0
+  platform      = windows
+  widget style  = QWindows11Style
+  theme colors:
+    light  PrimaryNormal=#0067c0  WindowBase=#ececec  BasicText=#000000
+    dark   PrimaryNormal=#4cc2ff  WindowBase=#202020  BasicText=#ffffff
+  light grab    = 1575x1085  saved=yes
+RESULT=OK
+```
+
+> 注意产物在**构建目录根部**而不是 `tests/smoke/`。原因是
+> `qt_add_executable()` 内部会执行
+> `set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})`
+> （见 `Qt6CoreMacros.cmake`），而它在根 CMakeLists 被调用，于是这个**全局变量**
+> 被钉在构建根，后面所有可执行目标（含子目录里的 `ela_smoke`）都跟着落在这里。
 
 ---
 
@@ -66,27 +135,7 @@ inline QChar elaIconChar(ElaIconType::IconName name)
 
 ---
 
-## 构建与验证
-
-```powershell
-# 1) 取子模块（首次 clone 后必须做）
-git submodule update --init --recursive
-
-# 2) 配置 + 构建（按需替换 Qt 路径）
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-      -DCMAKE_PREFIX_PATH=F:/Qt/6.11.0/mingw_64 `
-      -DCMAKE_MAKE_PROGRAM=F:/Qt/Tools/Ninja/ninja.exe
-cmake --build build
-
-# 3) 跑冒烟测试
-cd build
-./tests/smoke/ela_smoke.exe
-```
-
-冒烟测试会打印主题色、用 `ElaWindow` 搭一个真实应用壳，并离屏渲染出
-`smoke_light.png` / `smoke_dark.png`，末尾输出 `RESULT=OK`。
-
-### 验证「子模块没被改动」
+## 验证「子模块没被改动」
 
 ```powershell
 git submodule status          # 前面应是空格，不是 +/-/U
@@ -102,36 +151,56 @@ git -C third_party/ElaWidgetTools status --short    # 应无输出
 
 ---
 
-## 主项目接入
+## 主项目接入（已完成）
 
-主项目建好后：
-
-**1) 在根 `CMakeLists.txt` 末尾的「主项目接入点」处引入**
+`CMakeLists.txt` 里已经接好了两块，无需再改：
 
 ```cmake
-add_subdirectory(src/app)
-ela_widget_tools_link(my_app)
+# 在 qt_standard_project_setup() 之后
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ElaWidgetTools.cmake)
+ela_widget_tools_info()
+ela_widget_tools_mount()
+
+# 在 qt_add_executable(...) 之后
+ela_widget_tools_link(RealSubsystem4Android)
 ```
 
-`ela_widget_tools_link()` 会一并完成链接，以及 Windows 上把
-`ElaWidgetTools.dll` 拷到 exe 旁边。
-
-**2) 代码里按需 include**
+`main.cpp` 里也已加上 `eApp->init()`（**必须在创建任何 Ela 控件之前调用**）：
 
 ```cpp
-#include "ElaApplication.h"   // eApp
-#include "ElaTheme.h"         // eTheme
-#include "ElaWindow.h"        // 无边框 + 侧边导航 + 路由
+#include "ElaApplication.h"
 
 int main(int argc, char *argv[]) {
-    QApplication app(argc, argv);
-    eApp->init();                     // 必须：初始化主题与字体
-
-    ElaWindow w;
-    w.addPageNode("首页", new HomePage(), ElaIconType::House);
+    QApplication a(argc, argv);
+    eApp->init();          // 初始化主题与字体，缺了它 Ela 控件取不到正确配色/字号
+    MainWindow w;
     w.show();
-    return app.exec();
+    return a.exec();
 }
+```
+
+### 添加新的 ELA 控件
+
+直接 include 头文件用即可，**不需要往 CMake 里加任何东西**：
+
+```cpp
+#include "ElaPushButton.h"
+#include "ElaTableView.h"
+#include "ElaTabWidget.h"
+
+auto *btn = new ElaPushButton("确定", parent);
+auto *table = new ElaTableView(parent);
+```
+
+⚠️ 一个注意点：`mainwindow.ui` 是纯 Qt Designer 文件，**Designer 里看不到 Ela 控件**
+（ELA 没提供 Designer 自定义控件插件）。所以 Ela 控件要在 C++ 里创建后塞进布局，
+或者把 `.ui` 里的占位 `QWidget` 用 `findChild<>()` 找到再填进去：
+
+```cpp
+// mainwindow.cpp
+auto *host = ui->contentWidget;        // .ui 里放一个空的 QWidget 占位
+auto *lay  = new QVBoxLayout(host);
+lay->addWidget(new ElaPushButton("由代码创建的 ELA 按钮"));
 ```
 
 ---
@@ -178,6 +247,19 @@ eTheme->setThemeMode(ElaThemeType::Dark);
    `git apply` 会按仓库根而非 cwd 解析补丁路径，在 `build/` 下必然触发。
    做法是在暂存目录里临时 `git init`，打完补丁再删掉那个 `.git`。
 
+4. **两套 Qt 别混用** —— `F:/Qt/6.11.0/` 下 `mingw_64`（GCC 13.1）与
+   `llvm-mingw_64`（clang 17）是两套独立构建。本项目 Kit 用后者。
+   由于 ELA 链接 `Qt6::WidgetsPrivate`，**两者编译产物不可互换**，
+   命令行构建时务必 `-DCMAKE_PREFIX_PATH=F:/Qt/6.11.0/llvm-mingw_64`。
+
+5. **`cmake --install` 已包含 ELA 的 DLL** —— `ela_widget_tools_mount()` 里注册了
+   `install(TARGETS ElaWidgetTools ...)`，因为 Qt 自带的
+   `qt_generate_deploy_app_script` 只负责 Qt 自身的库，不会带上 ELA。
+   少了这一步，安装/打包出来的程序会因为找不到 `ElaWidgetTools.dll` 而起不来。
+
+6. **ELA 上游自带 24 条 clang 警告**（缺 `override`、Qt 6.11 弃用 API 等），
+   不影响构建。它们来自 `third_party`，本仓库不去修补，以免扩大补丁范围。
+
 ---
 
 ## 升级 ELA 上游
@@ -188,7 +270,8 @@ git fetch origin && git checkout <new-sha>
 
 # 回主仓库，让 CMake 重新生成暂存副本并施加补丁
 cd ../..
-cmake -S . -B build    # 若补丁打不上会直接报错并给出上下文
+cmake -S . -B build-cli -DCMAKE_PREFIX_PATH=F:/Qt/6.11.0/llvm-mingw_64
+#                                      ↑ 若补丁打不上会直接报错并给出上下文
 
 # 补丁失效时：重新生成
 #   在临时 clone 里改好 -> git diff > patches/ela-qt611.patch

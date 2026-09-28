@@ -95,7 +95,10 @@ int main(int argc, char **argv)
     eApp->init();
 
     QFile logFile(QDir::currentPath() + QStringLiteral("/smoke.log"));
-    logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate);
+    if (!logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+        qWarning() << "无法创建 smoke.log:" << logFile.errorString();
+        return 1;
+    }
     QTextStream out(&logFile);
 
     out << "ElaWidgetTools smoke test" << Qt::endl;

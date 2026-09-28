@@ -239,6 +239,17 @@ function(ela_widget_tools_mount)
     #   - 顶层会额外构建约 19MB 的示例可执行文件
     add_subdirectory("${ELA_STAGE_DIR}/ElaWidgetTools" "${ELA_LIB_BUILD_DIR}" EXCLUDE_FROM_ALL)
 
+    # 让 `cmake --install` 也带上 ELA 的运行时 DLL，否则安装/打包出来的
+    # 程序会因为找不到 ElaWidgetTools.dll 而起不来。
+    # （本工程的 qt_generate_deploy_app_script 只部署 Qt 自身的库。）
+    if(NOT CMAKE_INSTALL_BINDIR)
+        include(GNUInstallDirs)
+    endif()
+    install(TARGETS ElaWidgetTools
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
     set(QT_VERSION_MAJOR "${QT_VERSION_MAJOR}" PARENT_SCOPE)
     message(STATUS "[ElaWidgetTools] 已引入目标 ElaWidgetTools（源码：${ELA_STAGE_DIR}）")
 endfunction()
