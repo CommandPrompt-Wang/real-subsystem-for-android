@@ -1,0 +1,344 @@
+name: Release
+
+# 发布 Release 时构建 4 个产物：Release/Debug × 7z/zip。
+# workflow_dispatch 可手动试跑，但不附加到 Release。
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.config }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Release, Debug]
+
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+        with:
+          # .gitmodules 里是 SSH 地址（git@github.com:...），CI 没有对应私钥。
+          # 先不拉子模块，改写成 HTTPS 之后再拉。
+          submodules: false
+
+      - name: 子模块改用 HTTPS 并拉取
+        shell: pwsh
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive --depth 1
+          git submodule status
+
+      - name: 安装 Qt 6.11.1 + LLVM-MinGW 17.0.6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.11.1'
+          arch: win64_llvm_mingw
+          # 只装 llvm-mingw 工具链；CMake 与 Ninja 直接用 runner 自带的，
+          # 少装一层就少一处版本风险。
+          # 语法：<包目录名>,<包名>，多个用空格分隔。
+          tools: 'tools_llvm_mingw1706,win64_llvm_mingw1706'
+          cache: true
+
+      - name: 计算 MSYS2 路径
+        id: msyspaths
+        shell: pwsh
+        run: |
+          # MSYS2 的 bash 不认识 D:\... 这种路径，统一转成 /d/... 形式。
+          function ConvertTo-MsysPath([string] $p) {
+            $full = [System.IO.Path]::GetFullPath($p)
+            $drive = $full.Substring(0, 1).ToLowerInvariant()
+            return "/$drive" + ($full.Substring(2) -replace '\\', '/')
+          }
+          $ws      = ConvertTo-MsysPath $env:GITHUB_WORKSPACE
+          $qtTools = ConvertTo-MsysPath (Join-Path $env:QT_ROOT_DIR '..\..\Tools\llvm-mingw1706_64')
+          Write-Host "workspace : $ws"
+          Write-Host "toolchain : $qtTools"
+          if (-not (Test-Path (Join-Path $env:QT_ROOT_DIR '..\..\Tools\llvm-mingw1706_64\bin\clang.exe'))) {
+            throw '找不到 llvm-mingw 工具链，Qt 安装步骤可能没装上 tools'
+          }
+          # 确保 cmake 配置时 clang 解析到这一套（runner 上可能还有 VS 自带的 clang）。
+          (Join-Path $env:QT_ROOT_DIR '..\..\Tools\llvm-mingw1706_64\bin') |
+            Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "MSYS_WS=$ws"       | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MSYS_QTOOLS=$qtTools" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 缓存最小 FFmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          # 只缓存安装前缀（bin/ + include/ + lib/），源码与构建目录不进缓存。
+          path: ${{ github.workspace }}\ffmpeg-deps\ffmpeg-min
+          key: ffmpeg-min-${{ runner.os }}-${{ hashFiles('tools/build-minimal-ffmpeg.sh') }}
+
+      - name: 构建最小 FFmpeg（只留 H.264/H.265 解码）
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          # 为什么自己编而不是用 MSYS2 的包：
+          #   1) MSYS2 的 avcodec-63.dll 导入表里硬编码着 x264/x265/vpx/opus 等约 50 个
+          #      DLL —— 它们不是"附带文件"，不被删掉进程就起不来（STATUS_DLL_NOT_FOUND）。
+          #      想变小只能重编，没有裁剪的余地。
+          #   2) --enable-gpl 的构建分发时需为 FFmpeg 与那些编解码库提供对应源码；
+          #      自编可以只要 LGPL 的 avcodec + avutil，顺带省掉这部分义务。
+          #   3) 依赖从约 90 个 DLL / 113 MB 降到 2 个 / 4.2 MB，POST_BUILD 也从 41 秒降到 1 秒内。
+          $bash = 'C:\msys64\usr\bin\bash.exe'
+          if (-not (Test-Path $bash)) { throw '找不到 MSYS2' }
+          & $bash -lc 'pacman -S --needed --noconfirm nasm make diffutils curl tar'
+          if ($LASTEXITCODE -ne 0) { throw 'pacman 安装编译前置工具失败' }
+
+          # 脚本自己管 PATH 与 configure 参数；这里只喂路径。
+          $cmd = "cd '$env:MSYS_WS' && DEPS_ROOT='$env:MSYS_WS/ffmpeg-deps' " +
+                 "QT_TOOLCHAIN='$env:MSYS_QTOOLS' JOBS=$env:NUMBER_OF_PROCESSORS " +
+                 "./tools/build-minimal-ffmpeg.sh"
+          & $bash -lc $cmd
+          if ($LASTEXITCODE -ne 0) { throw '最小 FFmpeg 构建失败' }
+
+          if (-not (Test-Path 'ffmpeg-deps\ffmpeg-min\bin\avcodec-63.dll')) {
+            throw '最小 FFmpeg 未产出 avcodec-63.dll'
+          }
+
+      - name: 校验最小 FFmpeg 的前缀
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-deps\ffmpeg-min'
+          foreach ($p in @('include\libavcodec\avcodec.h', 'lib\libavcodec.dll.a',
+                           'lib\libavutil.dll.a', 'bin\avcodec-63.dll', 'bin\avutil-61.dll')) {
+            if (-not (Test-Path (Join-Path $root $p))) { throw "最小 FFmpeg 缺少 $p" }
+          }
+
+          # 导入表是"最小"的唯一判据：只要还链着 x264 之类，那个 DLL 就得跟着发。
+          $readobj = Get-Command llvm-readobj -ErrorAction Stop
+          $imports = & $readobj.Source --coff-imports (Join-Path $root 'bin\avcodec-63.dll') |
+                     Select-String 'Name: ' |
+                     ForEach-Object { ($_.Line -replace '.*Name: ', '').Trim() } |
+                     Sort-Object -Unique
+          Write-Host "avcodec 导入：$($imports -join ', ')"
+          $extra = $imports | Where-Object { $_ -notmatch '^(avutil-\d+\.dll|KERNEL32\.dll|api-ms-win-|ext-ms-win-)' }
+          if ($extra) { throw "仍带外部依赖：$($extra -join ', ')" }
+
+          Get-ChildItem (Join-Path $root 'bin') -Filter '*.dll' |
+            ForEach-Object { '  {0,-20} {1,6:N2} MB' -f $_.Name, ($_.Length / 1MB) }
+          "FFMPEG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          # smb/ 下的辅助程序要求 go 1.26（见 smb/go.mod）。
+          go-version: '>=1.26'
+          cache-dependency-path: |
+            smb/go.sum
+            smb/server-dep/go.sum
+            smb/diskhost/go.sum
+            smb/diskclient/go.sum
+
+      - name: 安装 JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 准备 Android SDK（d8 与 adb）
+        shell: pwsh
+        run: |
+          # CMake 的 SMB 载荷规则需要 d8.bat（build-tools）与 adb（platform-tools）。
+          $roots = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, 'C:\Android\android-sdk') |
+                   Where-Object { $_ -and (Test-Path $_) }
+          if (-not $roots) { throw '找不到 Android SDK 目录' }
+          $sdk = $roots[0]
+
+          $bt = Get-ChildItem "$sdk\build-tools" -Directory -ErrorAction SilentlyContinue |
+                Where-Object { Test-Path (Join-Path $_.FullName 'd8.bat') } |
+                Sort-Object { [version]($_.Name -replace '[^0-9.]', '') } -Descending |
+                Select-Object -First 1
+          if (-not $bt) { throw "在 $sdk\build-tools 下找不到 d8.bat" }
+
+          $pt = Join-Path $sdk 'platform-tools'
+          if (-not (Test-Path (Join-Path $pt 'adb.exe'))) { throw "找不到 $pt\adb.exe" }
+
+          "ANDROID_HOME=$sdk"      | Out-File -FilePath $env:GITHUB_ENV  -Append -Encoding utf8
+          "ANDROID_SDK_ROOT=$sdk"  | Out-File -FilePath $env:GITHUB_ENV  -Append -Encoding utf8
+          $bt.FullName              | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $pt                       | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Write-Host "build-tools: $($bt.Name)"
+
+      - name: 配置
+        shell: pwsh
+        run: |
+          if (-not $env:QT_ROOT_DIR) { throw 'QT_ROOT_DIR 未设置，Qt 安装步骤可能失败' }
+          Write-Host "Qt: $env:QT_ROOT_DIR"
+          Write-Host "clang: $(Get-Command clang -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)"
+          Write-Host "ninja: $(Get-Command ninja -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)"
+          Write-Host "go:    $(Get-Command go -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)"
+
+          cmake -S . -B build -G Ninja `
+                -DCMAKE_BUILD_TYPE=${{ matrix.config }} `
+                -DCMAKE_C_COMPILER=clang `
+                -DCMAKE_CXX_COMPILER=clang++ `
+                -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+
+      - name: 构建
+        shell: pwsh
+        run: cmake --build build --parallel
+
+      - name: 测试
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          # devicestate 需要仓库根目录的 testconfig.local（不入库）。
+          # 这里给占位值：被测的是"能否从 adb 输出中识别设备消失"，与真机无关。
+          @(
+            '# CI 临时配置，仅供解析逻辑测试'
+            'adb_gone_serial=CI0000TEST'
+            'adb_gone_tcp_serial=192.0.2.1:5555'
+          ) | Set-Content -Path testconfig.local -Encoding utf8
+
+          ctest --test-dir build --output-on-failure
+
+      - name: 安装并部署
+        shell: pwsh
+        run: |
+          # 这一步不能省：qt_generate_deploy_app_script 注册的部署脚本只在 install 阶段
+          # 运行 windeployqt，把 Qt DLL、platforms/qwindows.dll、图像格式插件拷进产物；
+          # ELA 的 DLL、SMB 载荷、scrcpy server jar、sndcpy.apk 同样由 install 规则拷贝。
+          #
+          # 前缀必须是**绝对路径**：Qt 的部署脚本会拿它拼 qt.conf，相对路径会直接报错
+          # （"Given qt.conf path is not an absolute path"）。
+          $stage = Join-Path $env:GITHUB_WORKSPACE "stage\rs4a-${{ matrix.config }}"
+          if (Test-Path stage) { Remove-Item stage -Recurse -Force }
+          cmake --install build --prefix $stage
+          if ($LASTEXITCODE -ne 0) { throw 'cmake --install 失败' }
+
+          $bin = Join-Path $stage 'bin'
+
+          # windeployqt 会把 Qt 自带的 FFmpeg（avcodec-61 等）当作 rs4a.exe 的依赖拷进来，
+          # 与我们链接的版本（avcodec-63）冲突，运行时会因找不到导入的 DLL 直接退出。
+          # 处理：删掉闭包里没有的 av*/sw* DLL，再把构建目录里的真实闭包拷进去。
+          $closure = Get-ChildItem build -Filter '*.dll' -File |
+                     Where-Object { $_.Name -notmatch '^(Qt6|ElaWidgetTools)' } |
+                     Select-Object -ExpandProperty Name
+          Get-ChildItem $bin -Filter '*.dll' -File |
+            Where-Object { $_.Name -match '^(av|sw)[a-z]+-\d+\.dll$' -and $closure -notcontains $_.Name } |
+            Remove-Item -Force
+          $closure | ForEach-Object { Copy-Item (Join-Path build $_) $bin -Force }
+
+          # 再裁掉用不到、且会引入外部依赖的 Qt 插件：
+          #   · multimedia\ffmpegmediaplugin.dll —— Qt 自带的媒体解码后端，硬依赖
+          #     avcodec-61/avformat-61/avutil-59/swresample-5/swscale-8。我们的视频解码
+          #     走自己的 libavcodec（avcodec-63），音频只播裸 PCM（QAudioSink），
+          #     这个插件用不上；保留它就等于把 Qt 那套 FFmpeg 一起发出去。
+          #     同一目录下的 windowsmediaplugin.dll 是 Windows 原生后端，保留。
+          #   · sqldrivers 里的 ibase/mimer/oci/psql —— 分别依赖 fbclient、MIMAPI64、
+          #     OCI、LIBPQ 这些客户端库。程序只用 QSQLITE。
+          Remove-Item (Join-Path $stage 'plugins\multimedia\ffmpegmediaplugin.dll') -Force -ErrorAction SilentlyContinue
+          foreach ($drv in 'qsqlibase', 'qsqlmimer', 'qsqloci', 'qsqlpsql') {
+            Remove-Item (Join-Path $stage "plugins\sqldrivers\$drv.dll") -Force -ErrorAction SilentlyContinue
+          }
+
+          # 安装布局是 bin/ + plugins/ + translations/ + lib/，且 qt.conf 里 Prefix = ..，
+          # 也就是说插件必须与 bin 同级。为了让解压后直接看到 rs4a.exe，这里扁平化：
+          # 把 bin 的内容提到根层，并把 qt.conf 改成 Prefix = .。
+          Get-ChildItem $bin -Force | Move-Item -Destination $stage -Force
+          Remove-Item $bin -Recurse -Force
+          @(
+            '[Paths]'
+            'Prefix = .'
+            'Plugins = plugins'
+            'Translations = translations'
+          ) | Set-Content -Path (Join-Path $stage 'qt.conf') -Encoding ascii
+
+      - name: 部署自检
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:GITHUB_WORKSPACE "stage\rs4a-${{ matrix.config }}"
+          $required = @(
+            'rs4a.exe',
+            'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll',
+            'Qt6Network.dll', 'Qt6Multimedia.dll', 'Qt6Sql.dll',
+            'ElaWidgetTools.dll',
+            'plugins\platforms\qwindows.dll',
+            'scrcpy-server-v4.1',
+            'sndcpy.apk',
+            'smb\rs4a-smb-server-arm64',
+            'smb\rs4a-volume.jar'
+          )
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path $stage $_)) }
+          if ($missing) {
+            Get-ChildItem $stage | Select-Object Name
+            throw "部署缺失：$($missing -join ', ')"
+          }
+
+          # 静态依赖自检：递归核对 stage 内每个 exe/dll 的导入表。无窗口环境也能发现问题
+          # ——"链接的是 A 版、随包的是 B 版"就是这样被发现的（windeployqt 塞进来的
+          # Qt 自带 avcodec-61 与我们要的 avcodec-63 冲突，实测进程直接起不来）。
+          $readobj = Get-Command llvm-readobj -ErrorAction SilentlyContinue
+          if (-not $readobj) { throw '找不到 llvm-readobj（应随 LLVM-MinGW 一起安装）' }
+          $system = '^(api-ms-win-|ext-ms-win-)'
+          $names = @{}
+          Get-ChildItem $stage -Recurse -File -Include *.dll, *.exe |
+            ForEach-Object { $names[$_.Name.ToLowerInvariant()] = $true }
+
+          $bad = @()
+          foreach ($module in (Get-ChildItem $stage -Recurse -File -Include *.dll, *.exe)) {
+            $imports = & $readobj.Source --coff-imports $module.FullName |
+                       Select-String 'Name: ' |
+                       ForEach-Object { ($_.Line -replace '.*Name: ', '').Trim() } |
+                       Sort-Object -Unique
+            foreach ($d in $imports) {
+              if ($d -match $system) { continue }
+              if ($names.ContainsKey($d.ToLowerInvariant())) { continue }
+              if (Test-Path (Join-Path 'C:\Windows\System32' $d)) { continue }
+              $bad += ("{0} -> {1}" -f $module.Name, $d)
+            }
+          }
+          if ($bad) {
+            $bad | Select-Object -First 20 | ForEach-Object { Write-Host "  $_" }
+            throw "有 $($bad.Count) 条依赖无法解析"
+          }
+          Write-Host "依赖自检通过：$($names.Count) 个模块的导入表全部可解析"
+
+          Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum |
+            ForEach-Object { '产物大小: {0:N1} MB / {1} 个文件' -f ($_.Sum / 1MB), $_.Count }
+
+      - name: 打包 7z 与 zip
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'dev' }
+          $cfg = '${{ matrix.config }}'.ToLowerInvariant()
+          $base = "rs4a-$version-win64-$cfg"
+          $stage = Join-Path $env:GITHUB_WORKSPACE "stage\rs4a-${{ matrix.config }}"
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          New-Item -ItemType Directory -Force $dist | Out-Null
+
+          # 归档根即 stage 的内容：解压后 rs4a.exe 与 Qt DLL、plugins/、smb/ 同一层。
+          7z a -t7z -mx=9 (Join-Path $dist "$base.7z") "$stage\*"
+          if ($LASTEXITCODE -ne 0) { throw '7z 打包失败' }
+          7z a -tzip -mx=9 (Join-Path $dist "$base.zip") "$stage\*"
+          if ($LASTEXITCODE -ne 0) { throw 'zip 打包失败' }
+
+          Get-ChildItem $dist | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: rs4a-${{ matrix.config }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 附加到 Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
