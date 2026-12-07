@@ -1,0 +1,194 @@
+#include "videodecodeworker.h"
+
+#include "scrcpy/videodecoderfactory.h"
+#include "yuvconvert.h"
+#include <utility>
+#include <QElapsedTimer>
+
+using namespace Scrcpy;
+
+VideoDecodeWorker::VideoDecodeWorker(QObject* parent)
+    : QObject(parent)
+{
+}
+
+void VideoDecodeWorker::configure(quint32 codecId, const QSize& videoSize,
+                                  bool clientResized, bool awaitingCodecConfig,
+                                  bool gpuRendering)
+{
+    if (m_stopping)
+    {
+        return;
+    }
+
+    m_codecId = codecId;
+    m_awaitingCodecConfig = awaitingCodecConfig;
+    m_gpuRendering = gpuRendering;
+
+    if (!m_decoder)
+    {
+        m_decoder = createVideoDecoder();
+        if (!m_decoder)
+        {
+            emit decodeFailed(QStringLiteral("未找到 FFmpeg 解码库，无法解码画面"));
+            return;
+        }
+    }
+
+    SessionInfo info;
+    info.codecId = codecId;
+    info.videoSize = videoSize;
+    info.clientResized = clientResized;
+
+    if (!m_decoderOpened || m_openedCodecId != codecId)
+    {
+        if (!m_decoder->open(info))
+        {
+            emit decodeFailed(m_decoder->lastError());
+            return;
+        }
+        m_decoderOpened = true;
+        m_openedCodecId = codecId;
+        m_merger.reset();
+        m_sessionSize = videoSize;
+        emit decoderReady(QString::fromLatin1(videoDecoderName()), videoSize);
+    }
+    else if (m_sessionSize != videoSize)
+    {
+        m_sessionSize = videoSize;
+        m_decoder->updateSession(videoSize, clientResized);
+        emit frameSizeChanged(videoSize);
+    }
+}
+
+void VideoDecodeWorker::submit(quint64 pts, bool hasPts, bool keyFrame,
+                               const QByteArray& data)
+{
+    if (m_stopping || !m_decoder || !m_decoderOpened || data.isEmpty())
+    {
+        return;
+    }
+
+    if (m_submitTimer.isValid())
+    {
+        const qint64 gap = m_submitTimer.restart();
+        if (gap >= 50)
+        {
+            emit submitGapMs(gap);
+        }
+    }
+    else
+    {
+        m_submitTimer.start();
+    }
+
+    if (m_awaitingCodecConfig)
+    {
+        if (hasPts)
+        {
+            return;
+        }
+        m_awaitingCodecConfig = false;
+    }
+
+    QByteArray packet;
+    if (!hasPts)
+    {
+        if (H26xConfigMerger::neededFor(m_codecId))
+        {
+            m_merger.merge(true, data);
+        }
+        return;
+    }
+
+    packet = H26xConfigMerger::neededFor(m_codecId)
+                 ? m_merger.merge(false, data)
+                 : data;
+
+    const qint64 ptsUs = pts > quint64(INT64_MAX) ? -1 : qint64(pts);
+    QElapsedTimer decoderTimer;
+    decoderTimer.start();
+    if (!m_decoder->submit(ptsUs, keyFrame, packet))
+    {
+        emit decodeFailed(m_decoder->lastError());
+        return;
+    }
+    const qint64 submitElapsed = decoderTimer.elapsed();
+    if (submitElapsed >= 50)
+    {
+        emit decodeSubmitMs(submitElapsed);
+    }
+
+    QElapsedTimer takeTimer;
+    takeTimer.start();
+    for (;;)
+    {
+        VideoFrame frame = m_decoder->takeFrame();
+        if (!frame.isValid())
+        {
+            break;
+        }
+
+        {
+            QMutexLocker locker(&m_latestMutex);
+            m_latestFrame = std::move(frame);
+            m_latestFrameValid = true;
+        }
+        bool expected = false;
+        if (m_framePending.compare_exchange_strong(expected, true))
+        {
+            emit frameReadyAvailable();
+        }
+    }
+    const qint64 takeElapsed = takeTimer.elapsed();
+    if (takeElapsed >= 50)
+    {
+        emit decodeTakeMs(takeElapsed);
+    }
+}
+
+void VideoDecodeWorker::takeLatestFrame()
+{
+    Scrcpy::VideoFrame frame;
+    {
+        QMutexLocker locker(&m_latestMutex);
+        if (!m_latestFrameValid)
+        {
+            m_framePending.store(false);
+            return;
+        }
+        frame = std::move(m_latestFrame);
+        m_latestFrameValid = false;
+    }
+
+    if (m_gpuRendering)
+    {
+        m_framePending.store(false);
+        emit frameReadyYuv(frame);
+        return;
+    }
+
+    QImage rgb(frame.size, QImage::Format_RGB32);
+    if (Yuv::yuv420pToRgb32(frame, rgb))
+    {
+        m_framePending.store(false);
+        emit frameReady(rgb);
+    }
+    else
+    {
+        m_framePending.store(false);
+    }
+}
+
+void VideoDecodeWorker::stop()
+{
+    m_stopping = true;
+    m_merger.reset();
+    if (m_decoder)
+    {
+        m_decoder->close();
+    }
+    m_decoder.reset();
+    m_decoderOpened = false;
+    m_openedCodecId = 0;
+}

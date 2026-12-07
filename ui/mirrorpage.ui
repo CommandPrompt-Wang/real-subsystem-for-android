@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MirrorPageContent</class>
+ <widget class="QWidget" name="MirrorPageContent">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>900</width>
+    <height>620</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>投屏</string>
+  </property>
+  <layout class="QVBoxLayout" name="layRoot">
+   <property name="leftMargin">
+    <number>24</number>
+   </property>
+   <property name="topMargin">
+    <number>24</number>
+   </property>
+   <property name="rightMargin">
+    <number>24</number>
+   </property>
+   <property name="bottomMargin">
+    <number>24</number>
+   </property>
+   <item>
+    <widget class="ElaScrollPageArea" name="cardDesktop">
+     <layout class="QHBoxLayout" name="layDesktop">
+      <item>
+       <widget class="ElaText" name="lbDesktop">
+        <property name="text">
+         <string>桌面</string>
+        </property>
+        <property name="pTextPixelSize" stdset="0">
+         <number>14</number>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="spacerDesktop">
+        <property name="orientation">
+         <enum>Qt::Orientation::Horizontal</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>40</width>
+          <height>20</height>
+         </size>
+        </property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="ElaPushButton" name="btLaunchDesktop">
+        <property name="text">
+         <string>启动</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <!-- 占位：运行时被 MirrorPage::initScreenDrawer() 换成真正的 ElaDrawerArea。
+         不在 .ui 里放 ElaDrawerArea —— 它构造时已自建布局，Designer 一存就会
+         给它乱加 layout / 改坏 custom widget 头文件大小写。 -->
+    <widget class="QWidget" name="placeholderScreen">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>75</height>
+      </size>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="horizontalLayout">
+     <item>
+      <widget class="ElaText" name="lbAppSection">
+       <property name="text">
+        <string>应用</string>
+       </property>
+        <property name="pTextPixelSize" stdset="0">
+         <number>14</number>
+        </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="horizontalSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="ElaPushButton" name="btRefreshApps">
+       <property name="text">
+        <string>刷新</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="ElaLineEdit" name="lineAppSearch">
+       <property name="minimumSize">
+        <size>
+         <width>240</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>240</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="placeholderText">
+        <string>搜索应用名或包名</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="ElaPushButton" name="btSortApps">
+       <property name="text">
+        <string>排序</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <!-- 应用行在 C++ 里动态塞进 layApps（MirrorPage::rebuildAppRows）。
+         这里原来是 lbAppPlaceholder 占位（"暂未实现…"）—— 现已实现，占位删掉。 -->
+    <widget class="ElaScrollPageArea" name="cardApp">
+     <layout class="QVBoxLayout" name="layApps"/>
+    </widget>
+   </item>
+   <item>
+    <spacer name="spacerRoot">
+     <property name="orientation">
+      <enum>Qt::Orientation::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>20</width>
+       <height>40</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ElaPushButton</class>
+   <extends>QPushButton</extends>
+   <header location="global">ElaPushButton.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ElaText</class>
+   <extends>QLabel</extends>
+   <header location="global">ElaText.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ElaScrollPageArea</class>
+   <extends>QFrame</extends>
+   <header>ElaScrollPageArea.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ElaLineEdit</class>
+   <extends>QLineEdit</extends>
+   <header location="global">ElaLineEdit.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

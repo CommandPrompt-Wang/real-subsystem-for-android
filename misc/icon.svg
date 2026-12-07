@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512" fill="none">
+  <title>Real Subsystem for Android — phone and tablet</title>
+  <desc>A portrait green smartphone overlapping a landscape green tablet. The tablet has a slim
+    outer frame, a wide inner frame and an inset display; the phone has a wider recessed earpiece,
+    a small camera opening and a round home button on its chin. WSA-inspired green palette,
+    transparent background.</desc>
+  <defs>
+    <clipPath id="tablet-screen-clip">
+      <rect x="20.5" y="46" width="376" height="272" rx="12" ry="12" />
+    </clipPath>
+    <clipPath id="phone-body-clip">
+      <rect x="104" y="0" width="209" height="364" rx="17" ry="17" />
+    </clipPath>
+  </defs>
+
+  <!-- 图标画布就是 417:364 的机身构图，横向铺满、纵向居中（内容 100% x 87.5%），
+       和原版 WsaSettings.exe 的图标留白一致 —— 换任务栏/标题栏时视觉大小才对得上。
+       之前的 18/48 偏移 + 1.14149 缩放让内容只占 93% x 81%，看着会"小一圈"。 -->
+  <g transform="translate(-0.6154 32) scale(1.23077)" shape-rendering="geometricPrecision">
+    <!-- Landscape tablet, behind the phone:
+         slim outer frame (bright green) + wide inner frame (mid green) + inset screen.
+         Corner radius measured from the original asset: 17. -->
+    <rect x="0.5" y="26" width="416" height="312" rx="17" ry="17" fill="#37B659" />
+    <rect x="5.5" y="31" width="406" height="302" rx="12" ry="12" fill="#209B4E" />
+
+    <g clip-path="url(#tablet-screen-clip)">
+      <rect x="20.5" y="46" width="376" height="272" fill="#096738" />
+      <rect x="20.5" y="46" width="376" height="136" fill="#088142" />
+    </g>
+    <!-- A fine inner edge gives the tablet glass a defined boundary. -->
+    <rect x="20.5" y="46" width="376" height="272" rx="12" ry="12"
+          stroke="#37B659" stroke-width="1.2" stroke-opacity="0.55" />
+
+    <!-- Portrait phone, in front. Its rounded outline and original color bands remain. -->
+    <g clip-path="url(#phone-body-clip)">
+      <rect x="104" y="0" width="209" height="364" fill="#088142" />
+      <rect x="104" y="0" width="209" height="52" fill="#66EB6E" />
+      <rect x="104" y="52" width="209" height="130" fill="#4ED062" />
+      <rect x="104" y="182" width="209" height="156" fill="#37B659" />
+    </g>
+
+    <!-- Recessed top speaker and a small front-camera aperture. -->
+    <rect x="186.5" y="17.5" width="44" height="7" rx="3.5" ry="3.5" fill="#096738" />
+    <circle cx="240" cy="21" r="2.2" fill="#096738" />
+
+    <!-- Home button on the chin. -->
+    <circle cx="208.5" cy="351" r="8.5" fill="none" stroke="#37B659" stroke-width="2.5" />
+  </g>
+</svg>

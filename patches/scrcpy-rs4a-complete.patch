@@ -1,0 +1,2186 @@
+diff --git a/build.gradle b/build.gradle
+index 836455dd5f02516b44c173a7b1fb235e9069a661..b89753ce333d593e802f5c5c6cce159b836b4e83 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -7,7 +7,7 @@ buildscript {
+         mavenCentral()
+     }
+     dependencies {
+-        classpath 'com.android.tools.build:gradle:9.1.0'
++        classpath 'com.android.tools.build:gradle:9.1.1'
+ 
+         // NOTE: Do not place your application dependencies here; they belong
+         // in the individual module build.gradle files
+diff --git a/server/src/main/java/com/genymobile/scrcpy/AppIcons.java b/server/src/main/java/com/genymobile/scrcpy/AppIcons.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..fea70b6d46b182c5002a201821cbff2364d377c5
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/AppIcons.java
+@@ -0,0 +1,113 @@
++package com.genymobile.scrcpy;
++
++import com.genymobile.scrcpy.device.Device;
++import com.genymobile.scrcpy.util.Ln;
++
++import android.content.pm.ApplicationInfo;
++import android.content.pm.PackageManager;
++import android.graphics.Bitmap;
++import android.graphics.Canvas;
++import android.graphics.drawable.Drawable;
++import android.util.Base64;
++
++import java.io.ByteArrayOutputStream;
++import java.io.FileDescriptor;
++import java.io.FileOutputStream;
++import java.io.PrintStream;
++import java.util.List;
++
++/**
++ * Render every launchable app icon and stream it to stdout (option {@code app_icons=true}).
++ * <p>
++ * The icons are not reachable from adb: {@code PackageManager.getApplicationIcon()} is the only
++ * place able to resolve an app icon to actual pixels (resource id + adaptive icon layers + density
++ * selection). So the device renders them and the client just decodes PNGs.
++ * <p>
++ * Output format, one line each:
++ *
++ * <pre>
++ * APP_ICONS_BEGIN &lt;size&gt;
++ * APP_ICON &lt;package&gt; &lt;base64 png&gt;
++ * APP_ICONS_END &lt;count&gt;
++ * </pre>
++ *
++ * Lines starting with {@code APP_ICON } carry the payload; every other line is ordinary log noise
++ * and must be ignored by the client. PNG is used because it is lossless and Qt decodes it natively
++ * without any extra image plugin.
++ */
++public final class AppIcons {
++
++    /**
++     * Side of the rendered square, in pixels.
++     * <p>
++     * 192 = 48dp at xxhdpi, which is the density launchers use for the desktop icon. Larger is
++     * pointless: the client shows them at a few dozen logical pixels.
++     */
++    public static final int ICON_SIZE = 192;
++
++    private AppIcons() {
++        // not instantiable
++    }
++
++    /**
++     * Export all launchable app icons on stdout, and return how many were successfully rendered.
++     * <p>
++     * Never throws for a single app: a broken icon (OEM resources, missing config, ...) only skips
++     * that app.
++     */
++    public static int exportAll() {
++        PackageManager pm = FakeContext.get().getPackageManager();
++        List<ApplicationInfo> apps = Device.getLaunchableApps(pm);
++
++        // Ln.disableSystemStreams() only replaces System.out, so writing on this stream still
++        // reaches the adb pipe. Flushing per line matters: the client reads incrementally, and a
++        // full pipe would otherwise block us.
++        PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false);
++
++        out.print("APP_ICONS_BEGIN " + ICON_SIZE + "\n");
++        out.flush();
++
++        int exported = 0;
++        for (ApplicationInfo appInfo : apps) {
++            try {
++                byte[] png = renderPng(pm, appInfo);
++                if (png == null) {
++                    continue;
++                }
++                out.print("APP_ICON " + appInfo.packageName + " " + Base64.encodeToString(png, Base64.NO_WRAP) + "\n");
++                out.flush();
++                exported++;
++            } catch (Exception e) {
++                Ln.w("Cannot export icon for " + appInfo.packageName, e);
++            }
++        }
++
++        out.print("APP_ICONS_END " + exported + "\n");
++        out.flush();
++
++        Ln.i("Exported " + exported + " app icons");
++        return exported;
++    }
++
++    private static byte[] renderPng(PackageManager pm, ApplicationInfo appInfo) {
++        Drawable drawable = pm.getApplicationIcon(appInfo);
++        if (drawable == null) {
++            return null;
++        }
++
++        Bitmap bitmap = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888);
++        try {
++            Canvas canvas = new Canvas(bitmap);
++            drawable.setBounds(0, 0, ICON_SIZE, ICON_SIZE);
++            drawable.draw(canvas);
++
++            ByteArrayOutputStream bos = new ByteArrayOutputStream();
++            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, bos)) {
++                return null;
++            }
++            return bos.toByteArray();
++        } finally {
++            bitmap.recycle();
++        }
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/CleanUp.java b/server/src/main/java/com/genymobile/scrcpy/CleanUp.java
+index a5816c32a1bd2a169e437df60c6244208e8eb188..d9821dd5ba591edec3358fc8883976a89bee49dd 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/CleanUp.java
++++ b/server/src/main/java/com/genymobile/scrcpy/CleanUp.java
+@@ -98,7 +98,6 @@ public final class CleanUp {
+                 Ln.e("Could not change \"screen_off_timeout\"", e);
+             }
+         }
+-
+         int displayId = options.getDisplayId();
+ 
+         int restoreDisplayImePolicy = -1;
+diff --git a/server/src/main/java/com/genymobile/scrcpy/ImeBridge.java b/server/src/main/java/com/genymobile/scrcpy/ImeBridge.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..5ab4d377ffb9e1af6cdc61812b959a1d1cc991e2
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/ImeBridge.java
+@@ -0,0 +1,377 @@
++package com.genymobile.scrcpy;
++
++import android.accessibilityservice.AccessibilityServiceInfo;
++import android.graphics.Rect;
++import android.os.Bundle;
++import android.os.Looper;
++import android.util.SparseArray;
++import android.view.accessibility.AccessibilityNodeInfo;
++import android.view.accessibility.AccessibilityWindowInfo;
++
++import com.genymobile.scrcpy.util.Ln;
++
++import java.lang.reflect.Constructor;
++import java.lang.reflect.Method;
++import java.util.List;
++import java.util.concurrent.CountDownLatch;
++
++/**
++ * PC 输入法桥（设备侧）。
++ *
++ * 用 shell 身份借 UiAutomation 访问无障碍窗口：
++ *   - 读取当前焦点输入框的 displayId / bounds / text；
++ *   - 用 ACTION_SET_TEXT 写入任意 Unicode（中文）。
++ *
++ * 注意：UiAutomation 需要在"主 Looper"上创建（AccessibilityInteractionClient 会 new Handler()），
++ * 而 server 的主线程用的是 Looper.prepare()（quitAllowed=true），不能直接再调 prepareMainLooper，
++ * 所以这里起一个专用线程：prepareMainLooper() → 建 UiAutomation → 永久 loop()。
++ * 其余线程（controller）只做 binder 调用。
++ *
++ * 依赖：启动 server 时 CLASSPATH 里带 /system/framework/uiautomator.jar 才能用
++ * UiAutomationShellWrapper；这里不依赖 wrapper，直接反射构造 android.app.UiAutomation。
++ */
++public final class ImeBridge {
++
++    public static final class FocusInfo {
++        public final int displayId;
++        public final boolean focused;
++        public final boolean editable;
++        public final int left;
++        public final int top;
++        public final int right;
++        public final int bottom;
++        public final String text;
++
++        FocusInfo(int displayId, boolean focused, boolean editable, int left, int top, int right, int bottom, String text) {
++            this.displayId = displayId;
++            this.focused = focused;
++            this.editable = editable;
++            this.left = left;
++            this.top = top;
++            this.right = right;
++            this.bottom = bottom;
++            this.text = text;
++        }
++    }
++
++    public static final class SetTextResult {
++        public final boolean success;
++        public final String text;
++
++        SetTextResult(boolean success, String text) {
++            this.success = success;
++            this.text = text;
++        }
++    }
++
++    private static volatile boolean debugEnabled = false;
++
++    public static void setDebugEnabled(boolean enabled) {
++        debugEnabled = enabled;
++    }
++
++    private static final CountDownLatch READY = new CountDownLatch(1);
++
++    /// 输入框真实文本缓存（key: 窗口 + 类名 + 位置 → 上次真实文本）
++    private static final java.util.Map<String, String> TEXT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
++
++    private static volatile Object uiAutomation;
++    private static volatile Class<?> uaClass;
++    private static volatile Method getWindowsOnAllDisplays;
++    private static volatile Method getServiceInfo;
++    private static volatile Method setServiceInfo;
++
++    private ImeBridge() {
++    }
++
++    /** 由 Server.main 调用；失败只打日志，不影响投屏。 */
++    public static void init() {
++        Thread thread = new Thread(() -> {
++            try {
++                // Server.prepareMainLooper() 已把 sMainLooper 设成 server 主线程的 Looper，
++                // 这里直接复用它（AccessibilityInteractionClient 的 Handler 会挂到主 Looper 上）。
++                Looper mainLooper = Looper.getMainLooper();
++                if (mainLooper == null) {
++                    throw new IllegalStateException("main looper not prepared");
++                }
++                Class<?> uaCls = Class.forName("android.app.UiAutomation");
++                Class<?> connCls = Class.forName("android.app.UiAutomationConnection");
++                Class<?> connIface = Class.forName("android.app.IUiAutomationConnection");
++                Object conn = connCls.getDeclaredConstructor().newInstance();
++                Constructor<?> ctor = uaCls.getDeclaredConstructor(Looper.class, connIface);
++                ctor.setAccessible(true);
++                Object ua = ctor.newInstance(mainLooper, conn);
++                uaCls.getDeclaredMethod("connect", int.class).invoke(ua, 0x1 /* FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES */);
++
++                AccessibilityServiceInfo info = (AccessibilityServiceInfo) uaCls.getMethod("getServiceInfo").invoke(ua);
++                if (info != null) {
++                    info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
++                    uaCls.getMethod("setServiceInfo", AccessibilityServiceInfo.class).invoke(ua, info);
++                }
++
++                uaClass = uaCls;
++                getWindowsOnAllDisplays = uaCls.getMethod("getWindowsOnAllDisplays");
++                getServiceInfo = uaCls.getMethod("getServiceInfo");
++                setServiceInfo = uaCls.getMethod("setServiceInfo", AccessibilityServiceInfo.class);
++                uiAutomation = ua;
++                if (debugEnabled) {
++                    Ln.i("D_IME bridge ready");
++                }
++            } catch (Throwable t) {
++                Ln.e("D_IME bridge unavailable (need /system/framework/uiautomator.jar on CLASSPATH?)", t);
++            } finally {
++                READY.countDown();
++            }
++        }, "ime-bridge");
++        thread.setDaemon(true);
++        thread.start();
++    }
++
++    public static boolean isReady() {
++        try {
++            READY.await();
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
++            return false;
++        }
++        return uiAutomation != null;
++    }
++
++    private static SparseArray<List<AccessibilityWindowInfo>> windows() throws Exception {
++        if (uiAutomation == null) {
++            return null;
++        }
++        return (SparseArray<List<AccessibilityWindowInfo>>) getWindowsOnAllDisplays.invoke(uiAutomation);
++    }
++
++    /**
++     * 查询焦点输入框。displayId >= 0 时**只认这块屏**（找不到就返回 null，绝不退到别的屏，
++     * 否则应用窗口会把主屏上正在用的输入框当成自己的）；displayId < 0 才退到任意屏。
++     *
++     * 兼容自绘输入框（Compose 等）：先看 findFocus(FOCUS_INPUT)，不行再在树里找
++     * "可编辑或支持 ACTION_SET_TEXT"的节点。
++     */
++    public static FocusInfo queryFocus(int displayId) {
++        try {
++            SparseArray<List<AccessibilityWindowInfo>> all = windows();
++            if (all == null) {
++                return null;
++            }
++            for (int i = 0; i < all.size(); i++) {
++                int currentDisplayId = all.keyAt(i);
++                if (displayId >= 0 && currentDisplayId != displayId) {
++                    continue;
++                }
++                for (AccessibilityWindowInfo window : all.valueAt(i)) {
++                    AccessibilityNodeInfo root = window.getRoot();
++                    if (root == null) {
++                        continue;
++                    }
++                    AccessibilityNodeInfo node = findInputNode(root);
++                    if (node == null) {
++                        continue;
++                    }
++                    if (debugEnabled) Ln.i("D_IME focus display=" + currentDisplayId
++                            + " cls=" + node.getClassName() + " editable=" + node.isEditable()
++                            + " focused=" + node.isFocused()
++                            + " setText=" + supportsSetText(node)
++                            + " text=[" + node.getText() + "]");
++                    return toFocusInfo(currentDisplayId, node);
++                }
++            }
++            if (debugEnabled) {
++                Ln.i("D_IME focus display=" + displayId + " -> none");
++            }
++            return null;
++        } catch (Throwable t) {
++            Ln.e("D_IME queryFocus failed", t);
++            return null;
++        }
++    }
++
++    private static boolean supportsSetText(AccessibilityNodeInfo node) {
++        return node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
++    }
++
++    /**
++     * 在窗口树里找输入节点：优先焦点节点，其次可编辑节点，最后支持 SET_TEXT 的节点。
++     * 自绘输入框（Compose）经常 isEditable()=false 但支持 SET_TEXT。
++     */
++    private static AccessibilityNodeInfo findInputNode(AccessibilityNodeInfo root) {
++        AccessibilityNodeInfo focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
++        if (focus != null && (focus.isEditable() || supportsSetText(focus))) {
++            return focus;
++        }
++        AccessibilityNodeInfo[] best = new AccessibilityNodeInfo[1];
++        walkForInput(root, best);
++        if (best[0] != null) {
++            return best[0];
++        }
++        return focus;
++    }
++
++    private static void walkForInput(AccessibilityNodeInfo node, AccessibilityNodeInfo[] best) {
++        if (node == null) {
++            return;
++        }
++        if (node.isEditable() || supportsSetText(node)) {
++            if (best[0] == null || node.isFocused()) {
++                best[0] = node;
++            }
++        }
++        for (int i = 0; i < node.getChildCount(); i++) {
++            walkForInput(node.getChild(i), best);
++        }
++    }
++
++    /**
++     * 往焦点输入框写文本。返回写入后的文本（用于校验）。
++     */
++    public static SetTextResult setText(int preferredDisplayId, String insert) {
++        try {
++            FocusInfo info = queryFocus(preferredDisplayId);
++            if (info == null) {
++                return new SetTextResult(false, "");
++            }
++            AccessibilityNodeInfo target = findTarget(preferredDisplayId);
++            if (target == null) {
++                return new SetTextResult(false, info.text);
++            }
++
++            // ⚠️ getText() 在空输入框上会返回 **hint（占位符）**，不能当已有文本拼进去。
++            // 用 getHintText() 识别：文本与 hint 相同就按空串处理。
++            String current = effectiveText(target);
++            int selStart = target.getTextSelectionStart();
++            int selEnd = target.getTextSelectionEnd();
++            if (selStart < 0 || selEnd < 0 || selStart > selEnd || selEnd > current.length()) {
++                selStart = current.length();
++                selEnd = current.length();
++            }
++            String merged = current.substring(0, selStart) + insert + current.substring(selEnd);
++            TEXT_CACHE.put(textCacheKey(target), merged);
++
++            Bundle args = new Bundle();
++            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, merged);
++            boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
++            Thread.sleep(80);
++
++            // 光标落到插入内容之后，连续输入才能接着往后写。
++            int caret = selStart + insert.length();
++            AccessibilityNodeInfo afterNode = findTarget(preferredDisplayId);
++            if (afterNode != null) {
++                Bundle sel = new Bundle();
++                sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, caret);
++                sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, caret);
++                afterNode.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
++            }
++
++            Thread.sleep(80);
++            FocusInfo after = queryFocus(preferredDisplayId);
++            return new SetTextResult(ok, after == null ? merged : after.text);
++        } catch (Throwable t) {
++            Ln.e("D_IME setText failed", t);
++            return new SetTextResult(false, "");
++        }
++    }
++
++    private static AccessibilityNodeInfo findTarget(int displayId) throws Exception {
++        SparseArray<List<AccessibilityWindowInfo>> all = windows();
++        if (all == null) {
++            return null;
++        }
++        for (int i = 0; i < all.size(); i++) {
++            int currentDisplayId = all.keyAt(i);
++            if (displayId >= 0 && currentDisplayId != displayId) {
++                continue;
++            }
++            for (AccessibilityWindowInfo window : all.valueAt(i)) {
++                AccessibilityNodeInfo root = window.getRoot();
++                if (root == null) {
++                    continue;
++                }
++                AccessibilityNodeInfo node = findInputNode(root);
++                if (node != null) {
++                    return node;
++                }
++            }
++        }
++        return null;
++    }
++
++    private static FocusInfo toFocusInfo(int displayId, AccessibilityNodeInfo node) {
++        Rect rect = new Rect();
++        node.getBoundsInScreen(rect);
++        String text = effectiveText(node);
++        // 自绘输入框（Compose）可能 isEditable()=false，但支持 SET_TEXT —— 对客户端来说
++        // 这也是"可输入"，否则电脑侧不会浮出输入框。
++        boolean editable = node.isEditable() || supportsSetText(node);
++        return new FocusInfo(displayId, node.isFocused(), editable,
++                rect.left, rect.top, rect.right, rect.bottom, text);
++    }
++
++    /**
++     * 取输入框的"真实文本"。
++     *
++     * ⚠️ 平台限制（无精确解）：TextView 在文本为空时会**故意**把 hint 作为节点的 text 上报
++     * （AOSP: "TextView should report in an AccessibilityNodeInfo's text its hint if the View
++     * text is empty"）。所以 `getText() == getHintText()` 既可能是"空框"，也可能是"用户输入
++     * 的内容恰好等于占位符"——单看节点无法区分。这里用四个信号消歧：
++     *
++     *   1) getHintText() 对比：text 与 hint 不同 → 一定是真实文本（最常见路径）；
++     *   2) 光标位置：空框光标在 0；text==hint 且光标 > 0 → 真实文本；
++     *   3) 读写缓存：本类记住该字段上次的真实文本；text==hint 且等于缓存里的非空值 → 真实文本
++     *      （我们自己写进去的内容也会更新缓存）；
++     *   4) 动作列表：空框通常没有 COPY/CUT/SELECT_ALL（没内容可操作），有则说明存在真实文本。
++     *      这一条依赖 app 实现，个别控件空着也暴露这些动作，仍可能误判。
++     *
++     * 仍无法区分的死角：app 把占位符当节点文本 + 用户输入内容与占位符完全相同 + 光标在 0
++     * + 该字段我们从未写过 + 动作列表为空。此时按"空"处理（宁可不在占位符后重复拼一段）。
++     *
++     * 要 100% 精确只能走 IME 的 InputConnection（getTextBeforeCursor），即需要安装并切换
++     * 伴随输入法——本项目当前不采用。
++     */
++    private static String effectiveText(AccessibilityNodeInfo node) {
++        CharSequence textChars = node.getText();
++        String text = textChars == null ? "" : textChars.toString();
++        if (android.os.Build.VERSION.SDK_INT < 26) {
++            return text;
++        }
++        CharSequence hintChars = node.getHintText();
++        String hint = hintChars == null ? "" : hintChars.toString();
++        if (!hint.isEmpty() && text.equals(hint)) {
++            int caret = node.getTextSelectionEnd();
++            String key = textCacheKey(node);
++            String cached = TEXT_CACHE.get(key);
++            if (caret > 0 || (cached != null && !cached.isEmpty() && cached.equals(text))) {
++                TEXT_CACHE.put(key, text);
++                return text;
++            }
++            // 第四判据：空框通常没有"可复制/剪切"动作（没内容），有则说明存在真实文本。
++            // 依赖 app 实现，仍有误判可能。
++            boolean hasTextActions = node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_COPY)
++                    || node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CUT);
++            if (hasTextActions) {
++                TEXT_CACHE.put(key, text);
++                return text;
++            }
++            TEXT_CACHE.put(key, "");
++            return "";
++        }
++        if (cachedTextMatches(node, text)) {
++            // 保持缓存更新，供下一次 hint 消歧使用
++            TEXT_CACHE.put(textCacheKey(node), text);
++        }
++        return text;
++    }
++
++    private static boolean cachedTextMatches(AccessibilityNodeInfo node, String text) {
++        String cached = TEXT_CACHE.get(textCacheKey(node));
++        return cached != null && cached.equals(text);
++    }
++
++    private static String textCacheKey(AccessibilityNodeInfo node) {
++        Rect r = new Rect();
++        node.getBoundsInScreen(r);
++        return node.getWindowId() + ":" + node.getClassName() + ":" + r;
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/Options.java b/server/src/main/java/com/genymobile/scrcpy/Options.java
+index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a791b01db 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/Options.java
++++ b/server/src/main/java/com/genymobile/scrcpy/Options.java
+@@ -60,13 +60,19 @@ public class Options {
+     private String audioEncoder;
+     private boolean powerOffScreenOnClose;
+     private boolean clipboardAutosync = true;
++    /// 是否启用 PC 输入法桥（ImeBridge）。一台设备上**只有一条 server 能注册 UiAutomation**，
++    /// 所以只让常驻的桌面连接开（ime_bridge=true），应用虚拟屏那几路不开。
++    private boolean imeBridge;
++    /// 调试日志开关（客户端「调试日志」里的 D_IME / D_AUDIO，下次启动生效）。
++    private boolean dIme;
++    private boolean dAudio;
+     private boolean downsizeOnError = true;
+     private boolean cleanup = true;
+     private boolean powerOn = true;
+ 
+     private NewDisplay newDisplay;
+     private boolean vdDestroyContent = true;
+-    private boolean vdSystemDecorations = true;
++    private boolean vdSystemDecorations = false;
+     private boolean flexDisplay;
+ 
+     private boolean keepActive;
+@@ -76,10 +82,13 @@ public class Options {
+     private Orientation captureOrientation = Orientation.Orient0;
+ 
+     private boolean listEncoders;
++    /// 打印当前编码器对设备分辨率的“最大支持尺寸”（计算值，不建流）。
++    private boolean codecMax;
+     private boolean listDisplays;
+     private boolean listCameras;
+     private boolean listCameraSizes;
+     private boolean listApps;
++    private boolean appIcons;
+ 
+     // Options not used by the scrcpy client, but useful to use scrcpy-server directly
+     private boolean sendDeviceMeta = true; // send device name and size
+@@ -235,6 +244,18 @@ public class Options {
+         return clipboardAutosync;
+     }
+ 
++    public boolean getImeBridge() {
++        return imeBridge;
++    }
++
++    public boolean getDIme() {
++        return dIme;
++    }
++
++    public boolean getDAudio() {
++        return dAudio;
++    }
++
+     public boolean getDownsizeOnError() {
+         return downsizeOnError;
+     }
+@@ -280,13 +301,17 @@ public class Options {
+     }
+ 
+     public boolean getList() {
+-        return listEncoders || listDisplays || listCameras || listCameraSizes || listApps;
++        return listEncoders || listDisplays || listCameras || listCameraSizes || listApps || appIcons || codecMax;
+     }
+ 
+     public boolean getListEncoders() {
+         return listEncoders;
+     }
+ 
++    public boolean getCodecMax() {
++        return codecMax;
++    }
++
+     public boolean getListDisplays() {
+         return listDisplays;
+     }
+@@ -303,6 +328,10 @@ public class Options {
+         return listApps;
+     }
+ 
++    public boolean getAppIcons() {
++        return appIcons;
++    }
++
+     public boolean getSendDeviceMeta() {
+         return sendDeviceMeta;
+     }
+@@ -422,6 +451,15 @@ public class Options {
+                 case "control":
+                     options.control = Boolean.parseBoolean(value);
+                     break;
++                case "ime_bridge":
++                    options.imeBridge = Boolean.parseBoolean(value);
++                    break;
++                case "d_ime":
++                    options.dIme = Boolean.parseBoolean(value);
++                    break;
++                case "d_audio":
++                    options.dAudio = Boolean.parseBoolean(value);
++                    break;
+                 case "display_id":
+                     options.displayId = Integer.parseInt(value);
+                     break;
+@@ -471,6 +509,9 @@ public class Options {
+                 case "list_encoders":
+                     options.listEncoders = Boolean.parseBoolean(value);
+                     break;
++                case "codec_max":
++                    options.codecMax = Boolean.parseBoolean(value);
++                    break;
+                 case "list_displays":
+                     options.listDisplays = Boolean.parseBoolean(value);
+                     break;
+@@ -483,6 +524,9 @@ public class Options {
+                 case "list_apps":
+                     options.listApps = Boolean.parseBoolean(value);
+                     break;
++                case "app_icons":
++                    options.appIcons = Boolean.parseBoolean(value);
++                    break;
+                 case "camera_id":
+                     if (!value.isEmpty()) {
+                         options.cameraId = value;
+diff --git a/server/src/main/java/com/genymobile/scrcpy/Server.java b/server/src/main/java/com/genymobile/scrcpy/Server.java
+index d7d1a76ba80b411a7acec02bde505fc83fe1821b..2557d7ba83f32d89d0b8cb919f0069efdc691b0c 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/Server.java
++++ b/server/src/main/java/com/genymobile/scrcpy/Server.java
+@@ -12,7 +12,12 @@ import com.genymobile.scrcpy.control.Controller;
+ import com.genymobile.scrcpy.device.DesktopConnection;
+ import com.genymobile.scrcpy.device.Device;
+ import com.genymobile.scrcpy.device.Streamer;
++import com.genymobile.scrcpy.display.DisplayInfo;
+ import com.genymobile.scrcpy.model.ConfigurationException;
++import com.genymobile.scrcpy.model.Size;
++import com.genymobile.scrcpy.video.VideoCodec;
++import com.genymobile.scrcpy.video.VideoConstraints;
++import com.genymobile.scrcpy.wrappers.ServiceManager;
+ import com.genymobile.scrcpy.model.NewDisplay;
+ import com.genymobile.scrcpy.opengl.OpenGLRunner;
+ import com.genymobile.scrcpy.util.Ln;
+@@ -239,6 +244,17 @@ public final class Server {
+ 
+         Options options = Options.parse(args);
+ 
++        // 调试日志开关（客户端「调试日志」节 → D_IME / D_AUDIO，下次启动生效）。
++        ImeBridge.setDebugEnabled(options.getDIme());
++        com.genymobile.scrcpy.audio.AudioRawRecorder.setDebugEnabled(options.getDAudio());
++        com.genymobile.scrcpy.audio.AudioPlaybackCapture.setDebugEnabled(options.getDAudio());
++
++        if (options.getImeBridge()) {
++            // PC 输入法桥（读焦点输入框 / 写文本）。一台设备只能有一条 server 注册 UiAutomation，
++            // 所以只有常驻连接带 ime_bridge=true。失败只降级，不影响投屏。
++            ImeBridge.init();
++        }
++
+         Ln.disableSystemStreams();
+         Ln.initLogLevel(options.getLogLevel());
+ 
+@@ -265,6 +281,14 @@ public final class Server {
+                 Ln.i("Processing Android apps... (this may take some time)");
+                 Ln.i(LogUtils.buildAppListMessage());
+             }
++            if (options.getAppIcons()) {
++                Workarounds.apply();
++                Ln.i("Exporting app icons...");
++                AppIcons.exportAll();
++            }
++            if (options.getCodecMax()) {
++                printCodecMax(options);
++            }
+             // Just print the requested data, do not mirror
+             return;
+         }
+@@ -276,6 +300,77 @@ public final class Server {
+         }
+     }
+ 
++    /// 用编码器能力（MediaCodecInfo.VideoCapabilities）直接算出“设备分辨率下能编的最大尺寸”，
++    /// 输出到真实 stdout（Ln.disableSystemStreams() 之后 System.out 已被置空）。
++    private static void printCodecMax(Options options) {
++        // 与真实投屏同源：真的创建一个编码器、configure + start，失败就按
++        // scrcpy 的回退链（2560/1920/1600/1280/1024/800）再试。
++        VideoCodec codec = options.getVideoCodec();
++        String mime = codec.getMimeType();
++        DisplayInfo displayInfo = ServiceManager.getDisplayManager().getDisplayInfo(0);
++        if (displayInfo == null) {
++            return;
++        }
++        Size display = displayInfo.getSize();
++        int[] fallbacks = {0, 2560, 1920, 1600, 1280, 1024, 800};
++        Size found = null;
++        for (int maxSize : fallbacks) {
++            Size candidate;
++            if (maxSize > 0) {
++                candidate = new Size(Math.min(display.getWidth(), maxSize) / 16 * 16,
++                                     Math.min(display.getHeight(), maxSize) / 16 * 16);
++            } else {
++                candidate = new Size(display.getWidth() / 16 * 16, display.getHeight() / 16 * 16);
++            }
++            if (candidate.getWidth() < 16 || candidate.getHeight() < 16) {
++                continue;
++            }
++            if (probeEncoderConfigure(options, mime, candidate)) {
++                found = candidate;
++                break;
++            }
++        }
++        String line = found != null
++                ? "CODEC_MAX=" + found.getWidth() + "x" + found.getHeight()
++                : "CODEC_MAX_ERROR";
++        try {
++            java.io.PrintStream out = new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out));
++            out.println(line);
++            out.flush();
++        } catch (Throwable t) {
++            // ignore
++        }
++        Ln.i(line);
++    }
++
++    /// 接受厂商上报：只做一次真实的编码器 configure（沿用 SurfaceEncoder.createFormat），
++    /// 不做建屏/出帧验证——厂商能力上报与实际不一致时，以 configure 能过为准。
++    private static boolean probeEncoderConfigure(Options options, String mime, Size size) {
++        android.media.MediaCodec encoder = null;
++        try {
++            encoder = android.media.MediaCodec.createEncoderByType(mime);
++            android.media.MediaFormat format = SurfaceEncoder.createFormat(mime,
++                    options.getVideoBitRate(), options.getMaxFps(), options.getVideoCodecOptions());
++            format.setInteger(android.media.MediaFormat.KEY_WIDTH, size.getWidth());
++            format.setInteger(android.media.MediaFormat.KEY_HEIGHT, size.getHeight());
++            encoder.configure(format, null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE);
++            encoder.createInputSurface();
++            encoder.start();
++            encoder.stop();
++            return true;
++        } catch (Throwable t) {
++            Ln.w("codec probe " + size.getWidth() + "x" + size.getHeight() + " failed", t);
++            return false;
++        } finally {
++            if (encoder != null) {
++                try {
++                    encoder.release();
++                } catch (Throwable ignored) {
++                    // ignore
++                }
++            }
++        }
++    }
+     @SuppressWarnings("deprecation")
+     private static void dropRootPrivileges() {
+         try {
+diff --git a/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java b/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java
+index 009a239ac573728a3a5b418d7241a7320c5bf601..55986066f0e2515f88389d1624112dbbe1836051 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java
++++ b/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java
+@@ -23,6 +23,26 @@ public final class AudioPlaybackCapture implements AudioCapture {
+ 
+     private AudioRecord recorder;
+     private AudioRecordReader reader;
++    /// 动态注册的 AudioPolicy：stop() 时必须反注册，否则重复 start() 会重复注册/泄漏。
++    private Object audioPolicy;
++
++    /// 只采集指定 UID 的音频（0 = 采集所有 media 播放）。
++    /// 应用窗口打开时设成该应用的 uid，避免把主屏上别的应用声音一起抓走。
++    private static volatile int targetUid = 0;
++
++    private static volatile boolean debugEnabled = false;
++
++    public static void setDebugEnabled(boolean enabled) {
++        debugEnabled = enabled;
++    }
++
++    public static void setTargetUid(int uid) {
++        targetUid = uid;
++    }
++
++    public static int getTargetUid() {
++        return targetUid;
++    }
+ 
+     public AudioPlaybackCapture(boolean keepPlayingOnDevice) {
+         this.keepPlayingOnDevice = keepPlayingOnDevice;
+@@ -45,10 +65,19 @@ public final class AudioPlaybackCapture implements AudioCapture {
+ 
+             AudioAttributes attributes = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
+ 
+-            // audioMixingRuleBuilder.addMixRule(AudioMixingRule.RULE_MATCH_ATTRIBUTE_USAGE, attributes);
+-            int ruleMatchAttributeUsageConstant = audioMixingRuleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null);
+-            Method addMixRuleMethod = audioMixingRuleBuilderClass.getMethod("addMixRule", int.class, Object.class);
+-            addMixRuleMethod.invoke(audioMixingRuleBuilder, ruleMatchAttributeUsageConstant, attributes);
++            int uid = targetUid;
++            if (uid > 0) {
++                // audioMixingRuleBuilder.addMixRule(AudioMixingRule.RULE_MATCH_UID, Integer.valueOf(uid));
++                int ruleMatchUidConstant = audioMixingRuleClass.getField("RULE_MATCH_UID").getInt(null);
++                Method addMixRuleMethod = audioMixingRuleBuilderClass.getMethod("addMixRule", int.class, Object.class);
++                addMixRuleMethod.invoke(audioMixingRuleBuilder, ruleMatchUidConstant, Integer.valueOf(uid));
++                if (debugEnabled) Ln.i("D_AUDIO playback capture: target uid=" + uid);;
++            } else {
++                // audioMixingRuleBuilder.addMixRule(AudioMixingRule.RULE_MATCH_ATTRIBUTE_USAGE, attributes);
++                int ruleMatchAttributeUsageConstant = audioMixingRuleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null);
++                Method addMixRuleMethod = audioMixingRuleBuilderClass.getMethod("addMixRule", int.class, Object.class);
++                addMixRuleMethod.invoke(audioMixingRuleBuilder, ruleMatchAttributeUsageConstant, attributes);
++            }
+ 
+             // AudioMixingRule audioMixingRule = builder.build();
+             Object audioMixingRule = audioMixingRuleBuilderClass.getMethod("build").invoke(audioMixingRuleBuilder);
+@@ -100,7 +129,9 @@ public final class AudioPlaybackCapture implements AudioCapture {
+ 
+             // audioPolicy.createAudioRecordSink(audioPolicy);
+             Method createAudioRecordSinkClass = audioPolicyClass.getMethod("createAudioRecordSink", audioMixClass);
+-            return (AudioRecord) createAudioRecordSinkClass.invoke(audioPolicy, audioMix);
++            AudioRecord record = (AudioRecord) createAudioRecordSinkClass.invoke(audioPolicy, audioMix);
++            this.audioPolicy = audioPolicy;
++            return record;
+         } catch (Exception e) {
+             Ln.e("Could not capture audio playback", e);
+             throw new AudioCaptureException();
+@@ -127,6 +158,20 @@ public final class AudioPlaybackCapture implements AudioCapture {
+         if (recorder != null) {
+             // Will call .stop() if necessary, without throwing an IllegalStateException
+             recorder.release();
++            recorder = null;
++            reader = null;
++        }
++        // 反注册动态 AudioPolicy，否则再次 start() 会重复注册（也避免资源泄漏）。
++        if (audioPolicy != null) {
++            try {
++                Class<?> audioPolicyClass = Class.forName("android.media.audiopolicy.AudioPolicy");
++                Method unregister = AudioManager.class.getDeclaredMethod("unregisterAudioPolicyStatic", audioPolicyClass);
++                unregister.setAccessible(true);
++                unregister.invoke(null, audioPolicy);
++            } catch (Throwable t) {
++                Ln.w("Could not unregister audio policy: " + t);
++            }
++            audioPolicy = null;
+         }
+     }
+ 
+diff --git a/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java b/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java
+index 9645bbbdc54fae5dd4adfec79cddb970ae51487d..7a87e35ba49a3bb17e29de2aaa2aff4b84146668 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java
+@@ -14,6 +14,42 @@ import java.nio.ByteBuffer;
+ 
+ public final class AudioRawRecorder implements AsyncProcessor {
+ 
++    /// 采集开关：默认关闭。客户端在有镜像窗口时才发 AUDIO_ENABLE，
++    /// 避免"连上就抓声音"把设备自己正在放的声音静音掉。
++    private static final java.util.concurrent.atomic.AtomicBoolean ENABLED =
++            new java.util.concurrent.atomic.AtomicBoolean(false);
++
++    /// 目标 UID 变了：让正在跑的采集循环退出一次，外层会按新 targetUid 重新 start()。
++    ///
++    /// 为什么必须这样：`AudioPlaybackCapture` 的 AudioPolicy 是在 `capture.start()`
++    /// 时按当时的 targetUid 建的；采集已经在跑时只改静态 UID 不会生效。客户端
++    /// `AUDIO_TARGET` 一变（桌面窗口关掉、只剩某个应用窗口），这里就重建一次。
++    private static final java.util.concurrent.atomic.AtomicBoolean RESTART_REQUESTED =
++            new java.util.concurrent.atomic.AtomicBoolean(false);
++
++    public static void requestRestart() {
++        RESTART_REQUESTED.set(true);
++    }
++
++    public static void setCaptureEnabled(boolean enabled) {
++        ENABLED.set(enabled);
++    }
++
++    /// 调试日志开关（客户端「调试日志」→ D_AUDIO，下次启动生效）。
++    private static volatile boolean debugEnabled = false;
++
++    public static void setDebugEnabled(boolean enabled) {
++        debugEnabled = enabled;
++    }
++
++    public static boolean isDebugEnabled() {
++        return debugEnabled;
++    }
++
++    public static boolean isCaptureEnabled() {
++        return ENABLED.get();
++    }
++
+     private final AudioCapture capture;
+     private final Streamer streamer;
+ 
+@@ -34,25 +70,55 @@ public final class AudioRawRecorder implements AsyncProcessor {
+         final ByteBuffer buffer = ByteBuffer.allocateDirect(AudioConfig.MAX_READ_SIZE);
+         final MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+ 
++        // 音频流头先写出去（客户端解析器据此建立音频通道）；采集本身等 ENABLED。
++        streamer.writeAudioHeader();
+         try {
+-            try {
+-                capture.start();
+-            } catch (Throwable t) {
+-                // Notify the client that the audio could not be captured
+-                streamer.writeDisableStream(false);
+-                throw t;
+-            }
+-
+-            streamer.writeAudioHeader();
+             while (!Thread.currentThread().isInterrupted()) {
+-                buffer.position(0);
+-                int r = capture.read(buffer, bufferInfo);
+-                if (r < 0) {
+-                    throw new IOException("Could not read audio: " + r);
++                if (!isCaptureEnabled()) {
++                    try {
++                        Thread.sleep(50);
++                    } catch (InterruptedException e) {
++                        break;
++                    }
++                    continue;
+                 }
+-                buffer.limit(r);
+ 
+-                streamer.writePacket(buffer, bufferInfo);
++                // 新一轮 start() 会读最新的 targetUid；先清掉上一轮留下的重启请求，
++                // 否则刚起来就会再被它打断一次。
++                RESTART_REQUESTED.set(false);
++                try {
++                    capture.start();
++                } catch (Throwable t) {
++                    // Notify the client that the audio could not be captured
++                    streamer.writeDisableStream(false);
++                    throw t;
++                }
++                if (debugEnabled) Ln.i("D_AUDIO capture enabled");
++
++                try {
++                    while (isCaptureEnabled() && !Thread.currentThread().isInterrupted()) {
++                        if (RESTART_REQUESTED.getAndSet(false)) {
++                            if (debugEnabled) Ln.i("D_AUDIO target changed, rebuilding capture");
++                            break;
++                        }
++                        buffer.position(0);
++                        int r = capture.read(buffer, bufferInfo);
++                        // 目标在 read() 阻塞期间变了：这块数据已经属于旧 AudioPolicy，
++                        // 丢掉并立刻回去重建，避免旧目标的音频再漏一包出去。
++                        if (RESTART_REQUESTED.getAndSet(false)) {
++                            if (debugEnabled) Ln.i("D_AUDIO target changed, rebuilding capture");
++                            break;
++                        }
++                        if (r < 0) {
++                            throw new IOException("Could not read audio: " + r);
++                        }
++                        buffer.limit(r);
++                        streamer.writePacket(buffer, bufferInfo);
++                    }
++                } finally {
++                    capture.stop();
++                    if (debugEnabled) Ln.i("D_AUDIO capture disabled");
++                }
+             }
+         } catch (IOException e) {
+             // Broken pipe is expected on close, because the socket is closed by the client
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+index 777873b1138b0bd99a8a31f10dc98e57a51f99b2..86e621d2378bb0fe602cd1ccb8506b55eb542db0 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+@@ -30,6 +30,19 @@ public final class ControlMessage {
+     public static final int TYPE_CAMERA_ZOOM_OUT = 20;
+     public static final int TYPE_RESIZE_DISPLAY = 21;
+     public static final int TYPE_SCAN_FILE = 22;
++    public static final int TYPE_SET_LIFECYCLE_TARGET = 23;
++    public static final int TYPE_SET_ACTIVITY_EVENT_DEBUG = 24;
++    public static final int TYPE_REPORT_ACTIVITY_STATE = 25;
++    // PC 输入法桥：请求当前焦点输入框信息 / 往焦点输入框写文本（支持 Unicode）
++    public static final int TYPE_GET_FOCUS_INFO = 26;
++    public static final int TYPE_SET_TEXT = 27;
++    // 音频采集开关：默认关闭，有镜像窗口才开，避免连上就把设备声音抓走（设备会静音）。
++    public static final int TYPE_AUDIO_ENABLE = 28;
++    public static final int TYPE_AUDIO_DISABLE = 29;
++    /// 定向采集：只抓这个包的音频（空串 = 抓所有应用，桌面窗口用）。
++    public static final int TYPE_AUDIO_TARGET = 30;
++    /// 运行时切换调试日志（bit0 = D_IME，bit1 = D_AUDIO）。
++    public static final int TYPE_SET_DEBUG = 31;
+ 
+     public static final long SEQUENCE_INVALID = 0;
+ 
+@@ -60,6 +73,12 @@ public final class ControlMessage {
+     private int productId;
+     private int width;
+     private int height;
++    private int lifecycleDisplayId;
++    private boolean activityEventDebug;
++    /// GET_FOCUS_INFO / SET_TEXT 的目标显示 id（-1 表示没带，退回本连接自己的屏）。
++    private int targetDisplayId = -1;
++    /// 调试日志位（bit0 = D_IME，bit1 = D_AUDIO），仅 TYPE_SET_DEBUG 使用。
++    private int debugFlags;
+ 
+     private ControlMessage() {
+     }
+@@ -140,6 +159,43 @@ public final class ControlMessage {
+         return msg;
+     }
+ 
++    public static ControlMessage createSetText(int displayId, String text) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_SET_TEXT;
++        msg.targetDisplayId = displayId;
++        msg.text = text;
++        return msg;
++    }
++
++    public static ControlMessage createAudioTarget(String packageName) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_AUDIO_TARGET;
++        msg.text = packageName;
++        return msg;
++    }
++
++    public static ControlMessage createSetDebug(int flags) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_SET_DEBUG;
++        msg.debugFlags = flags;
++        return msg;
++    }
++
++    public int getDebugFlags() {
++        return debugFlags;
++    }
++
++    public static ControlMessage createGetFocusInfo(int displayId) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_GET_FOCUS_INFO;
++        msg.targetDisplayId = displayId;
++        return msg;
++    }
++
++    public int getTargetDisplayId() {
++        return targetDisplayId;
++    }
++
+     public static ControlMessage createUhidCreate(int id, int vendorId, int productId, String name, byte[] reportDesc) {
+         ControlMessage msg = new ControlMessage();
+         msg.type = TYPE_UHID_CREATE;
+@@ -195,6 +251,20 @@ public final class ControlMessage {
+         return msg;
+     }
+ 
++    public static ControlMessage createSetLifecycleTarget(String packageName) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_SET_LIFECYCLE_TARGET;
++        msg.text = packageName;
++        return msg;
++    }
++
++    public static ControlMessage createSetActivityEventDebug(boolean enabled) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_SET_ACTIVITY_EVENT_DEBUG;
++        msg.activityEventDebug = enabled;
++        return msg;
++    }
++
+     public int getType() {
+         return type;
+     }
+@@ -286,4 +356,7 @@ public final class ControlMessage {
+     public int getHeight() {
+         return height;
+     }
++    public boolean getActivityEventDebug() {
++        return activityEventDebug;
++    }
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+index b2591d6d8b934afcdfea774ed9f5accbe35cecad..82b51e61530ad38e779d5fcbb030ab30036e470e 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+@@ -64,6 +64,23 @@ public class ControlMessageReader {
+                 return parseResizeDisplay();
+             case ControlMessage.TYPE_SCAN_FILE:
+                 return parseScanFile();
++            case ControlMessage.TYPE_SET_LIFECYCLE_TARGET:
++                return parseSetLifecycleTarget();
++            case ControlMessage.TYPE_SET_ACTIVITY_EVENT_DEBUG:
++                return parseSetActivityEventDebug();
++            case ControlMessage.TYPE_REPORT_ACTIVITY_STATE:
++                return ControlMessage.createEmpty(type);
++            case ControlMessage.TYPE_GET_FOCUS_INFO:
++                return parseGetFocusInfo();
++            case ControlMessage.TYPE_SET_TEXT:
++                return parseSetText();
++            case ControlMessage.TYPE_AUDIO_ENABLE:
++            case ControlMessage.TYPE_AUDIO_DISABLE:
++                return ControlMessage.createEmpty(type);
++            case ControlMessage.TYPE_AUDIO_TARGET:
++                return parseAudioTarget();
++            case ControlMessage.TYPE_SET_DEBUG:
++                return parseSetDebug();
+             default:
+                 throw new ControlProtocolException("Unknown event type: " + type);
+         }
+@@ -144,6 +161,24 @@ public class ControlMessageReader {
+         return ControlMessage.createSetClipboard(sequence, text, paste);
+     }
+ 
++    private ControlMessage parseGetFocusInfo() throws IOException {
++        int displayId = dis.readInt();
++        return ControlMessage.createGetFocusInfo(displayId);
++    }
++
++    private ControlMessage parseSetText() throws IOException {
++        int displayId = dis.readInt();
++        return ControlMessage.createSetText(displayId, parseString());
++    }
++
++    private ControlMessage parseAudioTarget() throws IOException {
++        return ControlMessage.createAudioTarget(parseString());
++    }
++
++    private ControlMessage parseSetDebug() throws IOException {
++        return ControlMessage.createSetDebug(dis.readUnsignedByte());
++    }
++
+     private ControlMessage parseSetDisplayPower() throws IOException {
+         boolean on = dis.readBoolean();
+         return ControlMessage.createSetDisplayPower(on);
+@@ -190,6 +225,16 @@ public class ControlMessageReader {
+         return ControlMessage.createScanFile(path);
+     }
+ 
++    private ControlMessage parseSetLifecycleTarget() throws IOException {
++        String packageName = parseString();
++        return ControlMessage.createSetLifecycleTarget(packageName);
++    }
++
++    private ControlMessage parseSetActivityEventDebug() throws IOException {
++        boolean enabled = dis.readUnsignedByte() != 0;
++        return ControlMessage.createSetActivityEventDebug(enabled);
++    }
++
+     private Position parsePosition() throws IOException {
+         int x = dis.readInt();
+         int y = dis.readInt();
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+index 55d6e11b8b5e6d45362cf718ff2269be5613d87f..8b3222d2b5939ea97457f3fa7972bd99f5aee7ed 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+@@ -3,6 +3,7 @@ package com.genymobile.scrcpy.control;
+ import com.genymobile.scrcpy.AndroidVersions;
+ import com.genymobile.scrcpy.AsyncProcessor;
+ import com.genymobile.scrcpy.CleanUp;
++import com.genymobile.scrcpy.ImeBridge;
+ import com.genymobile.scrcpy.Options;
+ import com.genymobile.scrcpy.device.Device;
+ import com.genymobile.scrcpy.display.DisplayInfo;
+@@ -91,6 +92,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+     private final ControlChannel controlChannel;
+     private final CleanUp cleanUp;
+     private final DeviceMessageSender sender;
++    private final VirtualDisplayLifecycleMonitor lifecycleMonitor;
+     private final boolean clipboardAutosync;
+     private final boolean powerOn;
+     private final boolean keepActive;
+@@ -125,6 +127,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             this.clipboardAutosync = false;
+             this.powerOn = false;
+             this.keepActive = false;
++            this.lifecycleMonitor = null;
+             return;
+         }
+ 
+@@ -135,6 +138,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         this.keepActive = options.getKeepActive();
+         initPointers();
+         sender = new DeviceMessageSender(controlChannel);
++        lifecycleMonitor = new VirtualDisplayLifecycleMonitor(sender);
+ 
+         supportsInputEvents = Device.supportsInputEvents(displayId);
+         if (!supportsInputEvents) {
+@@ -165,6 +169,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+ 
+     @Override
+     public void onNewVirtualDisplay(int virtualDisplayId, PositionMapper positionMapper) {
++        if (lifecycleMonitor != null) {
++            lifecycleMonitor.setDisplayId(virtualDisplayId);
++        }
+         DisplayData data = new DisplayData(virtualDisplayId, positionMapper);
+         DisplayData old = this.displayData.getAndSet(data);
+         if (old == null) {
+@@ -297,6 +304,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+ 
+     @Override
+     public void stop() {
++        if (lifecycleMonitor != null) {
++            lifecycleMonitor.stop();
++        }
+         if (keepActiveThread != null) {
+             keepActiveThread.interrupt();
+         }
+@@ -416,6 +426,41 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+                 case ControlMessage.TYPE_SCAN_FILE:
+                     scanFile(msg.getText());
+                     return true;
++                case ControlMessage.TYPE_SET_LIFECYCLE_TARGET:
++                    if (lifecycleMonitor != null) {
++                        lifecycleMonitor.setTargetPackage(msg.getText());
++                    }
++                    return true;
++                case ControlMessage.TYPE_SET_ACTIVITY_EVENT_DEBUG:
++                    if (lifecycleMonitor != null) {
++                        lifecycleMonitor.setDebugEnabled(msg.getActivityEventDebug());
++                    }
++                    return true;
++                case ControlMessage.TYPE_REPORT_ACTIVITY_STATE:
++                    if (lifecycleMonitor != null) {
++                        lifecycleMonitor.reportNow("host back/report");
++                    }
++                    return true;
++                case ControlMessage.TYPE_GET_FOCUS_INFO:
++                    sendFocusInfo(msg.getTargetDisplayId());
++                    return true;
++                case ControlMessage.TYPE_SET_TEXT:
++                    setImeText(msg.getTargetDisplayId(), msg.getText());
++                    return true;
++                case ControlMessage.TYPE_AUDIO_TARGET:
++                    setAudioTarget(msg.getText());
++                    return true;
++                case ControlMessage.TYPE_SET_DEBUG:
++                    setDebugFlags(msg.getDebugFlags());
++                    return true;
++                case ControlMessage.TYPE_AUDIO_ENABLE:
++                    com.genymobile.scrcpy.audio.AudioRawRecorder.setCaptureEnabled(true);
++                    if (com.genymobile.scrcpy.audio.AudioRawRecorder.isDebugEnabled()) Ln.i("D_AUDIO capture: enabled by client");;
++                    return true;
++                case ControlMessage.TYPE_AUDIO_DISABLE:
++                    com.genymobile.scrcpy.audio.AudioRawRecorder.setCaptureEnabled(false);
++                    if (com.genymobile.scrcpy.audio.AudioRawRecorder.isDebugEnabled()) Ln.i("D_AUDIO capture: disabled by client");;
++                    return true;
+                 default:
+                     // fall through
+             }
+@@ -704,6 +749,67 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         }
+     }
+ 
++    private void setAudioTarget(String packageName) {
++        try {
++            if (packageName == null || packageName.isEmpty()) {
++                applyAudioTargetUid(0, "all apps");
++                return;
++            }
++            android.content.pm.PackageManager pm = com.genymobile.scrcpy.FakeContext.get().getPackageManager();
++            android.content.pm.ApplicationInfo info = pm.getApplicationInfo(packageName, 0);
++            applyAudioTargetUid(info.uid, packageName + " uid=" + info.uid);
++        } catch (Throwable t) {
++            if (com.genymobile.scrcpy.audio.AudioRawRecorder.isDebugEnabled()) Ln.w("D_AUDIO could not resolve target " + packageName + ", fallback to all: " + t);;
++            applyAudioTargetUid(0, "all apps (fallback)");
++        }
++    }
++
++    /// 设置采集目标 UID；如果采集已经在跑且 UID 变了，立刻重建一次 AudioPolicy。
++    ///
++    /// `AudioPlaybackCapture` 的 AudioPolicy 只在 `capture.start()` 时按 targetUid 建，
++    /// 采集中途改静态 UID 不会生效。桌面窗口关掉、只剩应用窗口时，目标从“全部”变成
++    /// 某个包，必须让 `AudioRawRecorder` 退出当前循环再按新目标 start，否则会继续混音。
++    private void applyAudioTargetUid(int uid, String description) {
++        int oldUid = com.genymobile.scrcpy.audio.AudioPlaybackCapture.getTargetUid();
++        com.genymobile.scrcpy.audio.AudioPlaybackCapture.setTargetUid(uid);
++
++        if (com.genymobile.scrcpy.audio.AudioRawRecorder.isDebugEnabled()) {
++            Ln.i("D_AUDIO target: " + description);
++        }
++        if (uid != oldUid && com.genymobile.scrcpy.audio.AudioRawRecorder.isCaptureEnabled()) {
++            com.genymobile.scrcpy.audio.AudioRawRecorder.requestRestart();
++            if (com.genymobile.scrcpy.audio.AudioRawRecorder.isDebugEnabled()) {
++                Ln.i("D_AUDIO target uid " + oldUid + " -> " + uid + ", rebuild capture");
++            }
++        }
++    }
++
++    /// 运行时切换调试日志（客户端「调试日志」开关即时生效，不必重开会话）。
++    private void setDebugFlags(int flags) {
++        ImeBridge.setDebugEnabled((flags & 0x1) != 0);
++        com.genymobile.scrcpy.audio.AudioRawRecorder.setDebugEnabled((flags & 0x2) != 0);
++        com.genymobile.scrcpy.audio.AudioPlaybackCapture.setDebugEnabled((flags & 0x2) != 0);
++        Ln.i("Debug flags: ime=" + ((flags & 0x1) != 0) + " audio=" + ((flags & 0x2) != 0));
++    }
++
++    private void sendFocusInfo(int targetDisplayId) {
++        // 目标屏由客户端指定：应用窗口要的是它自己的虚拟屏，绝不能退到主屏去。
++        int displayId = targetDisplayId >= 0 ? targetDisplayId : getActionDisplayId();
++        ImeBridge.FocusInfo info = ImeBridge.queryFocus(displayId);
++        if (info == null) {
++            sender.send(DeviceMessage.createFocusInfo(displayId, false, false, 0, 0, 0, 0, ""));
++        } else {
++            sender.send(DeviceMessage.createFocusInfo(info.displayId, info.focused, info.editable,
++                    info.left, info.top, info.right, info.bottom, info.text));
++        }
++    }
++
++    private void setImeText(int targetDisplayId, String text) {
++        int displayId = targetDisplayId >= 0 ? targetDisplayId : getActionDisplayId();
++        ImeBridge.SetTextResult result = ImeBridge.setText(displayId, text);
++        sender.send(DeviceMessage.createSetTextResult(result.success, result.text));
++    }
++
+     private boolean setClipboard(String text, boolean paste, long sequence) {
+         isSettingClipboard.set(true);
+         boolean ok = Device.setClipboardText(text);
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
+index 079a7a04fb9fc183aa4c03ea26d4ecc35192cd77..d52783b8d7d8574f3382f8d0573c45e27f6335b6 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
+@@ -5,12 +5,25 @@ public final class DeviceMessage {
+     public static final int TYPE_CLIPBOARD = 0;
+     public static final int TYPE_ACK_CLIPBOARD = 1;
+     public static final int TYPE_UHID_OUTPUT = 2;
++    public static final int TYPE_VIRTUAL_DISPLAY_ENDED = 3;
++    // PC 输入法桥：焦点输入框信息 / 写文本结果
++    public static final int TYPE_FOCUS_INFO = 4;
++    public static final int TYPE_SET_TEXT_RESULT = 5;
+ 
+     private int type;
+     private String text;
+     private long sequence;
+     private int id;
+     private byte[] data;
++    private int displayId;
++    private int lifecycleReason;
++    private boolean focused;
++    private boolean editable;
++    private boolean success;
++    private int left;
++    private int top;
++    private int right;
++    private int bottom;
+ 
+     private DeviceMessage() {
+     }
+@@ -37,6 +50,37 @@ public final class DeviceMessage {
+         return event;
+     }
+ 
++    public static DeviceMessage createVirtualDisplayEnded(int displayId, int reason) {
++        DeviceMessage event = new DeviceMessage();
++        event.type = TYPE_VIRTUAL_DISPLAY_ENDED;
++        event.displayId = displayId;
++        event.lifecycleReason = reason;
++        return event;
++    }
++
++    public static DeviceMessage createFocusInfo(int displayId, boolean focused, boolean editable,
++                                                int left, int top, int right, int bottom, String text) {
++        DeviceMessage event = new DeviceMessage();
++        event.type = TYPE_FOCUS_INFO;
++        event.displayId = displayId;
++        event.focused = focused;
++        event.editable = editable;
++        event.left = left;
++        event.top = top;
++        event.right = right;
++        event.bottom = bottom;
++        event.text = text;
++        return event;
++    }
++
++    public static DeviceMessage createSetTextResult(boolean success, String text) {
++        DeviceMessage event = new DeviceMessage();
++        event.type = TYPE_SET_TEXT_RESULT;
++        event.success = success;
++        event.text = text;
++        return event;
++    }
++
+     public int getType() {
+         return type;
+     }
+@@ -56,4 +100,40 @@ public final class DeviceMessage {
+     public byte[] getData() {
+         return data;
+     }
++
++    public int getDisplayId() {
++        return displayId;
++    }
++
++    public int getLifecycleReason() {
++        return lifecycleReason;
++    }
++
++    public boolean isFocused() {
++        return focused;
++    }
++
++    public boolean isEditable() {
++        return editable;
++    }
++
++    public boolean isSuccess() {
++        return success;
++    }
++
++    public int getLeft() {
++        return left;
++    }
++
++    public int getTop() {
++        return top;
++    }
++
++    public int getRight() {
++        return right;
++    }
++
++    public int getBottom() {
++        return bottom;
++    }
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
+index a18a2e5dcd8888399e17f79425f6b536339bd6ab..4dcab3aad13557e7aba0a4751db7b5fe42796806 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
+@@ -12,6 +12,7 @@ public class DeviceMessageWriter {
+ 
+     private static final int MESSAGE_MAX_SIZE = 1 << 18; // 256k
+     public static final int CLIPBOARD_TEXT_MAX_LENGTH = MESSAGE_MAX_SIZE - 5; // type: 1 byte; length: 4 bytes
++    private static final int TEXT_MAX_LENGTH = MESSAGE_MAX_SIZE - 64;
+ 
+     private final DataOutputStream dos;
+ 
+@@ -39,9 +40,34 @@ public class DeviceMessageWriter {
+                 dos.writeShort(data.length);
+                 dos.write(data);
+                 break;
++            case DeviceMessage.TYPE_VIRTUAL_DISPLAY_ENDED:
++                dos.writeInt(msg.getDisplayId());
++                dos.writeByte(msg.getLifecycleReason());
++                break;
++            case DeviceMessage.TYPE_FOCUS_INFO:
++                dos.writeInt(msg.getDisplayId());
++                dos.writeByte(msg.isFocused() ? 1 : 0);
++                dos.writeByte(msg.isEditable() ? 1 : 0);
++                dos.writeInt(msg.getLeft());
++                dos.writeInt(msg.getTop());
++                dos.writeInt(msg.getRight());
++                dos.writeInt(msg.getBottom());
++                writeString(msg.getText());
++                break;
++            case DeviceMessage.TYPE_SET_TEXT_RESULT:
++                dos.writeByte(msg.isSuccess() ? 1 : 0);
++                writeString(msg.getText());
++                break;
+             default:
+                 throw new ControlProtocolException("Unknown event type: " + type);
+         }
+         dos.flush();
+     }
++
++    private void writeString(String text) throws IOException {
++        byte[] raw = text == null ? new byte[0] : text.getBytes(StandardCharsets.UTF_8);
++        int len = StringUtils.getUtf8TruncationIndex(raw, TEXT_MAX_LENGTH);
++        dos.writeInt(len);
++        dos.write(raw, 0, len);
++    }
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/VirtualDisplayLifecycleMonitor.java b/server/src/main/java/com/genymobile/scrcpy/control/VirtualDisplayLifecycleMonitor.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..3879ecd34e3cc487403264f2fbac81adda39da36
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/control/VirtualDisplayLifecycleMonitor.java
+@@ -0,0 +1,512 @@
++package com.genymobile.scrcpy.control;
++
++import com.genymobile.scrcpy.util.Ln;
++import com.genymobile.scrcpy.wrappers.DisplayManager;
++import com.genymobile.scrcpy.wrappers.ServiceManager;
++import com.genymobile.scrcpy.display.DisplayInfo;
++import com.genymobile.scrcpy.model.Size;
++
++import android.annotation.SuppressLint;
++import android.content.ComponentName;
++import android.os.Binder;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.os.IInterface;
++
++import java.lang.reflect.Field;
++import java.lang.reflect.Method;
++import java.lang.reflect.Proxy;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Collections;
++import java.util.Set;
++
++@SuppressLint("BlockedPrivateApi")
++public final class VirtualDisplayLifecycleMonitor {
++    private final DeviceMessageSender sender;
++    private final Object sync = new Object();
++
++    private int displayId = -1;
++    private String targetPackage = "";
++    private boolean started;
++    private boolean ended;
++    private boolean targetSeen;
++    private boolean debugEnabled;
++    private boolean forceReport;
++    private final Set<Integer> targetTaskIds = new HashSet<>();
++    private Set<Integer> lastTaskIds = Collections.emptySet();
++    private Handler lifecycleHandler;
++    private final Runnable lifecyclePoll = new Runnable() {
++        @Override
++        public void run() {
++            checkTargetTasks();
++            synchronized (sync) {
++                if (!ended && lifecycleHandler != null) {
++                    lifecycleHandler.postDelayed(this, 250);
++                }
++            }
++        }
++    };
++
++    private HandlerThread handlerThread;
++    private DisplayManager.DisplayListenerHandle displayListenerHandle;
++    private Object taskStackListenerProxy;
++    private Object activityTaskManager;
++
++    private final Binder taskStackBinder = new Binder();
++
++    public VirtualDisplayLifecycleMonitor(DeviceMessageSender sender) {
++        this.sender = sender;
++    }
++
++    public void setDisplayId(int displayId) {
++        synchronized (sync) {
++            this.displayId = displayId;
++        }
++        if (displayId > 0) {
++            start();
++        }
++    }
++
++    public void setDebugEnabled(boolean enabled) {
++        synchronized (sync) {
++            this.debugEnabled = enabled;
++        }
++        if (enabled) {
++            Ln.i("D_ACTIVITY_EVENT: monitor debug enabled");
++        }
++    }
++
++    public void reportNow(String source) {
++        synchronized (sync) {
++            forceReport = true;
++        }
++        debugLn("report state requested source=" + source);
++        checkTargetTasks();
++    }
++
++    public void setTargetPackage(String targetPackage) {
++        String normalized = targetPackage == null ? "" : targetPackage.trim();
++        final boolean canStart;
++        synchronized (sync) {
++            if (started && normalized.equals(this.targetPackage)) {
++                return;
++            }
++            this.targetPackage = normalized;
++            this.started = false;
++            this.ended = false;
++            this.targetSeen = false;
++            this.targetTaskIds.clear();
++            this.lastTaskIds = Collections.emptySet();
++            canStart = this.displayId > 0 && !normalized.isEmpty();
++        }
++        if (canStart) {
++            start();
++        }
++    }
++
++    public void start() {
++        synchronized (sync) {
++            if (started || ended || displayId <= 0 || targetPackage.isEmpty()) {
++                return;
++            }
++            started = true;
++        }
++
++        debugLn("start display=" + displayId + " package=" + targetPackage);
++        try {
++            DisplayInfo displayInfo =
++                    ServiceManager.getDisplayManager().getDisplayInfo(displayId);
++            if (displayInfo != null) {
++                Size size = displayInfo.getSize();
++                debugLn("initial display state display=" + displayId
++                        + " size=" + size.getWidth() + "x" + size.getHeight()
++                        + " dpi=" + displayInfo.getDpi()
++                        + " rotation=" + displayInfo.getRotation());
++            } else {
++                debugLn("initial display state display=" + displayId
++                        + " size=unavailable");
++            }
++        } catch (Exception e) {
++            debugLn("initial display state query failed=" + e);
++        }
++
++        handlerThread = new HandlerThread("VDisplayLifecycle");
++        handlerThread.start();
++        Handler handler = new Handler(handlerThread.getLooper());
++        lifecycleHandler = handler;
++
++        displayListenerHandle = ServiceManager.getDisplayManager().registerDisplayListener(
++                new DisplayManager.DisplayListener() {
++                    @Override
++                    public void onDisplayChanged(int eventDisplayId) {
++                        debugLn("display changed id=" + eventDisplayId);
++                        if (eventDisplayId == displayId) {
++                            checkTargetTasks();
++                        }
++                    }
++
++                    @Override
++                    public void onDisplayRemoved(int eventDisplayId) {
++                        debugLn("display removed id=" + eventDisplayId);
++                        if (eventDisplayId == displayId) {
++                            endVirtualDisplay(0);
++                        }
++                    }
++                },
++                handler);
++
++        registerTaskStackListener();
++        checkTargetTasks();
++        lifecycleHandler.postDelayed(lifecyclePoll, 250);
++    }
++
++    private void registerTaskStackListener() {
++        try {
++            Class<?> listenerClass = Class.forName("android.app.ITaskStackListener");
++            taskStackListenerProxy = Proxy.newProxyInstance(
++                    ClassLoader.getSystemClassLoader(),
++                    new Class<?>[] {listenerClass},
++                    (proxy, method, args) -> {
++                        if ("asBinder".equals(method.getName())) {
++                            return taskStackBinder;
++                        }
++                        if ("onTaskRemoved".equals(method.getName()) && args != null
++                                && args.length == 1) {
++                            try {
++                                int removedTaskId = (int) args[0];
++                                debugLn("task removed task=" + removedTaskId);
++                                checkTargetTasks();
++                            } catch (Exception e) {
++                                Ln.w("VirtualDisplayLifecycleMonitor: task removed callback failed");
++                            }
++                            return null;
++                        }
++                        if ("onTaskRemovalStarted".equals(method.getName())
++                                && args != null && args.length == 1
++                                && args[0] != null) {
++                            Integer taskId = getIntField(args[0], "taskId");
++                            if (taskId != null) {
++                                debugLn("task removal started task=" + taskId);
++                                checkTargetTasks();
++                            }
++                            return null;
++                        }
++                        if ("onBackPressedOnTaskRoot".equals(method.getName())
++                                && args != null && args.length == 1
++                                && args[0] != null) {
++                            Integer taskId = getIntField(args[0], "taskId");
++                            debugLn("back pressed on task root task=" + taskId);
++                            checkTargetTasks();
++                            return null;
++                        }
++                        if (method.getName().startsWith("on")) {
++                            debugLn("task stack callback=" + method.getName());
++                            checkTargetTasks();
++                        }
++                        return null;
++                    });
++
++            IInterface manager = getActivityTaskManager();
++            if (manager == null) {
++                Ln.w("VirtualDisplayLifecycleMonitor: IActivityTaskManager unavailable");
++                return;
++            }
++            activityTaskManager = manager;
++            boolean registered = false;
++            for (Method method : manager.getClass().getMethods()) {
++                if ("registerTaskStackListener".equals(method.getName())) {
++                    Class<?>[] types = method.getParameterTypes();
++                    try {
++                        if (types.length == 1
++                                && types[0].isAssignableFrom(listenerClass)) {
++                            method.invoke(manager, taskStackListenerProxy);
++                            registered = true;
++                        } else if (types.length == 2
++                                && types[0].isAssignableFrom(listenerClass)
++                                && types[1] == boolean.class) {
++                            method.invoke(manager, taskStackListenerProxy, false);
++                            registered = true;
++                        }
++                    } catch (Exception e) {
++                        debugLn("register overload failed types="
++                                + java.util.Arrays.toString(types));
++                    }
++                    if (registered) {
++                        break;
++                    }
++                }
++            }
++            if (registered) {
++                debugLn("task stack listener registered");
++            } else {
++                debugLn("task stack listener registration not supported");
++            }
++        } catch (Exception e) {
++            Ln.e("VirtualDisplayLifecycleMonitor: task listener unavailable", e);
++        }
++    }
++
++    private IInterface getActivityTaskManager() {
++        try {
++            Class<?> activityTaskManagerClass =
++                    Class.forName("android.app.ActivityTaskManager");
++            Method getService = activityTaskManagerClass.getDeclaredMethod("getService");
++            getService.setAccessible(true);
++            return (IInterface) getService.invoke(null);
++        } catch (Exception first) {
++            try {
++                IInterface service = (IInterface) ServiceManager.class
++                        .getMethod("getService", String.class, String.class)
++                        .invoke(null, "activity_task",
++                                "android.app.IActivityTaskManager");
++                if (service != null) {
++                    return service;
++                }
++            } catch (Exception ignored) {
++            }
++            Ln.w("VirtualDisplayLifecycleMonitor: IActivityTaskManager unavailable");
++            return null;
++        }
++    }
++
++    private void checkTargetTasks() {
++        final int id;
++        final String packageName;
++        synchronized (sync) {
++            if (ended || !started) {
++                return;
++            }
++            id = displayId;
++            packageName = targetPackage;
++        }
++        if (id <= 0 || packageName.isEmpty()) {
++            return;
++        }
++
++        Set<Integer> currentTaskIds = new HashSet<>();
++        boolean reportRequested;
++        synchronized (sync) {
++            reportRequested = forceReport;
++            forceReport = false;
++        }
++        try {
++            IInterface manager = (IInterface) activityTaskManager;
++            if (manager == null) {
++                manager = getActivityTaskManager();
++            }
++            if (manager == null) {
++                return;
++            }
++
++            Method getTasks = null;
++            Object result = null;
++            for (Method method : manager.getClass().getMethods()) {
++                if (!"getTasks".equals(method.getName())) {
++                    continue;
++                }
++                Class<?>[] types = method.getParameterTypes();
++                try {
++                    if (types.length == 4
++                            && types[0] == int.class
++                            && types[1] == boolean.class
++                            && types[2] == boolean.class
++                            && types[3] == int.class) {
++                        getTasks = method;
++                        result = method.invoke(manager, 100, false, false, id);
++                    } else if (types.length == 3
++                            && types[0] == int.class
++                            && types[1] == boolean.class
++                            && types[2] == boolean.class) {
++                        getTasks = method;
++                        result = method.invoke(manager, 100, false, false);
++                    } else if (types.length == 1 && types[0] == int.class) {
++                        getTasks = method;
++                        result = method.invoke(manager, 100);
++                    } else if (types.length == 0) {
++                        getTasks = method;
++                        result = method.invoke(manager);
++                    }
++                } catch (Exception e) {
++                    debugLn("getTasks overload failed types="
++                            + java.util.Arrays.toString(types));
++                }
++                if (result instanceof List<?>) {
++                    break;
++                }
++            }
++            if (!(result instanceof List<?>)) {
++                debugLn("getTasks no list result display=" + id);
++                return;
++            }
++
++            List<?> taskList = (List<?>) result;
++            Set<Integer> displayedTasks = new HashSet<>();
++            for (Object task : taskList) {
++                Integer taskDisplayId = getIntField(task, "displayId");
++                if (taskDisplayId != null && taskDisplayId == id) {
++                    Integer taskId = getIntField(task, "taskId");
++                    if (taskId == null) {
++                        taskId = getIntField(task, "id");
++                    }
++                    if (taskId != null) {
++                        displayedTasks.add(taskId);
++                    }
++                }
++            }
++            boolean snapshotChanged;
++            synchronized (sync) {
++                snapshotChanged = !lastTaskIds.equals(displayedTasks);
++            }
++            if (reportRequested || snapshotChanged) {
++                debugLn("getTasks count=" + taskList.size() + " display=" + id);
++                debugLn("display task count=" + displayedTasks.size());
++            }
++            for (Object task : taskList) {
++                Integer taskDisplayId = getIntField(task, "displayId");
++                if (taskDisplayId != null && taskDisplayId == id) {
++                    Integer taskId = getIntField(task, "taskId");
++                    if (taskId == null) {
++                        taskId = getIntField(task, "id");
++                    }
++                    if (taskId != null) {
++                        String topPackage = getComponentPackage(task, "topActivity");
++                        String basePackage = getComponentPackage(task, "baseActivity");
++                        if (reportRequested || snapshotChanged) {
++                            debugLn("task snapshot display=" + id + " task=" + taskId
++                                    + " top=" + topPackage + " base=" + basePackage);
++                        }
++                    }
++                }
++            }
++            currentTaskIds.addAll(displayedTasks);
++        } catch (Exception e) {
++            Ln.w("VirtualDisplayLifecycleMonitor: task query failed: " + e);
++            return;
++        }
++
++        synchronized (sync) {
++            if (ended) {
++                return;
++            }
++            if (!currentTaskIds.isEmpty()) {
++                targetSeen = true;
++                targetTaskIds.clear();
++                targetTaskIds.addAll(currentTaskIds);
++                if (!lastTaskIds.equals(currentTaskIds)) {
++                    debugLn("target tasks=" + currentTaskIds + " display=" + id
++                            + " package=" + packageName
++                            + " (display-task membership)");
++                    lastTaskIds = new HashSet<>(currentTaskIds);
++                }
++                return;
++            }
++
++            if (targetSeen) {
++                Set<Integer> oldTaskIds = lastTaskIds;
++                targetTaskIds.clear();
++                ended = true;
++                lastTaskIds = Collections.emptySet();
++                debugLn("target task set changed display=" + id
++                        + " old=" + oldTaskIds + " new=[]");
++                debugLn("target task absent display=" + id
++                        + " package=" + packageName);
++            }
++        }
++
++        if (ended) {
++            sender.send(DeviceMessage.createVirtualDisplayEnded(id, 1));
++        }
++    }
++
++    private void endVirtualDisplay(int reason) {
++        final int id;
++        synchronized (sync) {
++            id = displayId;
++            if (ended) {
++                return;
++            }
++            ended = true;
++        }
++        debugLn("end display=" + id + " reason=" + reason);
++        sender.send(DeviceMessage.createVirtualDisplayEnded(id, reason));
++    }
++
++    private static Integer getIntField(Object object, String fieldName) {
++        if (object == null) {
++            return null;
++        }
++        try {
++            Field field = object.getClass().getField(fieldName);
++            return field.getInt(object);
++        } catch (Exception e) {
++            try {
++                Field field = object.getClass().getDeclaredField(fieldName);
++                field.setAccessible(true);
++                return field.getInt(object);
++            } catch (Exception ignored) {
++                return null;
++            }
++        }
++    }
++
++    private static String getComponentPackage(Object task, String fieldName) {
++        if (task == null) {
++            return null;
++        }
++        try {
++            Field field;
++            try {
++                field = task.getClass().getField(fieldName);
++            } catch (NoSuchFieldException e) {
++                field = task.getClass().getDeclaredField(fieldName);
++                field.setAccessible(true);
++            }
++            Object component = field.get(task);
++            if (component instanceof ComponentName) {
++                return ((ComponentName) component).getPackageName();
++            }
++        } catch (Exception ignored) {
++        }
++        return null;
++    }
++
++    public void stop() {
++        synchronized (sync) {
++            ended = true;
++        }
++        if (lifecycleHandler != null) {
++            lifecycleHandler.removeCallbacks(lifecyclePoll);
++            lifecycleHandler = null;
++        }
++        if (activityTaskManager != null && taskStackListenerProxy != null) {
++            try {
++                Class<?> listenerClass = Class.forName("android.app.ITaskStackListener");
++                Method unregister = activityTaskManager.getClass().getMethod(
++                        "unregisterTaskStackListener", listenerClass);
++                unregister.invoke(activityTaskManager, taskStackListenerProxy);
++            } catch (Exception e) {
++                Ln.w("VirtualDisplayLifecycleMonitor: unregister failed: " + e);
++            }
++        }
++        taskStackListenerProxy = null;
++        activityTaskManager = null;
++        if (displayListenerHandle != null) {
++            ServiceManager.getDisplayManager().unregisterDisplayListener(displayListenerHandle);
++            displayListenerHandle = null;
++        }
++        if (handlerThread != null) {
++            handlerThread.quitSafely();
++            handlerThread = null;
++        }
++    }
++
++    private void debugLn(String message) {
++        synchronized (sync) {
++            if (!debugEnabled) {
++                return;
++            }
++        }
++        Ln.i("D_ACTIVITY_EVENT: " + message);
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/device/Device.java b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
+index 615675a1e6aa797c21e7c5606f9336b4262afa4c..9a36a1ed3d3eb7c30705b32ab1011e0f39be6f65 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/device/Device.java
++++ b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
+@@ -15,6 +15,7 @@ import com.genymobile.scrcpy.wrappers.WindowManager;
+ 
+ import android.annotation.SuppressLint;
+ import android.app.ActivityOptions;
++import android.app.PendingIntent;
+ import android.content.Intent;
+ import android.content.pm.ApplicationInfo;
+ import android.content.pm.PackageManager;
+@@ -239,7 +240,7 @@ public final class Device {
+     }
+ 
+     @SuppressLint("QueryPermissionsNeeded")
+-    private static List<ApplicationInfo> getLaunchableApps(PackageManager pm) {
++    public static List<ApplicationInfo> getLaunchableApps(PackageManager pm) {
+         List<ApplicationInfo> result = new ArrayList<>();
+         for (ApplicationInfo appInfo : pm.getInstalledApplications(PackageManager.GET_META_DATA)) {
+             if (appInfo.enabled && getLaunchIntent(pm, appInfo.packageName) != null) {
+@@ -304,7 +305,14 @@ public final class Device {
+             return;
+         }
+ 
+-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
++        // 虚拟屏上启动的应用尽量不进最近任务列表。
++        //
++        // 注意：这只是"原版 Android 上有效"的一层；MIUI 实测忽略这个标志（卡片照样出现），
++        // 真正兜底的是客户端关窗口时的清理：MirrorSession::cleanupVirtualDisplayTasks()
++        // 在 server 释放虚拟显示之前用 `am stack remove <RootTask id>` 删掉该屏上的根任务，
++        // 否则显示器销毁时任务会被挪回主屏，多任务列表里就多一张卡片。
++        launchIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+ 
+         Bundle options = null;
+         if (Build.VERSION.SDK_INT >= AndroidVersions.API_26_ANDROID_8_0) {
+@@ -317,7 +325,20 @@ public final class Device {
+         if (forceStop) {
+             am.forceStopPackage(packageName);
+         }
+-        am.startActivity(launchIntent, options);
++        try {
++            PendingIntent pending = PendingIntent.getActivity(
++                    FakeContext.get(),
++                    displayId,
++                    launchIntent,
++                    PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
++            try {
++                pending.send(FakeContext.get(), 0, null, null, null, null, options);
++            } finally {
++                pending.cancel();
++            }
++        } catch (PendingIntent.CanceledException e) {
++            Ln.w("Cannot start app \"" + packageName + "\": pending intent canceled");
++        }
+     }
+ 
+     public static void sendBroadcast(Intent intent) {
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
+index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..f6d68c56adeb5615bca5decae5a7511494faf334 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
+@@ -41,6 +41,7 @@ public class NewDisplayCapture extends SurfaceCapture {
+     private static final int VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED = 1 << 13;
+     private static final int VIRTUAL_DISPLAY_FLAG_OWN_FOCUS = 1 << 14;
+     private static final int VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP = 1 << 15;
++    private static final int VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED = 1 << 16;
+ 
+     private final VirtualDisplayListener vdListener;
+     private final NewDisplay newDisplay;
+@@ -211,24 +212,14 @@ public class NewDisplayCapture extends SurfaceCapture {
+     public void startNew(Surface surface) {
+         try {
+             int flags = VIRTUAL_DISPLAY_FLAG_PUBLIC
+-                    | VIRTUAL_DISPLAY_FLAG_PRESENTATION
+                     | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+                     | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
+-                    | VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT;
+-            if (vdDestroyContent) {
+-                flags |= VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
+-            }
+-            if (vdSystemDecorations) {
+-                flags |= VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS;
+-            }
++                    | VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
+             if (Build.VERSION.SDK_INT >= AndroidVersions.API_33_ANDROID_13) {
+-                flags |= VIRTUAL_DISPLAY_FLAG_TRUSTED
+-                        | VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP
+-                        | VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
+-                        | VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED;
++                flags |= VIRTUAL_DISPLAY_FLAG_TRUSTED;
+                 if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
+                     flags |= VIRTUAL_DISPLAY_FLAG_OWN_FOCUS
+-                            | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
++                            | VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED;
+                 }
+             }
+             VirtualDisplay vd = ServiceManager.getDisplayManager()
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b318a25c1a 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -307,7 +307,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+         }
+     }
+ 
+-    private static MediaFormat createFormat(String videoMimeType, int bitRate, float maxFps, List<CodecOption> codecOptions) {
++    public static MediaFormat createFormat(String videoMimeType, int bitRate, float maxFps, List<CodecOption> codecOptions) {
+         MediaFormat format = new MediaFormat();
+         format.setString(MediaFormat.KEY_MIME, videoMimeType);
+         format.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
+diff --git a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
+index 1be04c3a799720af62837f8eda5f76fa559ae429..d01da9cc6bef7acfb6507b9462a60fddd7644fa3 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
++++ b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
+@@ -36,6 +36,10 @@ public final class DisplayManager {
+          * @param displayId The id of the logical display that changed.
+          */
+         void onDisplayChanged(int displayId);
++        default void onDisplayAdded(int displayId) {
++        }
++        default void onDisplayRemoved(int displayId) {
++        }
+     }
+ 
+     public static final class DisplayListenerHandle {
+@@ -209,6 +213,12 @@ public final class DisplayManager {
+                         if ("onDisplayChanged".equals(method.getName())) {
+                             listener.onDisplayChanged((int) args[0]);
+                         }
++                        if ("onDisplayAdded".equals(method.getName())) {
++                            listener.onDisplayAdded((int) args[0]);
++                        }
++                        if ("onDisplayRemoved".equals(method.getName())) {
++                            listener.onDisplayRemoved((int) args[0]);
++                        }
+                         if ("toString".equals(method.getName())) {
+                             return "DisplayListener";
+                         }
+@@ -217,12 +227,15 @@ public final class DisplayManager {
+             try {
+                 manager.getClass()
+                         .getMethod("registerDisplayListener", displayListenerClass, Handler.class, long.class, String.class)
+-                        .invoke(manager, displayListenerProxy, handler, EVENT_FLAG_DISPLAY_CHANGED, FakeContext.PACKAGE_NAME);
++                        .invoke(manager, displayListenerProxy, handler,
++                                EVENT_FLAG_DISPLAY_CHANGED | (1L << 0) | (1L << 1),
++                                FakeContext.PACKAGE_NAME);
+             } catch (NoSuchMethodException e) {
+                 try {
+                     manager.getClass()
+                             .getMethod("registerDisplayListener", displayListenerClass, Handler.class, long.class)
+-                            .invoke(manager, displayListenerProxy, handler, EVENT_FLAG_DISPLAY_CHANGED);
++                            .invoke(manager, displayListenerProxy, handler,
++                                    EVENT_FLAG_DISPLAY_CHANGED | (1L << 0) | (1L << 1));
+                 } catch (NoSuchMethodException e2) {
+                     manager.getClass()
+                             .getMethod("registerDisplayListener", displayListenerClass, Handler.class)
+diff --git a/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java b/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java
+index b3d18bf50b0e8566c97f39712108324579331d98..6d67dc9f5445e0de2d7e5e64cdffa06dd7361032 100644
+--- a/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java
++++ b/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java
+@@ -15,6 +15,19 @@ import java.util.Arrays;
+ 
+ public class ControlMessageReaderTest {
+ 
++    @Test
++    public void testParseSetDebug() throws IOException {
++        for (int flags = 0; flags <= 3; ++flags) {
++            byte[] packet = {(byte) ControlMessage.TYPE_SET_DEBUG, (byte) flags, (byte) ControlMessage.TYPE_AUDIO_ENABLE};
++            ControlMessageReader reader = new ControlMessageReader(new ByteArrayInputStream(packet));
++
++            ControlMessage event = reader.read();
++            Assert.assertEquals(ControlMessage.TYPE_SET_DEBUG, event.getType());
++            Assert.assertEquals(flags, event.getDebugFlags());
++            Assert.assertEquals(ControlMessage.TYPE_AUDIO_ENABLE, reader.read().getType());
++        }
++    }
++
+     @Test
+     public void testParseKeycodeEvent() throws IOException {
+         ByteArrayOutputStream bos = new ByteArrayOutputStream();

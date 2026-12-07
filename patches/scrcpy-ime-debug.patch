@@ -1,0 +1,62 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/ImeBridge.java b/server/src/main/java/com/genymobile/scrcpy/ImeBridge.java
+--- a/server/src/main/java/com/genymobile/scrcpy/ImeBridge.java
++++ b/server/src/main/java/com/genymobile/scrcpy/ImeBridge.java
+@@ -114,7 +114,9 @@
+                 getServiceInfo = uaCls.getMethod("getServiceInfo");
+                 setServiceInfo = uaCls.getMethod("setServiceInfo", AccessibilityServiceInfo.class);
+                 uiAutomation = ua;
+-                Ln.i("D_IME bridge ready");
++                if (debugEnabled) {
++                    Ln.i("D_IME bridge ready");
++                }
+             } catch (Throwable t) {
+                 Ln.e("D_IME bridge unavailable (need /system/framework/uiautomator.jar on CLASSPATH?)", t);
+             } finally {
+@@ -177,7 +179,9 @@
+                     return toFocusInfo(currentDisplayId, node);
+                 }
+             }
+-            Ln.i("D_IME focus display=" + displayId + " -> none");
++            if (debugEnabled) {
++                Ln.i("D_IME focus display=" + displayId + " -> none");
++            }
+             return null;
+         } catch (Throwable t) {
+             Ln.e("D_IME queryFocus failed", t);
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+@@ -175,8 +175,7 @@
+         return ControlMessage.createAudioTarget(parseString());
+     }
+ 
+     private ControlMessage parseSetDebug() throws IOException {
+-        byte[] buf = parseByteArray(1);
+-        return ControlMessage.createSetDebug(buf[0] & 0xFF);
++        return ControlMessage.createSetDebug(dis.readUnsignedByte());
+     }
+ 
+     private ControlMessage parseSetDisplayPower() throws IOException {
+diff --git a/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java b/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java
+--- a/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java
++++ b/server/src/test/java/com/genymobile/scrcpy/control/ControlMessageReaderTest.java
+@@ -14,6 +14,19 @@
+ import java.util.Arrays;
+ 
+ public class ControlMessageReaderTest {
++
++    @Test
++    public void testParseSetDebug() throws IOException {
++        for (int flags = 0; flags <= 3; ++flags) {
++            byte[] packet = {(byte) ControlMessage.TYPE_SET_DEBUG, (byte) flags, (byte) ControlMessage.TYPE_AUDIO_ENABLE};
++            ControlMessageReader reader = new ControlMessageReader(new ByteArrayInputStream(packet));
++
++            ControlMessage event = reader.read();
++            Assert.assertEquals(ControlMessage.TYPE_SET_DEBUG, event.getType());
++            Assert.assertEquals(flags, event.getDebugFlags());
++            Assert.assertEquals(ControlMessage.TYPE_AUDIO_ENABLE, reader.read().getType());
++        }
++    }
+ 
+     @Test
+     public void testParseKeycodeEvent() throws IOException {

@@ -1,0 +1,4 @@
+scrcpy tag: v4.1
+commit: 2926c06c5dc3064ae6d8db706f1a98a37cfcf3f0
+server jar: https://github.com/Genymobile/scrcpy/releases/download/v4.1/scrcpy-server-v4.1
+license: Apache-2.0

@@ -1,0 +1,24 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <!--
+        运行时窗口图标（标题栏 / 任务栏 / Alt-Tab）。
+        与 exe 文件图标同源：misc/icon.ico（Windows Shell 用）和这里的 PNG（Qt 用）
+        都是 misc/icon.svg 的出图，改素材时两边一起换。
+
+        为什么是位图不是 icon.svg：本工程没有链接 Qt::Svg，QIcon 读不了 SVG，
+        塞进去只会得到空图标。分档 PNG 让 Qt 按 DPI 各取所需 —— 16px 的标题栏
+        不用拿 1024 去缩。
+
+        这里的 icon-*.png 是满画布取景（内容 100% x 87.5%，与原版 WsaSettings 一致）。
+        misc/png/avatar-*.png 是另一套带边距（72% x 63%）的，原本给导航栏用户卡片的
+        圆形头像用；用户卡片已经关掉，就没再编进来，留着备查。
+    -->
+    <qresource prefix="/appicon">
+        <file alias="16.png">misc/png/icon-16.png</file>
+        <file alias="32.png">misc/png/icon-32.png</file>
+        <file alias="48.png">misc/png/icon-48.png</file>
+        <file alias="64.png">misc/png/icon-64.png</file>
+        <file alias="256.png">misc/png/icon-256.png</file>
+        <file alias="1024.png">misc/icon.png</file>
+    </qresource>
+</RCC>

@@ -194,10 +194,20 @@ index be76786..39db121 100644
                  }
                  painter->restore();
 diff --git a/ElaWidgetTools/Development/ElaNavigationStyle.cpp b/ElaWidgetTools/Development/ElaNavigationStyle.cpp
-index 8e8775d..1cfa911 100644
+index 8e8775d..9989b6e 100644
 --- a/ElaWidgetTools/Development/ElaNavigationStyle.cpp
 +++ b/ElaWidgetTools/Development/ElaNavigationStyle.cpp
-@@ -208,7 +208,7 @@ void ElaNavigationStyle::drawControl(ControlElement element, const QStyleOption*
+@@ -201,14 +201,16 @@ void ElaNavigationStyle::drawControl(ControlElement element, const QStyleOption*
+             }
+ 
+             // 图标绘制
+-            painter->setPen(vopt->index == _pPressIndex ? ElaThemeColor(_themeMode, BasicTextPress) : ElaThemeColor(_themeMode, BasicText));
++            // 图标用二级文字色（中性灰）画：和 Windows shell / WSA 设置页的观感一致；
++            // 标题文字仍走 BasicText，主次分明。
++            painter->setPen(vopt->index == _pPressIndex ? ElaThemeColor(_themeMode, BasicTextPress) : ElaThemeColor(_themeMode, BasicTextCategory));
+             if (node->getAwesome() != ElaIconType::None)
+             {
+                 painter->save();
                  QFont iconFont = QFont("ElaAwesome");
                  iconFont.setPixelSize(fontPixelSize + 4);
                  painter->setFont(iconFont);
@@ -206,7 +216,7 @@ index 8e8775d..1cfa911 100644
                  painter->restore();
              }
  
-@@ -268,7 +268,7 @@ void ElaNavigationStyle::drawControl(ControlElement element, const QStyleOption*
+@@ -268,7 +270,7 @@ void ElaNavigationStyle::drawControl(ControlElement element, const QStyleOption*
                              }
                          }
                          painter->translate(-expandIconRect.x() - (qreal)expandIconRect.width() / 2 + 1, -expandIconRect.y() - (qreal)expandIconRect.height() / 2);
@@ -384,6 +394,32 @@ index cce478f..b66aa81 100644
 +    painter.drawText(width - 1.5 * iconFont.pixelSize(), height() - iconFont.pixelSize(), elaIconChar(ElaIconType::UpRightFromSquare));
      painter.restore();
  }
+diff --git a/ElaWidgetTools/ElaActionCommander.cpp b/ElaWidgetTools/ElaActionCommander.cpp
+index 1abed22..b0de08c 100644
+--- a/ElaWidgetTools/ElaActionCommander.cpp
++++ b/ElaWidgetTools/ElaActionCommander.cpp
+@@ -84,8 +84,8 @@ ElaActionCommander::ElaActionCommander(QObject* parent)
+     messageDisplayText->setFixedWidth(textWidth);
+     auto messageDisplayCheckBox = new ElaCheckBox(d->_commanderDesign);
+     messageDisplayCheckBox->setChecked(true);
+-    connect(messageDisplayCheckBox, &ElaCheckBox::stateChanged, this, [=](int state) {
+-        setIsMessageDisplayEnable(state);
++    connect(messageDisplayCheckBox, &ElaCheckBox::checkStateChanged, this, [=](Qt::CheckState state) {
++        setIsMessageDisplayEnable(static_cast<int>(state));
+     });
+     firstSettingLayout->addWidget(messageDisplayText);
+     firstSettingLayout->addWidget(messageDisplayCheckBox);
+@@ -95,8 +95,8 @@ ElaActionCommander::ElaActionCommander(QObject* parent)
+     processEventEnableText->setFixedWidth(textWidth);
+     auto processEventEnableCheckBox = new ElaCheckBox(d->_commanderDesign);
+     processEventEnableCheckBox->setChecked(true);
+-    connect(processEventEnableCheckBox, &ElaCheckBox::stateChanged, this, [=](int state) {
+-        setIsRunToCommandProcessEventEnable(state);
++    connect(processEventEnableCheckBox, &ElaCheckBox::checkStateChanged, this, [=](Qt::CheckState state) {
++        setIsRunToCommandProcessEventEnable(state == Qt::Checked);
+     });
+     firstSettingLayout->addWidget(processEventEnableText);
+     firstSettingLayout->addWidget(processEventEnableCheckBox);
 diff --git a/ElaWidgetTools/ElaCalendarPicker.cpp b/ElaWidgetTools/ElaCalendarPicker.cpp
 index 84e6fe8..2b38288 100644
 --- a/ElaWidgetTools/ElaCalendarPicker.cpp
@@ -396,6 +432,47 @@ index 84e6fe8..2b38288 100644
 +    painter.drawText(QRect(baseRect.right() - 25, 0, 15, height()), Qt::AlignVCenter | Qt::AlignRight, elaIconChar(ElaIconType::CalendarRange));
      painter.restore();
  }
+diff --git a/ElaWidgetTools/ElaContentDialog.cpp b/ElaWidgetTools/ElaContentDialog.cpp
+index b3aef3a..7448422 100644
+--- a/ElaWidgetTools/ElaContentDialog.cpp
++++ b/ElaWidgetTools/ElaContentDialog.cpp
+@@ -42,7 +42,9 @@ ElaContentDialog::ElaContentDialog(QWidget* parent)
+     connect(d->_leftButton, &ElaPushButton::clicked, this, [=]() {
+         onLeftButtonClicked();
+         d->_doCloseAnimation(false);
+-        QTimer::singleShot(0, nullptr, [=]() {
++        // [patch] 定时器必须绑定 this 作上下文：调用方若在 exec() 返回后立刻销毁对话框，
++        // 未触发的定时器会随对象取消；否则 lambda 在已析构的对象上 emit 直接崩溃。
++        QTimer::singleShot(0, this, [this]() {
+             Q_EMIT leftButtonClicked();
+         });
+     });
+@@ -53,7 +55,7 @@ ElaContentDialog::ElaContentDialog(QWidget* parent)
+     d->_middleButton = new ElaPushButton("minimum", this);
+     connect(d->_middleButton, &ElaPushButton::clicked, this, [=]() {
+         onMiddleButtonClicked();
+-        QTimer::singleShot(0, nullptr, [=]() {
++        QTimer::singleShot(0, this, [this]() {
+             Q_EMIT middleButtonClicked();
+         });
+     });
+@@ -65,7 +67,7 @@ ElaContentDialog::ElaContentDialog(QWidget* parent)
+     connect(d->_rightButton, &ElaPushButton::clicked, this, [=]() {
+         onRightButtonClicked();
+         d->_doCloseAnimation(true);
+-        QTimer::singleShot(0, nullptr, [=]() {
++        QTimer::singleShot(0, this, [this]() {
+             Q_EMIT rightButtonClicked();
+         });
+     });
+@@ -150,6 +152,7 @@ void ElaContentDialog::setMiddleButtonText(const QString& text)
+ {
+     Q_D(ElaContentDialog);
+     d->_middleButton->setText(text);
++    d->_middleButton->setVisible(!text.isEmpty());
+ }
+ 
+ void ElaContentDialog::setRightButtonText(const QString& text)
 diff --git a/ElaWidgetTools/ElaIcon.cpp b/ElaWidgetTools/ElaIcon.cpp
 index f880c43..0c18f01 100644
 --- a/ElaWidgetTools/ElaIcon.cpp
@@ -597,6 +674,49 @@ index 8820af3..e385d11 100644
          painter.restore();
      }
  }
+diff --git a/ElaWidgetTools/ElaRoller.h b/ElaWidgetTools/ElaRoller.h
+index a51065d..0768814 100644
+--- a/ElaWidgetTools/ElaRoller.h
++++ b/ElaWidgetTools/ElaRoller.h
+@@ -30,8 +30,8 @@ protected:
+     virtual void wheelEvent(QWheelEvent* event) override;
+     virtual void mousePressEvent(QMouseEvent* event) override;
+     virtual void mouseReleaseEvent(QMouseEvent* event) override;
+-    virtual void mouseMoveEvent(QMouseEvent* event);
+-    virtual void leaveEvent(QEvent* event);
++    virtual void mouseMoveEvent(QMouseEvent* event) override;
++    virtual void leaveEvent(QEvent* event) override;
+     virtual void paintEvent(QPaintEvent* event) override;
+ };
+ 
+diff --git a/ElaWidgetTools/ElaTabBar.cpp b/ElaWidgetTools/ElaTabBar.cpp
+index 58d1e7f..9d64e4e 100644
+--- a/ElaWidgetTools/ElaTabBar.cpp
++++ b/ElaWidgetTools/ElaTabBar.cpp
+@@ -178,9 +178,11 @@ void ElaTabBar::dragEnterEvent(QDragEnterEvent* event)
+ #endif
+         Q_EMIT tabDragEnter(mimeData);
+         qApp->processEvents();
+-        QMouseEvent pressEvent(QEvent::MouseButtonPress, QPoint(tabRect(currentIndex()).x() + d->_style->getTabSize().width() / 2, 0), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
++        const QPointF pressPos(tabRect(currentIndex()).x() + d->_style->getTabSize().width() / 2, 0);
++        QMouseEvent pressEvent(QEvent::MouseButtonPress, pressPos, pressPos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+         QApplication::sendEvent(this, &pressEvent);
+-        QMouseEvent moveEvent(QEvent::MouseMove, QPoint(event->pos().x(), 0), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
++        const QPointF movePos(event->position().x(), 0);
++        QMouseEvent moveEvent(QEvent::MouseMove, movePos, movePos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+         QApplication::sendEvent(this, &moveEvent);
+     }
+     QTabBar::dragEnterEvent(event);
+@@ -191,7 +193,8 @@ void ElaTabBar::dragMoveEvent(QDragMoveEvent* event)
+     Q_D(ElaTabBar);
+     if (event->mimeData()->property("DragType").toString() == "ElaTabBarDrag")
+     {
+-        QMouseEvent moveEvent(QEvent::MouseMove, QPoint(event->pos().x(), 0), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
++        const QPointF movePos(event->position().x(), 0);
++        QMouseEvent moveEvent(QEvent::MouseMove, movePos, movePos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+         QApplication::sendEvent(this, &moveEvent);
+     }
+     QWidget::dragMoveEvent(event);
 diff --git a/ElaWidgetTools/ElaText.cpp b/ElaWidgetTools/ElaText.cpp
 index aca4e43..6d0bec2 100644
 --- a/ElaWidgetTools/ElaText.cpp
@@ -645,6 +765,19 @@ index 2f3b17f..85ccc25 100644
      setIcon(ElaIcon::getInstance()->getElaIcon(ElaIconType::Broom, 1));
  }
  
+diff --git a/ElaWidgetTools/ElaToolTip.h b/ElaWidgetTools/ElaToolTip.h
+index e8b7dc0..242f371 100644
+--- a/ElaWidgetTools/ElaToolTip.h
++++ b/ElaWidgetTools/ElaToolTip.h
+@@ -23,7 +23,7 @@ public:
+     void updatePos();
+ 
+ protected:
+-    virtual void paintEvent(QPaintEvent* event);
++    virtual void paintEvent(QPaintEvent* event) override;
+ };
+ 
+ #endif // ELAWORKSPACE_ELAWIDGETTOOLS_ELATOOLTIP_H_
 diff --git a/ElaWidgetTools/ElaWidgetToolsDef.h b/ElaWidgetTools/ElaWidgetToolsDef.h
 index 5574799..5801fe1 100644
 --- a/ElaWidgetTools/ElaWidgetToolsDef.h
@@ -685,3 +818,16 @@ index abb9ab4..3bd9ad0 100644
      // 时间进度条绘制
      QPainterPath clipPath;
      clipPath.addRoundedRect(foregroundRect, _borderRadius, _borderRadius);
+diff --git a/ElaWidgetTools/private/ElaToolTipPrivate.h b/ElaWidgetTools/private/ElaToolTipPrivate.h
+index 3c1b95c..06707a0 100644
+--- a/ElaWidgetTools/private/ElaToolTipPrivate.h
++++ b/ElaWidgetTools/private/ElaToolTipPrivate.h
+@@ -24,7 +24,7 @@ public:
+     ~ElaToolTipPrivate() override;
+ 
+ protected:
+-    virtual bool eventFilter(QObject* watched, QEvent* event);
++    virtual bool eventFilter(QObject* watched, QEvent* event) override;
+ 
+ private:
+     ElaText* _toolTipText{nullptr};

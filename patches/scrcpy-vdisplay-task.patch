@@ -1,0 +1,34 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/device/Device.java b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
+--- a/server/src/main/java/com/genymobile/scrcpy/device/Device.java
++++ b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
+@@
+-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+@@
+-        am.startActivity(launchIntent, options);
++        PendingIntent pending = PendingIntent.getActivity(FakeContext.get(), displayId,
++                launchIntent, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
++        pending.send(FakeContext.get(), 0, null, null, null, null, options);
++        pending.cancel();
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
+--- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
+@@
+     private static final int VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP = 1 << 15;
++    private static final int VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED = 1 << 16;
+@@
+-                    | VIRTUAL_DISPLAY_FLAG_PRESENTATION
+@@
+-            if (vdSystemDecorations) {
+-                flags |= VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS;
+-            }
+@@
+-                            | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
++                            | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP
++                            | VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED;
+diff --git a/server/src/main/java/com/genymobile/scrcpy/Options.java b/server/src/main/java/com/genymobile/scrcpy/Options.java
+--- a/server/src/main/java/com/genymobile/scrcpy/Options.java
++++ b/server/src/main/java/com/genymobile/scrcpy/Options.java
+@@
+-    private boolean vdSystemDecorations = true;
++    private boolean vdSystemDecorations = false;

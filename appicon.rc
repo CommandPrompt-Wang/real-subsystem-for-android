@@ -1,0 +1,34 @@
+// Windows 的 exe 文件图标：资源管理器、桌面/开始菜单快捷方式、任务栏钉选
+// 读的都是这里编进 PE 资源的图标，跟窗口标题栏那个（Qt 侧，见 appicon.qrc）无关。
+//
+// 路径按 .rc 所在目录（工程根）解析；misc/icon.ico 是 16/32/48/64/256 五档打包，
+// 与 misc/png/*.png 同源。
+IDI_ICON1 ICON "misc/icon.ico"
+
+// 版本资源
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "FileDescription", "Real Subsystem for Android"
+            VALUE "FileVersion", "0.1.0.0"
+            VALUE "InternalName", "rs4a"
+            VALUE "OriginalFilename", "rs4a.exe"
+            VALUE "ProductName", "Real Subsystem for Android"
+            VALUE "ProductVersion", "0.1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

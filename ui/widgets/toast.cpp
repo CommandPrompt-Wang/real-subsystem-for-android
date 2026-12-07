@@ -1,0 +1,320 @@
+#include "toast.h"
+
+#include <QColor>
+#include <QFontMetrics>
+#include <QGraphicsOpacityEffect>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPropertyAnimation>
+#include <QTimer>
+
+#include "ElaTheme.h"
+#include "ElaWidgetToolsDef.h"
+
+namespace {
+
+/// 右 / 下边距。**必须和卡片的边距一致** —— 实测卡片右距窗 42 物理像素 = 24 逻辑，
+/// 这是这个组件存在的主要理由（Ela 自己的提示条是 20）。
+constexpr int kMargin = 24;
+
+/// 固定宽度。宽度定死，高度才能只靠字体度量算出来（见 measureHeight）。
+constexpr int kWidth = 400;
+
+constexpr int kPaddingTop = 14;
+constexpr int kPaddingBottom = 14;
+constexpr int kPaddingLeft = 20;
+constexpr int kPaddingRight = 16;
+
+/// 左侧色条宽，以及它到文字的间距。
+constexpr int kAccentBarWidth = 4;
+constexpr int kAccentGap = 12;
+
+/// 标题与正文之间的间距。
+constexpr int kTitleGap = 4;
+
+constexpr int kTitlePixelSize = 15;
+constexpr int kTextPixelSize = 14;
+
+/// 圆角；与 Ela 的提示条一致。
+constexpr int kRadius = 6;
+
+/// 阴影外扩量。Ela 的 drawEffectShadow 按这个宽度往外画，所以窗口要留出对应的边距，
+/// 否则阴影被自己的 rect 裁掉。
+constexpr int kShadowWidth = 6;
+
+/// 滑入 / 淡出时长（毫秒）。
+/// 滑入位移是“控件宽 400 + 外扩 24”≈ 424 逻辑 px，比原来那 16px 的纵向位移长得多，
+/// 所以时长也跟着放大 —— 220ms 走完 424px 会像"弹"进去而不是"浮"进去。
+constexpr int kSlideInMs = 300;
+constexpr int kFadeOutMs = 180;
+
+
+/// 给正文留的换行宽度。
+///
+/// 要扣掉阴影外扩：窗口尺寸是**视觉尺寸**（含阴影），内容区是它内缩 kShadowWidth 之后
+/// 那块（见 paintEvent）。漏扣的话文字会比条本身宽，右边被切掉。
+int textWidth()
+{
+    return kWidth - 2 * kShadowWidth - kPaddingLeft - kAccentBarWidth - kAccentGap
+           - kPaddingRight;
+}
+
+QFont titleFont()
+{
+    QFont f;
+    f.setPixelSize(kTitlePixelSize);
+    f.setWeight(QFont::DemiBold);
+    return f;
+}
+
+QFont textFont()
+{
+    QFont f;
+    f.setPixelSize(kTextPixelSize);
+    return f;
+}
+
+/// 正文颜色。偏深的中灰，在四种马卡龙底色上都有 ~10:1 的对比度。
+const QColor kTextColor(0x3B, 0x3B, 0x3B);
+
+/// 马卡龙配色，每档三个同源色、只有明度差，所以看起来是一套的：
+///   bg    底色   —— 最浅，近乎奶粉色
+///   bar   左侧色条 —— 该色系的马卡龙本体，柔和但看得出是独立色块
+///   title 标题文字 —— 同色系压深，保证在浅底上读得清
+///
+/// 标题**不能**直接用色条那档颜色：色条的柔和度当文字用时对比度只有 1.8~2.4，
+/// 正文根本读不清（WCAG AA 要 4.5）。所以标题取同色系的深色档，
+/// 实测对比度 4.6~6.3。
+struct Palette
+{
+    QColor bg;
+    QColor bar;
+    QColor title;
+};
+
+Palette paletteFor(Toast::Kind kind)
+{
+    switch (kind)
+    {
+    case Toast::Success: // 开心果绿
+        return {QColor(0xE9, 0xF8, 0xEF), QColor(0x6B, 0xC4, 0x8F), QColor(0x2C, 0x7A, 0x50)};
+    case Toast::Warning: // 柠檬奶油黄
+        return {QColor(0xFF, 0xF7, 0xE0), QColor(0xE0, 0xB3, 0x3C), QColor(0x8A, 0x6D, 0x1B)};
+    case Toast::Error: // 覆盆子粉红
+        return {QColor(0xFD, 0xEB, 0xF0), QColor(0xE8, 0x7A, 0x97), QColor(0xA8, 0x1E, 0x42)};
+    case Toast::Info:
+        break;
+    }
+    return {QColor(0xEA, 0xF2, 0xFC), QColor(0x6B, 0xA8, 0xDF), QColor(0x2A, 0x5F, 0x8F)}; // 天空蓝
+}
+
+} // namespace
+
+Toast::Toast(QWidget* parent, Kind kind, QString title, QString text, int displayMs)
+    : QWidget(parent)
+    , m_title(std::move(title))
+    , m_text(std::move(text))
+    , m_kind(kind)
+    , m_displayMs(displayMs)
+{
+    // 不拦截鼠标：提示条只是通知，挡住了下面的按钮反而添乱。
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setFocusPolicy(Qt::NoFocus);
+    // 起个名字，方便从自动化工具/UIA 里认出来（也方便调试时在对象树里找）。
+    setObjectName(QStringLiteral("Toast"));
+
+    // 尺寸是**视觉尺寸**（含阴影外扩那一圈），内容区在 paintEvent 里再内缩。
+    // 宽度是常量、高度由字体度量算出 —— 都事先知道，所以不需要"边动画边测量"。
+    setFixedSize(kWidth, measureHeight());
+}
+
+void Toast::show(QWidget* anchor, Kind kind, const QString& title, const QString& text, int displayMs)
+{
+    if (!anchor)
+    {
+        return;
+    }
+    QWidget* win = anchor->window();
+    if (!win)
+    {
+        return;
+    }
+
+    // 旧的先让位，否则两条会叠在同一个角上。
+    if (auto* previous = win->findChild<Toast*>())
+    {
+        previous->slideOut();
+    }
+
+    // 挂到窗口上，坐标就能直接用窗口坐标系。
+    auto* toast = new Toast(win, kind, title, text, displayMs);
+    // 构造函数已经把尺寸定好了，这里才摆位、显示、起动画。
+    toast->popUp();
+}
+
+void Toast::popUp()
+{
+    // 定位基准用**可见窗口**的尺寸，这是 Ela 翻车的地方
+    // （它用某个容器的高度，比可见窗口大，于是提示条有 40px 落在屏幕外）。
+    QWidget* win = window();
+    if (!win)
+    {
+        deleteLater();
+        return;
+    }
+    const QPoint rest(win->width() - kMargin - width(), win->height() - kMargin - height());
+
+    slideIn(rest);
+}
+
+int Toast::measureHeight() const
+{
+    const int wrapWidth = textWidth();
+
+    int h = kPaddingTop + kPaddingBottom;
+
+    const QFontMetrics titleMetrics(titleFont());
+    // 标题也按宽度换行，超长标题不会横向溢出。
+    h += titleMetrics
+             .boundingRect(QRect(0, 0, wrapWidth, 10000), Qt::TextWordWrap, m_title)
+             .height();
+
+    if (!m_text.isEmpty())
+    {
+        const QFontMetrics textMetrics(textFont());
+        h += kTitleGap
+             + textMetrics
+                   .boundingRect(QRect(0, 0, wrapWidth, 10000), Qt::TextWordWrap, m_text)
+                   .height();
+    }
+
+    // 上下各留出阴影外扩的一圈 —— 窗口是视觉尺寸，内容区内缩后才是这块。
+    return h + 2 * kShadowWidth;
+}
+
+void Toast::paintEvent(QPaintEvent* event)
+{
+    Q_UNUSED(event);
+
+    const Palette palette = paletteFor(m_kind);
+
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+
+    // 阴影外扩阴影宽度，所以内容区要往内缩。
+    const QRectF content = QRectF(rect()).adjusted(kShadowWidth, kShadowWidth,
+                                                  -kShadowWidth, -kShadowWidth);
+
+    painter.setOpacity(1.0);
+    eTheme->drawEffectShadow(&painter, rect(), kShadowWidth, kRadius);
+
+    // 背景
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(palette.bg);
+    painter.drawRoundedRect(content, kRadius, kRadius);
+
+    // 边框：用色条那档颜色。原来的做法是跟随主题取灰（ElaMessageBar 就是灰边），
+    // 但那是在浅灰底上；换成马卡龙底色后，灰边会显得跟底色不是一套。同色系的
+    // 边框既能把提示条从页面底色里勾出来，又不破坏整体色调。
+    QPen border(palette.bar);
+    border.setWidthF(1.0);
+    painter.setPen(border);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRoundedRect(content.adjusted(0.5, 0.5, -0.5, -0.5), kRadius, kRadius);
+
+    // 左侧色条：两端圆角，上下各留 8px
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(palette.bar);
+    const QRectF bar(content.left(), content.top() + 8.0, kAccentBarWidth,
+                     content.height() - 16.0);
+    painter.drawRoundedRect(bar, kAccentBarWidth / 2.0, kAccentBarWidth / 2.0);
+
+    // 文字
+    const int x = qRound(content.left() + kPaddingLeft + kAccentBarWidth + kAccentGap);
+    const int wrapWidth = textWidth();
+    int y = qRound(content.top()) + kPaddingTop;
+
+    const QFontMetrics titleMetrics(titleFont());
+    const QRect titleRect(x, y, wrapWidth, 10000);
+    const QRect titleBounds =
+        titleMetrics.boundingRect(titleRect, Qt::TextWordWrap, m_title);
+    painter.setPen(palette.title);
+    painter.setFont(titleFont());
+    painter.drawText(QRect(x, y, wrapWidth, titleBounds.height()),
+                     Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_title);
+    y += titleBounds.height();
+
+    if (!m_text.isEmpty())
+    {
+        y += kTitleGap;
+        const QFontMetrics textMetrics(textFont());
+        const QRect textBounds =
+            textMetrics.boundingRect(QRect(x, y, wrapWidth, 10000), Qt::TextWordWrap, m_text);
+        painter.setPen(kTextColor);
+        painter.setFont(textFont());
+        painter.drawText(QRect(x, y, wrapWidth, textBounds.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_text);
+    }
+}
+
+void Toast::slideIn(const QPoint& rest)
+{
+    // 起点贴在**窗口右边缘之外**（不是终点下方）：整条先在可见区外，
+    // 再横向滑到 rest。纵向全程不动 —— rest.y() 是预先算好的最终位置。
+    const int fromX = rest.x() + width() + kMargin;
+    move(fromX, rest.y());
+
+    // 顺序不能反：show() 之后的第一次绘制要发生在起点，否则会闪一下终点位置。
+    // 限定 QWidget:: —— 不然这个名字会被本类的静态 Toast::show() 遮蔽，
+    // 编译器会去找那个需要 4 个参数的版本。
+    QWidget::show();
+
+    auto* opacity = new QGraphicsOpacityEffect(this);
+    opacity->setOpacity(0.0);
+    setGraphicsEffect(opacity);
+
+    auto* slide = new QPropertyAnimation(this, "pos", this);
+    slide->setDuration(kSlideInMs);
+    slide->setStartValue(QPoint(fromX, rest.y()));
+    slide->setEndValue(rest);
+    slide->setEasingCurve(QEasingCurve::OutCubic);
+    // 计时从**滑入结束**开始算，而不是从构造那一刻 —— 否则动画还没走完
+    // 停留时间就先被啃掉一截，长动画 + 短停留会看着像闪一下。
+    connect(slide, &QPropertyAnimation::finished, this, [this]() {
+        QTimer::singleShot(m_displayMs, this, &Toast::slideOut);
+    });
+    slide->start(QAbstractAnimation::DeleteWhenStopped);
+
+    auto* fade = new QPropertyAnimation(opacity, "opacity", this);
+    fade->setDuration(kSlideInMs);
+    fade->setStartValue(0.0);
+    fade->setEndValue(1.0);
+    fade->setEasingCurve(QEasingCurve::OutCubic);
+    fade->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void Toast::slideOut()
+{
+    // 可能已经被安排过淡出，别重复处理。
+    if (property("toastClosing").toBool())
+    {
+        return;
+    }
+    setProperty("toastClosing", true);
+
+    auto* opacity = qobject_cast<QGraphicsOpacityEffect*>(graphicsEffect());
+    if (!opacity)
+    {
+        deleteLater();
+        return;
+    }
+
+    auto* fade = new QPropertyAnimation(opacity, "opacity", this);
+    fade->setDuration(kFadeOutMs);
+    fade->setStartValue(opacity->opacity());
+    fade->setEndValue(0.0);
+    fade->setEasingCurve(QEasingCurve::InCubic);
+    connect(fade, &QPropertyAnimation::finished, this, &QObject::deleteLater);
+    fade->start(QAbstractAnimation::DeleteWhenStopped);
+}

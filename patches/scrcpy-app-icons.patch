@@ -1,0 +1,190 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/AppIcons.java b/server/src/main/java/com/genymobile/scrcpy/AppIcons.java
+new file mode 100644
+index 0000000..fea70b6
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/AppIcons.java
+@@ -0,0 +1,113 @@
++package com.genymobile.scrcpy;
++
++import com.genymobile.scrcpy.device.Device;
++import com.genymobile.scrcpy.util.Ln;
++
++import android.content.pm.ApplicationInfo;
++import android.content.pm.PackageManager;
++import android.graphics.Bitmap;
++import android.graphics.Canvas;
++import android.graphics.drawable.Drawable;
++import android.util.Base64;
++
++import java.io.ByteArrayOutputStream;
++import java.io.FileDescriptor;
++import java.io.FileOutputStream;
++import java.io.PrintStream;
++import java.util.List;
++
++/**
++ * Render every launchable app icon and stream it to stdout (option {@code app_icons=true}).
++ * <p>
++ * The icons are not reachable from adb: {@code PackageManager.getApplicationIcon()} is the only
++ * place able to resolve an app icon to actual pixels (resource id + adaptive icon layers + density
++ * selection). So the device renders them and the client just decodes PNGs.
++ * <p>
++ * Output format, one line each:
++ *
++ * <pre>
++ * APP_ICONS_BEGIN &lt;size&gt;
++ * APP_ICON &lt;package&gt; &lt;base64 png&gt;
++ * APP_ICONS_END &lt;count&gt;
++ * </pre>
++ *
++ * Lines starting with {@code APP_ICON } carry the payload; every other line is ordinary log noise
++ * and must be ignored by the client. PNG is used because it is lossless and Qt decodes it natively
++ * without any extra image plugin.
++ */
++public final class AppIcons {
++
++    /**
++     * Side of the rendered square, in pixels.
++     * <p>
++     * 192 = 48dp at xxhdpi, which is the density launchers use for the desktop icon. Larger is
++     * pointless: the client shows them at a few dozen logical pixels.
++     */
++    public static final int ICON_SIZE = 192;
++
++    private AppIcons() {
++        // not instantiable
++    }
++
++    /**
++     * Export all launchable app icons on stdout, and return how many were successfully rendered.
++     * <p>
++     * Never throws for a single app: a broken icon (OEM resources, missing config, ...) only skips
++     * that app.
++     */
++    public static int exportAll() {
++        PackageManager pm = FakeContext.get().getPackageManager();
++        List<ApplicationInfo> apps = Device.getLaunchableApps(pm);
++
++        // Ln.disableSystemStreams() only replaces System.out, so writing on this stream still
++        // reaches the adb pipe. Flushing per line matters: the client reads incrementally, and a
++        // full pipe would otherwise block us.
++        PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false);
++
++        out.print("APP_ICONS_BEGIN " + ICON_SIZE + "\n");
++        out.flush();
++
++        int exported = 0;
++        for (ApplicationInfo appInfo : apps) {
++            try {
++                byte[] png = renderPng(pm, appInfo);
++                if (png == null) {
++                    continue;
++                }
++                out.print("APP_ICON " + appInfo.packageName + " " + Base64.encodeToString(png, Base64.NO_WRAP) + "\n");
++                out.flush();
++                exported++;
++            } catch (Exception e) {
++                Ln.w("Cannot export icon for " + appInfo.packageName, e);
++            }
++        }
++
++        out.print("APP_ICONS_END " + exported + "\n");
++        out.flush();
++
++        Ln.i("Exported " + exported + " app icons");
++        return exported;
++    }
++
++    private static byte[] renderPng(PackageManager pm, ApplicationInfo appInfo) {
++        Drawable drawable = pm.getApplicationIcon(appInfo);
++        if (drawable == null) {
++            return null;
++        }
++
++        Bitmap bitmap = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888);
++        try {
++            Canvas canvas = new Canvas(bitmap);
++            drawable.setBounds(0, 0, ICON_SIZE, ICON_SIZE);
++            drawable.draw(canvas);
++
++            ByteArrayOutputStream bos = new ByteArrayOutputStream();
++            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, bos)) {
++                return null;
++            }
++            return bos.toByteArray();
++        } finally {
++            bitmap.recycle();
++        }
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/Options.java b/server/src/main/java/com/genymobile/scrcpy/Options.java
+index edf1fa6..86f8926 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/Options.java
++++ b/server/src/main/java/com/genymobile/scrcpy/Options.java
+@@ -80,6 +80,7 @@ public class Options {
+     private boolean listCameras;
+     private boolean listCameraSizes;
+     private boolean listApps;
++    private boolean appIcons;
+ 
+     // Options not used by the scrcpy client, but useful to use scrcpy-server directly
+     private boolean sendDeviceMeta = true; // send device name and size
+@@ -280,7 +281,7 @@ public class Options {
+     }
+ 
+     public boolean getList() {
+-        return listEncoders || listDisplays || listCameras || listCameraSizes || listApps;
++        return listEncoders || listDisplays || listCameras || listCameraSizes || listApps || appIcons;
+     }
+ 
+     public boolean getListEncoders() {
+@@ -303,6 +304,10 @@ public class Options {
+         return listApps;
+     }
+ 
++    public boolean getAppIcons() {
++        return appIcons;
++    }
++
+     public boolean getSendDeviceMeta() {
+         return sendDeviceMeta;
+     }
+@@ -483,6 +488,9 @@ public class Options {
+                 case "list_apps":
+                     options.listApps = Boolean.parseBoolean(value);
+                     break;
++                case "app_icons":
++                    options.appIcons = Boolean.parseBoolean(value);
++                    break;
+                 case "camera_id":
+                     if (!value.isEmpty()) {
+                         options.cameraId = value;
+diff --git a/server/src/main/java/com/genymobile/scrcpy/Server.java b/server/src/main/java/com/genymobile/scrcpy/Server.java
+index d7d1a76..c3e4025 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/Server.java
++++ b/server/src/main/java/com/genymobile/scrcpy/Server.java
+@@ -265,6 +265,11 @@ public final class Server {
+                 Ln.i("Processing Android apps... (this may take some time)");
+                 Ln.i(LogUtils.buildAppListMessage());
+             }
++            if (options.getAppIcons()) {
++                Workarounds.apply();
++                Ln.i("Exporting app icons...");
++                AppIcons.exportAll();
++            }
+             // Just print the requested data, do not mirror
+             return;
+         }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/device/Device.java b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
+index 1db1641..5818b1e 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/device/Device.java
++++ b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
+@@ -240,7 +240,7 @@ public final class Device {
+     }
+ 
+     @SuppressLint("QueryPermissionsNeeded")
+-    private static List<ApplicationInfo> getLaunchableApps(PackageManager pm) {
++    public static List<ApplicationInfo> getLaunchableApps(PackageManager pm) {
+         List<ApplicationInfo> result = new ArrayList<>();
+         for (ApplicationInfo appInfo : pm.getInstalledApplications(PackageManager.GET_META_DATA)) {
+             if (appInfo.enabled && getLaunchIntent(pm, appInfo.packageName) != null) {

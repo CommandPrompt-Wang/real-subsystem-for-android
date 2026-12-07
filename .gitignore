@@ -35,6 +35,10 @@ Thumbs.db
 /.qmake.cache
 /.qmake.stash
 
+# 例外：exe 图标的资源脚本是手写的源码，不是构建产物（上面 *.rc 是为
+# Qt Creator / VS 自动生成的 *_resource.rc 准备的，别把我们自己的也吞了）
+!appicon.rc
+
 # qtcreator generated files
 *.pro.user*
 *.qbs.user*
@@ -97,4 +101,13 @@ CMakeUserPresets.json
 # Qt Creator 生成的本地预设（内含本机绝对路径，例如
 # qtc-cmake-presets-xxxxxxxx）
 .qtcreator/
+
+# 本机计划与试验文件（含 .ui）
+/local/
+
+# 本机私有测试值（设备序列号、无线调试地址等），模板见 README「测试配置」
+/testconfig.local
+
+# Optional local sndcpy source checkout; the packaged APK is tracked separately.
+/third_party/sndcpy/
 
