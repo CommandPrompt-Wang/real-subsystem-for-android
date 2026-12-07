@@ -1,0 +1,114 @@
+#ifndef MIRRORWINDOW_H
+#define MIRRORWINDOW_H
+
+#include <QImage>
+#include <QString>
+#include "ElaWidget.h"
+#include "ElaAppBar.h"
+#include "ElaTheme.h"
+#include <QPoint>
+#include <QWindow>
+
+#include "scrcpy/videodecoder.h"
+
+class QLineEdit;
+
+class GpuMirrorView;
+class CpuMirrorView;
+class QWidget;
+
+/**
+ * 一路投屏画面的承载窗口 —— 每路会话一个，独立顶层窗口。
+ *
+ * ## 为什么先不做 GPU 渲染
+ *
+ * 解码出来是 YUV420P 三平面（见 videodecoder.h）。正经做法是把平面传成纹理、
+ * 在 shader 里做色彩矩阵与上采样（scrcpy 就这么干）。但那要引 QRhi / OpenGL /
+ * D3D，代码量与风险都上一个量级。
+ *
+ * **原型阶段先在 CPU 上转 RGB**：一次 1080p 转换在几毫秒量级，配合 60fps 够用，
+ * 而且完全不引入渲染 API 依赖。等画面链路整体跑通了，再把 presentFrame() 内部
+ * 换成 GPU 路径即可 —— **本类的对外接口不用动**（这正是让解码层只吐 YUV 的收益）。
+ *
+ * ## 缩放策略
+ *
+ * 保持宽高比（letterbox）：黑边填充、不拉伸。`KeepAspectRatio` 缩放。
+ * 缩放模式（适应 / 铺满 / 原始尺寸）是后面要补的功能，接口预留在这里。
+ */
+class MirrorWindow : public ElaWidget
+{
+    Q_OBJECT
+
+public:
+    explicit MirrorWindow(QWidget* parent = nullptr, bool gpuRendering = false);
+    ~MirrorWindow() override;
+
+    /// 送一帧进来显示。YUV 平面上传到 GPU纹理，由片段着色器转换。
+    void presentFrame(const QImage& frame);
+    void presentFrameYuv(const Scrcpy::VideoFrame& frame);
+
+    /// 还没有画面时显示的一行提示（例如"正在连接…"）。
+    void setStatusText(const QString& text);
+
+    /// 启用 flex display 后，窗口客户区尺寸变化时通知会话同步虚拟屏尺寸。
+    void setFlexDisplay(bool flex);
+    /// 扣除标题栏后的客户区物理像素尺寸，用于同步 flex 虚拟屏。
+    QSize physicalContentSize() const;
+
+    /// PC 输入法桥：设备侧焦点输入框的矩形（设备像素坐标，对应 frameSizeForInput()）。
+    /// 传空矩形 = 当前没有输入框（失焦 / 非输入框）。
+    void setImeFocusRect(const QRect& deviceRect);
+    void setLocalImeEnabled(bool enabled);
+
+signals:
+    void resizedTo(const QSize& size);
+    void mouseInput(int action, int actionButton, int buttons,
+                    const QPoint& position, const QSize& frameSize);
+    void scrollInput(const QPoint& position, const QSize& frameSize,
+                     float hScroll, float vScroll, int buttons);
+    void textInput(const QString& text);
+    void keyInput(bool down, int qtKey, Qt::KeyboardModifiers modifiers, const QString& text);
+    void backRequested();
+    /// PC 输入法组字提交（commitString）。会话应把它写进设备端焦点输入框。
+    void imeCommit(const QString& text);
+    /// 用户关掉了窗口 —— 会话应据此收尾，而不是留一个没有出口的流在跑。
+    void closed();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void inputMethodEvent(QInputMethodEvent* event) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+
+private:
+    QPoint mapFramePoint(const QPoint& windowPoint) const;
+    QSize frameSizeForInput() const;
+    QRect contentRect() const;
+    /// 设备矩形 → 窗口坐标（用于 inputMethodQuery(ImCursorRectangle)）。
+    QRect mapDeviceRectToWindow(const QRect& deviceRect) const;
+
+    GpuMirrorView* m_gpuView{nullptr};
+    CpuMirrorView* m_cpuView{nullptr};
+    QWidget* m_contentHost{nullptr};
+    ElaAppBar* m_appBar{nullptr};
+    QImage m_image;
+    QString m_status;     ///< 无画面时的提示文字
+    QSize m_frameSize;
+    bool m_flexDisplay = false;
+    ElaThemeType::ThemeMode m_themeMode{ElaThemeType::Light};
+
+    /// PC 输入法桥：设备坐标下的焦点输入框矩形；空 = 没有可用输入框。
+    QRect m_imeDeviceRect;
+
+    quint64 m_frames = 0;
+};
+
+#endif // MIRRORWINDOW_H

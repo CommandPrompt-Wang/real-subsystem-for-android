@@ -37,7 +37,7 @@ get_filename_component(_ELA_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(ELA_SUBMODULE_DIR "${_ELA_REPO_ROOT}/third_party/ElaWidgetTools" CACHE PATH
     "ElaWidgetTools 子模块路径（只读，任何情况下都不会被修改）")
 set(ELA_PATCH_FILE "${_ELA_REPO_ROOT}/patches/ela-qt611.patch" CACHE FILEPATH
-    "施加到暂存副本上的补丁（Qt 6.11 兼容修复）")
+    "施加到暂存副本上的补丁（Qt 6.11 兼容 + ElaContentDialog 崩溃修复）")
 set(ELA_STAGE_DIR "${CMAKE_BINARY_DIR}/_ela/ElaWidgetTools-src" CACHE PATH
     "暂存并打补丁后的 ELA 源码（位于构建树内，可随时删除重建）")
 set(ELA_LIB_BUILD_DIR "${CMAKE_BINARY_DIR}/_ela/ElaWidgetTools-lib" CACHE PATH
@@ -52,7 +52,7 @@ function(_ela_find_git _out)
     find_program(ELA_GIT_EXECUTABLE NAMES git git.exe)
     if(NOT ELA_GIT_EXECUTABLE)
         message(FATAL_ERROR
-            "[ElaWidgetTools] 需要 git 把补丁施加到暂存副本，但在 PATH 中找不到 git。")
+            "[ElaWidgetTools] git is required to apply the patch to the staging copy, but it was not found on PATH.")
     endif()
     set(${_out} "${ELA_GIT_EXECUTABLE}" PARENT_SCOPE)
 endfunction()
@@ -79,14 +79,14 @@ function(_ela_normalize_patched_files_to_lf)
             endif()
             math(EXPR _count "${_count} + 1")
         else()
-            message(WARNING "[ElaWidgetTools] 补丁涉及的文件不存在：${_rel}（可能补丁与子模块版本不匹配）")
+            message(WARNING "[ElaWidgetTools] file referenced by the patch does not exist: ${_rel} (patch and submodule revision may not match)")
         endif()
     endforeach()
 
     if(_count EQUAL 0)
-        message(FATAL_ERROR "[ElaWidgetTools] 无法从补丁中解析出任何文件路径：${ELA_PATCH_FILE}")
+        message(FATAL_ERROR "[ElaWidgetTools] could not parse any file path out of the patch: ${ELA_PATCH_FILE}")
     endif()
-    message(STATUS "[ElaWidgetTools] 已将补丁涉及的 ${_count} 个文件归一为 LF")
+    message(STATUS "[ElaWidgetTools] normalized ${_count} patched files to LF")
 endfunction()
 
 # -----------------------------------------------------------------------------
@@ -94,17 +94,17 @@ endfunction()
 # -----------------------------------------------------------------------------
 function(_ela_stage)
     if(ELA_SKIP_STAGE)
-        message(STATUS "[ElaWidgetTools] ELA_SKIP_STAGE=ON，跳过暂存")
+        message(STATUS "[ElaWidgetTools] ELA_SKIP_STAGE=ON, skipping staging")
         return()
     endif()
 
     if(NOT EXISTS "${ELA_SUBMODULE_DIR}/ElaWidgetTools/CMakeLists.txt")
         message(FATAL_ERROR
-            "[ElaWidgetTools] 子模块尚未初始化：${ELA_SUBMODULE_DIR}\n"
-            "请先执行：  git submodule update --init --recursive third_party/ElaWidgetTools")
+            "[ElaWidgetTools] submodule is not initialized: ${ELA_SUBMODULE_DIR}\n"
+            "Run:  git submodule update --init --recursive third_party/ElaWidgetTools")
     endif()
     if(NOT EXISTS "${ELA_PATCH_FILE}")
-        message(FATAL_ERROR "[ElaWidgetTools] 找不到补丁文件：${ELA_PATCH_FILE}")
+        message(FATAL_ERROR "[ElaWidgetTools] patch file not found: ${ELA_PATCH_FILE}")
     endif()
 
     _ela_find_git(_git)
@@ -116,10 +116,18 @@ function(_ela_stage)
         ERROR_QUIET
         RESULT_VARIABLE _rv)
     if(NOT _rv EQUAL 0)
-        message(FATAL_ERROR "[ElaWidgetTools] 无法读取子模块 HEAD：${ELA_SUBMODULE_DIR}")
+        message(FATAL_ERROR "[ElaWidgetTools] could not read submodule HEAD: ${ELA_SUBMODULE_DIR}")
     endif()
 
     file(SHA256 "${ELA_PATCH_FILE}" _patch_sha)
+
+    # 补丁是构建输入，但 CMake 自己不知道这件事：它只盯着 CMakeLists 和被 include
+    # 的 .cmake，不盯 patches/*.patch。结果是"改了补丁 → 只有手动 reconfigure 才会
+    # 重新暂存"，在 IDE 里（Qt Creator 的 Kit 构建只跑 cmake --build）就永远用旧补丁
+    # 编出来的 ELA —— 主工程 build-cli 和 Kit 构建表现不一致的根源。
+    # 登记成 configure 依赖后，补丁一变，任何一次构建都会先自动 reconfigure，
+    # 再看下面指纹不一致 → 重新暂存 + 重编 ELA。
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ELA_PATCH_FILE}")
 
     set(_stamp_file "${CMAKE_BINARY_DIR}/_ela/.stage-stamp")
     set(_want "submodule=${_sub_sha}\npatch=${_patch_sha}\n")
@@ -127,12 +135,12 @@ function(_ela_stage)
     if(EXISTS "${_stamp_file}" AND EXISTS "${ELA_STAGE_DIR}/ElaWidgetTools/CMakeLists.txt")
         file(READ "${_stamp_file}" _have)
         if(_have STREQUAL _want)
-            message(STATUS "[ElaWidgetTools] 暂存副本已最新（子模块 ${_sub_sha}），跳过重建")
+            message(STATUS "[ElaWidgetTools] staging copy is up to date (submodule ${_sub_sha}), skipping rebuild")
             return()
         endif()
     endif()
 
-    message(STATUS "[ElaWidgetTools] 暂存子模块并施加补丁 -> ${ELA_STAGE_DIR}")
+    message(STATUS "[ElaWidgetTools] staging submodule and applying patch -> ${ELA_STAGE_DIR}")
 
     # 1) 拷贝子模块工作区（纯字节拷贝，不做任何换行转换）
     file(REMOVE_RECURSE "${ELA_STAGE_DIR}")
@@ -152,7 +160,7 @@ function(_ela_stage)
         RESULT_VARIABLE _rv
         ERROR_VARIABLE _err)
     if(NOT _rv EQUAL 0)
-        message(FATAL_ERROR "[ElaWidgetTools] 暂存目录 git init 失败：${_err}")
+        message(FATAL_ERROR "[ElaWidgetTools] git init failed in the staging directory: ${_err}")
     endif()
 
     # 4) 施加补丁（严格模式：不加 --ignore-whitespace，打不上就直接报错）
@@ -167,10 +175,10 @@ function(_ela_stage)
 
     if(NOT _rv EQUAL 0)
         message(FATAL_ERROR
-            "[ElaWidgetTools] 补丁施加失败（git apply 退出码 ${_rv}）。\n"
-            "  补丁  ：${ELA_PATCH_FILE}\n"
-            "  子模块：${ELA_SUBMODULE_DIR} @ ${_sub_sha}\n"
-            "  输出  ：${_err}\n"
+            "[ElaWidgetTools] failed to apply the patch (git apply exited with ${_rv}).\n"
+            "  patch     : ${ELA_PATCH_FILE}\n"
+            "  submodule : ${ELA_SUBMODULE_DIR} @ ${_sub_sha}\n"
+            "  output    : ${_err}\n"
             "若上游改动了补丁涉及的文件，请重新生成补丁。")
     endif()
 
@@ -178,12 +186,25 @@ function(_ela_stage)
     file(READ "${ELA_STAGE_DIR}/ElaWidgetTools/ElaWidgetToolsDef.h" _def_check)
     if(NOT _def_check MATCHES "elaIconChar")
         message(FATAL_ERROR
-            "[ElaWidgetTools] 补丁看似成功但未生效：ElaWidgetToolsDef.h 中找不到 elaIconChar。\n"
-            "  补丁：${ELA_PATCH_FILE}")
+            "[ElaWidgetTools] patch reported success but had no effect: elaIconChar is missing from ElaWidgetToolsDef.h.\n"
+            "  patch: ${ELA_PATCH_FILE}")
+    endif()
+
+    # 6) ElaContentDialog 的延迟信号必须绑定 this 作定时器上下文。
+    #
+    #   上游写法是 QTimer::singleShot(0, nullptr, ...)，上下文为 nullptr 时定时器不会随
+    #   对话框销毁而取消；调用方（如 confirmdialog.cpp）在 exec() 返回后立刻删掉对话框后，
+    #   lambda 会在已析构对象上 emit xxxButtonClicked()，崩在 QObject::qt_metacall。
+    #   这条断言让「补丁漏掉该文件」在配置阶段就失败，而不是等用户点了确认框才崩。
+    file(READ "${ELA_STAGE_DIR}/ElaWidgetTools/ElaContentDialog.cpp" _dialog_check)
+    if(_dialog_check MATCHES "QTimer::singleShot\\(0, nullptr")
+        message(FATAL_ERROR
+            "[ElaWidgetTools] patch had no effect: ElaContentDialog.cpp still uses nullptr as the timer context,"
+            "which crashes the dialog after it is destroyed.\n  patch: ${ELA_PATCH_FILE}")
     endif()
 
     file(WRITE "${_stamp_file}" "${_want}")
-    message(STATUS "[ElaWidgetTools] 暂存完成（子模块保持在 ${_sub_sha}，未被修改）")
+    message(STATUS "[ElaWidgetTools] staging done (submodule stays at ${_sub_sha}, unmodified)")
 endfunction()
 
 # -----------------------------------------------------------------------------
@@ -195,7 +216,7 @@ function(ela_widget_tools_mount)
     # 幂等：根工程和子目录（如 tests/smoke）都调用本函数是正常用法，
     # 重复 add_subdirectory 会因目标重名直接报错，这里提前挡掉。
     if(TARGET ElaWidgetTools)
-        message(STATUS "[ElaWidgetTools] 目标 ElaWidgetTools 已存在，跳过重复引入")
+        message(STATUS "[ElaWidgetTools] target ElaWidgetTools already exists, skipping duplicate import")
         return()
     endif()
 
@@ -208,15 +229,15 @@ function(ela_widget_tools_mount)
             set(QT_VERSION_MAJOR 5)
         else()
             message(FATAL_ERROR
-                "[ElaWidgetTools] 调用 ela_widget_tools_mount() 之前请先 "
-                "find_package(Qt6 REQUIRED COMPONENTS Widgets)")
+                "[ElaWidgetTools] call find_package(Qt6 REQUIRED COMPONENTS Widgets) "
+                "before ela_widget_tools_mount()")
         endif()
     endif()
 
     if(NOT CMAKE_CXX_STANDARD OR CMAKE_CXX_STANDARD LESS 17)
         message(WARNING
-            "[ElaWidgetTools] ELA 需要 C++17，当前 CMAKE_CXX_STANDARD=${CMAKE_CXX_STANDARD}，"
-            "已对本目录强制设为 17")
+            "[ElaWidgetTools] ELA requires C++17, CMAKE_CXX_STANDARD is ${CMAKE_CXX_STANDARD}; "
+            "forcing 17 for this directory")
         set(CMAKE_CXX_STANDARD 17)
         set(CMAKE_CXX_STANDARD_REQUIRED ON)
     endif()
@@ -224,6 +245,9 @@ function(ela_widget_tools_mount)
     # ELA 链接了 Qt6::WidgetsPrivate（要复刻 Fluent 观感必须碰 private API）。
     # Qt 6.10 起 private 模块被拆成独立 CMake 包，不再随 Widgets 一起提供，
     # 必须显式 find_package，否则 add_subdirectory 时目标不存在会直接报错。
+    # 下面这几行 find_package 会触发 Qt 的“私有模块可能崩溃”警告：这里就是要用，
+    # 而且构建/部署都按具体 Qt 版本锁死，所以按 Qt 的建议关掉该警告。
+    set(QT_NO_PRIVATE_MODULE_WARNING ON)
     if(NOT TARGET Qt${QT_VERSION_MAJOR}::WidgetsPrivate)
         find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS WidgetsPrivate)
     endif()
@@ -251,7 +275,7 @@ function(ela_widget_tools_mount)
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
     set(QT_VERSION_MAJOR "${QT_VERSION_MAJOR}" PARENT_SCOPE)
-    message(STATUS "[ElaWidgetTools] 已引入目标 ElaWidgetTools（源码：${ELA_STAGE_DIR}）")
+    message(STATUS "[ElaWidgetTools] imported target ElaWidgetTools (source: ${ELA_STAGE_DIR})")
 endfunction()
 
 # -----------------------------------------------------------------------------
@@ -259,7 +283,7 @@ endfunction()
 # -----------------------------------------------------------------------------
 function(ela_widget_tools_link _target)
     if(NOT TARGET ElaWidgetTools)
-        message(FATAL_ERROR "[ElaWidgetTools] 请先调用 ela_widget_tools_mount()")
+        message(FATAL_ERROR "[ElaWidgetTools] call ela_widget_tools_mount() first")
     endif()
 
     target_link_libraries(${_target} PRIVATE ElaWidgetTools)
@@ -277,11 +301,11 @@ endfunction()
 # 公开：打印接入状态，排查问题时很方便
 # -----------------------------------------------------------------------------
 function(ela_widget_tools_info)
-    message(STATUS "[ElaWidgetTools] 仓库根目录 : ${_ELA_REPO_ROOT}")
-    message(STATUS "[ElaWidgetTools] 子模块     : ${ELA_SUBMODULE_DIR}")
-    message(STATUS "[ElaWidgetTools] 补丁       : ${ELA_PATCH_FILE}")
-    message(STATUS "[ElaWidgetTools] 暂存目录   : ${ELA_STAGE_DIR}")
-    message(STATUS "[ElaWidgetTools] 库构建目录 : ${ELA_LIB_BUILD_DIR}")
+    message(STATUS "[ElaWidgetTools] repo root     : ${_ELA_REPO_ROOT}")
+    message(STATUS "[ElaWidgetTools] submodule     : ${ELA_SUBMODULE_DIR}")
+    message(STATUS "[ElaWidgetTools] patch         : ${ELA_PATCH_FILE}")
+    message(STATUS "[ElaWidgetTools] staging dir   : ${ELA_STAGE_DIR}")
+    message(STATUS "[ElaWidgetTools] lib build dir : ${ELA_LIB_BUILD_DIR}")
 
     if(EXISTS "${ELA_SUBMODULE_DIR}/.git")
         _ela_find_git(_git)
@@ -289,11 +313,11 @@ function(ela_widget_tools_info)
             OUTPUT_VARIABLE _sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
         execute_process(COMMAND "${_git}" -C "${ELA_SUBMODULE_DIR}" status --short
             OUTPUT_VARIABLE _st OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        message(STATUS "[ElaWidgetTools] 子模块 HEAD: ${_sha}")
+        message(STATUS "[ElaWidgetTools] submodule HEAD: ${_sha}")
         if(_st STREQUAL "")
-            message(STATUS "[ElaWidgetTools] 子模块状态 : 干净（符合非侵入预期）")
+            message(STATUS "[ElaWidgetTools] submodule state: clean (as expected for non-invasive integration)")
         else()
-            message(WARNING "[ElaWidgetTools] 子模块有未提交改动，非侵入约定被破坏：\n${_st}")
+            message(WARNING "[ElaWidgetTools] submodule has uncommitted changes, non-invasive contract broken:\n${_st}")
         endif()
     endif()
 endfunction()

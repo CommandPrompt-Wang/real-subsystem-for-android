@@ -1,0 +1,1270 @@
+#include "mirrorsession.h"
+
+#include "mirrorwindow.h"
+#include "appwindowmemory.h"
+#include "audiorouter.h"
+#include "sessionbus.h"
+#include "scrcpy/scrcpyconnection.h"
+#include "scrcpy/scrcpyprotocol.h"
+#include "scrcpy/videodecoderfactory.h"
+#include "videodecodeworker.h"
+#include "appconfig.h"
+#include "processcleanup.h"
+#include "utils.h"
+
+#include <cstdint>
+#include <QApplication>
+#include <QDeadlineTimer>
+#include <QRegularExpression>
+#include <QProcess>
+#include <QMetaObject>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QTimer>
+#include <QtMath>
+
+using namespace Scrcpy;
+
+namespace {
+
+qint32 qtKeyToAndroid(int key)
+{
+    if (key >= Qt::Key_A && key <= Qt::Key_Z)
+    {
+        return 29 + (key - Qt::Key_A);
+    }
+    if (key >= Qt::Key_0 && key <= Qt::Key_9)
+    {
+        return key == Qt::Key_0 ? 7 : 8 + (key - Qt::Key_1);
+    }
+    switch (key)
+    {
+    case Qt::Key_Space: return 62;
+    case Qt::Key_Backspace: return 67;
+    case Qt::Key_Tab: return 61;
+    case Qt::Key_Return:
+    case Qt::Key_Enter: return 66;
+    case Qt::Key_Escape: return 111;
+    case Qt::Key_Delete: return 112;
+    case Qt::Key_Insert: return 124;
+    case Qt::Key_Home: return 122;
+    case Qt::Key_End: return 123;
+    case Qt::Key_PageUp: return 92;
+    case Qt::Key_PageDown: return 93;
+    case Qt::Key_Left: return 21;
+    case Qt::Key_Right: return 22;
+    case Qt::Key_Up: return 19;
+    case Qt::Key_Down: return 20;
+    case Qt::Key_Shift: return 59;
+    case Qt::Key_Control: return 113;
+    case Qt::Key_Alt: return 57;
+    case Qt::Key_Meta: return 117;
+    case Qt::Key_Minus: return 69;
+    case Qt::Key_Plus: return 70;
+    case Qt::Key_Equal: return 70;
+    case Qt::Key_Comma: return 55;
+    case Qt::Key_Period: return 56;
+    case Qt::Key_Slash: return 76;
+    case Qt::Key_Backslash: return 73;
+    case Qt::Key_Semicolon: return 74;
+    case Qt::Key_Apostrophe: return 75;
+    case Qt::Key_BracketLeft: return 71;
+    case Qt::Key_BracketRight: return 72;
+    case Qt::Key_Back: return 4;
+    default: return 0;
+    }
+}
+
+quint8 qtKeyToHidUsage(int key)
+{
+    if (key >= Qt::Key_A && key <= Qt::Key_Z) return quint8(0x04 + (key - Qt::Key_A));
+    if (key >= Qt::Key_1 && key <= Qt::Key_9) return quint8(0x1E + (key - Qt::Key_1));
+    if (key == Qt::Key_0) return 0x27;
+    switch (key)
+    {
+    case Qt::Key_Space: return 0x2C;
+    case Qt::Key_Backspace: return 0x2A;
+    case Qt::Key_Tab: return 0x2B;
+    case Qt::Key_Return:
+    case Qt::Key_Enter: return 0x28;
+    case Qt::Key_Escape: return 0x29;
+    case Qt::Key_CapsLock: return 0x39;
+    case Qt::Key_Delete: return 0x4C;
+    case Qt::Key_Insert: return 0x49;
+    case Qt::Key_Home: return 0x4A;
+    case Qt::Key_End: return 0x4D;
+    case Qt::Key_PageUp: return 0x4B;
+    case Qt::Key_PageDown: return 0x4E;
+    case Qt::Key_Right: return 0x4F;
+    case Qt::Key_Left: return 0x50;
+    case Qt::Key_Down: return 0x51;
+    case Qt::Key_Up: return 0x52;
+    case Qt::Key_Minus: return 0x2D;
+    case Qt::Key_Equal: return 0x2E;
+    case Qt::Key_BracketLeft: return 0x2F;
+    case Qt::Key_BracketRight: return 0x30;
+    case Qt::Key_Backslash: return 0x31;
+    case Qt::Key_Semicolon: return 0x33;
+    case Qt::Key_Apostrophe: return 0x34;
+    case Qt::Key_QuoteLeft: return 0x35;
+    case Qt::Key_Comma: return 0x36;
+    case Qt::Key_Period: return 0x37;
+    case Qt::Key_Slash: return 0x38;
+    case Qt::Key_F1: return 0x3A;
+    case Qt::Key_F2: return 0x3B;
+    case Qt::Key_F3: return 0x3C;
+    case Qt::Key_F4: return 0x3D;
+    case Qt::Key_F5: return 0x3E;
+    case Qt::Key_F6: return 0x3F;
+    case Qt::Key_F7: return 0x40;
+    case Qt::Key_F8: return 0x41;
+    case Qt::Key_F9: return 0x42;
+    case Qt::Key_F10: return 0x43;
+    case Qt::Key_F11: return 0x44;
+    case Qt::Key_F12: return 0x45;
+    case Qt::Key_Shift: return 0xE1;
+    case Qt::Key_Control: return 0xE0;
+    case Qt::Key_Alt: return 0xE2;
+    case Qt::Key_Meta: return 0xE3;
+    default: return 0;
+    }
+}
+
+qint32 qtMetaState(Qt::KeyboardModifiers modifiers)
+{
+    qint32 state = 0;
+    if (modifiers & Qt::ShiftModifier) state |= 1;
+    if (modifiers & Qt::AltModifier) state |= 2;
+    if (modifiers & Qt::ControlModifier) state |= 4096;
+    if (modifiers & Qt::MetaModifier) state |= 65536;
+    return state;
+}
+
+} // namespace
+
+MirrorSession::MirrorSession(QObject* parent)
+    : QObject(parent)
+{
+    m_resizeTimer = new QTimer(this);
+    m_resizeTimer->setSingleShot(true);
+    m_resizeTimer->setInterval(50);
+    connect(m_resizeTimer, &QTimer::timeout, this, [this]() {
+        if (m_stopping || m_params.newDisplay.isEmpty() || !m_conn
+            || m_pendingResize.isEmpty())
+        {
+            return;
+        }
+        // 编码器要求 16 对齐；不对齐的尺寸会直接 CodecException，触发 server 的
+        // 降级重试把画面截断。这里先把窗口请求对齐，并夹到编码器上限内。
+        QSize target = m_pendingResize;
+        const QSize codecMax = SessionBus::instance()->codecMaxSize(m_conn->serial());
+        if (codecMax.isValid())
+        {
+            target = target.boundedTo(codecMax);
+        }
+        target.setWidth(target.width() / 16 * 16);
+        target.setHeight(target.height() / 16 * 16);
+        if (target.width() < 16 || target.height() < 16)
+        {
+            return;
+        }
+        m_conn->resizeVirtualDisplay(target.width(), target.height());
+    });
+
+    m_decodeThread = new QThread(this);
+    m_decodeWorker = new VideoDecodeWorker();
+    m_decodeWorker->moveToThread(m_decodeThread);
+
+    connect(m_decodeWorker, &VideoDecodeWorker::decoderReady,
+            this, &MirrorSession::onDecoderReady);
+    connect(m_decodeWorker, &VideoDecodeWorker::frameReady,
+            this, &MirrorSession::onFrameReady);
+    connect(m_decodeWorker, &VideoDecodeWorker::frameReadyYuv,
+            this, &MirrorSession::onFrameReadyYuv);
+    connect(m_decodeWorker, &VideoDecodeWorker::frameSizeChanged,
+            this, &MirrorSession::onFrameSizeChanged);
+    connect(m_decodeWorker, &VideoDecodeWorker::decodeFailed,
+            this, &MirrorSession::onDecodeFailed);
+    connect(m_decodeWorker, &VideoDecodeWorker::submitGapMs,
+            this, [this](qint64 ms) {
+                if (AppConfig::framePerformanceLog)
+                {
+                    emit logMessage(QStringLiteral("解码提交间隔：%1 ms").arg(ms));
+                }
+            });
+    connect(m_decodeWorker, &VideoDecodeWorker::decodeSubmitMs,
+            this, [this](qint64 ms) {
+                if (AppConfig::framePerformanceLog)
+                {
+                    emit logMessage(QStringLiteral("FFmpeg submit 耗时：%1 ms").arg(ms));
+                }
+            });
+    connect(m_decodeWorker, &VideoDecodeWorker::decodeTakeMs,
+            this, [this](qint64 ms) {
+                if (AppConfig::framePerformanceLog)
+                {
+                    emit logMessage(QStringLiteral("FFmpeg takeFrame 耗时：%1 ms").arg(ms));
+                }
+            });
+    connect(m_decodeWorker, &VideoDecodeWorker::frameReadyAvailable,
+            this, [this]() {
+                if (m_stopping || !m_decodeWorker)
+                {
+                    return;
+                }
+                QMetaObject::invokeMethod(m_decodeWorker, "takeLatestFrame",
+                                          Qt::QueuedConnection);
+            });
+
+    m_decodeThread->start();
+}
+
+void MirrorSession::bindConnection(ScrcpyConnection* connection)
+{
+    m_conn = connection;
+
+    // 借用的连接已由 HomePage 转发日志，避免重复记录。
+    if (m_ownsConnection)
+    {
+        connect(m_conn, &ScrcpyConnection::logMessage, this, &MirrorSession::logMessage);
+    }
+
+    connect(m_conn, &ScrcpyConnection::streamInfoChanged, this,
+            &MirrorSession::onStreamInfoChanged);
+    connect(m_conn, &ScrcpyConnection::frameArrived, this, &MirrorSession::onFrameArrived);
+    connect(m_conn, &ScrcpyConnection::socketGapMs,
+            this, [this](qint64 ms) {
+                if (AppConfig::framePerformanceLog)
+                {
+                    emit logMessage(QStringLiteral("网络收包间隔：%1 ms").arg(ms));
+                }
+            });
+    connect(m_conn, &ScrcpyConnection::finished, this, &MirrorSession::onConnectionFinished);
+    connect(m_conn, &ScrcpyConnection::controlChannelChanged, this,
+            &MirrorSession::screenControlChanged);
+
+    // PC 输入法桥：设备端回包（焦点输入框信息 / 写文本结果）。
+    connect(m_conn, &ScrcpyConnection::focusInfoArrived, this, &MirrorSession::onFocusInfo);
+    const auto onSetTextResult = [this](bool success, const QString& text) {
+        if (!success && AppConfig::imeDebugLog)
+        {
+            emit logMessage(QStringLiteral("[D_IME] 电脑输入法：写文本失败（focus=%1）")
+                                .arg(text.isEmpty() ? QStringLiteral("<空>") : text));
+        }
+    };
+    connect(m_conn, &ScrcpyConnection::setTextResult, this, onSetTextResult);
+
+    // 应用虚拟屏会话：自己的 server 没开 UiAutomation（一台设备只能注册一个），
+    // 焦点查询/写文本由常驻连接代劳。
+    ScrcpyConnection* imeConn = SessionBus::instance()->connection();
+    if (imeConn && imeConn != m_conn)
+    {
+        connect(imeConn, &ScrcpyConnection::focusInfoArrived, this, &MirrorSession::onFocusInfo);
+        connect(imeConn, &ScrcpyConnection::setTextResult, this, onSetTextResult);
+    }
+
+    // 控制通道就绪后立即注册 UHID，避免第一次按键前软键盘已弹出。
+    connect(m_conn, &ScrcpyConnection::controlChannelChanged, this, [this](bool ready) {
+        if (ready)
+        {
+            ensureHardwareKeyboard();
+            // 窗口可能先于控制通道打开：通道就绪后补发一次音频开关状态。
+            AudioRouter::instance()->refresh();
+        }
+    });
+
+    // attach 时控制通道可能已就绪，不会再次发送就绪信号。
+    if (m_conn->hasControlChannel())
+    {
+        ensureHardwareKeyboard();
+    }
+    // 虚拟屏 id 是"能在这块屏上跑任意 intent"的前提，逐层转给页面。
+    connect(m_conn, &ScrcpyConnection::virtualDisplayIdChanged, this,
+            &MirrorSession::virtualDisplayIdChanged);
+    connect(m_conn, &ScrcpyConnection::virtualDisplayEnded, this,
+            &MirrorSession::onVirtualDisplayEnded);
+    connect(m_conn, &ScrcpyConnection::virtualDisplayIdChanged, this,
+            [this](int) {
+                applyLifecycleTarget();
+                // START_APP 可能在新虚拟屏建立前就收到控制通道就绪信号。
+                // 等 display id 到达后重试，避免被服务端忽略而窗口一直是空/桌面。
+                applyStartApp();
+                if (!m_startAppRetryPending)
+                {
+                    m_startAppRetryPending = true;
+                    QTimer::singleShot(750, this, [this]() {
+                        m_startAppRetryPending = false;
+                        if (m_stopping || m_startAppPackage.isEmpty() || !m_conn)
+                        {
+                            return;
+                        }
+                        // 第一次写成功也可能早于虚拟屏 Activity 完成初始化；
+                        // 清掉成功标志再发一次，确保应用确实进入这块新屏。
+                        m_startAppSent = false;
+                        applyStartApp();
+                    });
+                }
+            });
+    // START_APP 必须等控制通道就绪才能发；它比 session 包来得晚，所以两处都要试。
+    connect(m_conn, &ScrcpyConnection::controlChannelChanged, this,
+            [this](bool ready) {
+                if (ready)
+                {
+                    m_conn->setActivityEventDebug(AppConfig::activityEventLog);
+                    applyStartApp();
+                    applyLifecycleTarget();
+                    ensureHardwareKeyboard();
+                }
+            });
+}
+
+MirrorSession::~MirrorSession()
+{
+    teardown();
+}
+
+void MirrorSession::bindWindow()
+{
+    connect(m_window, &MirrorWindow::closed, this, &MirrorSession::onWindowClosed);
+    connect(m_window, &MirrorWindow::resizedTo, this, &MirrorSession::onWindowResized);
+    connect(m_window, &MirrorWindow::mouseInput, this, &MirrorSession::onMouseInput);
+    connect(m_window, &MirrorWindow::scrollInput, this, &MirrorSession::onScrollInput);
+    connect(m_window, &MirrorWindow::keyInput, this, &MirrorSession::onKeyInput);
+    connect(m_window, &MirrorWindow::backRequested, this, &MirrorSession::sendBack);
+    connect(m_window, &MirrorWindow::imeCommit, this, &MirrorSession::onImeCommit);
+
+    // 点击可能落在子控件上或早于焦点变化，需要在窗口激活时轮询焦点。
+    if (!m_imePollTimer)
+    {
+        m_imePollTimer = new QTimer(this);
+        m_imePollTimer->setInterval(700);
+        connect(m_imePollTimer, &QTimer::timeout, this, [this]() {
+            if (m_window && m_window->isActiveWindow())
+            {
+                requestImeFocus();
+            }
+        });
+    }
+    connect(SessionBus::instance(), &SessionBus::forwardLocalImeChanged, this,
+            &MirrorSession::syncLocalIme, Qt::UniqueConnection);
+    syncLocalIme();
+}
+
+void MirrorSession::setWindowTitleText(const QString& title)
+{
+    m_windowTitle = title;
+    if (m_window)
+    {
+        m_window->setWindowTitle(title);
+    }
+}
+
+void MirrorSession::setWindowMemoryIdentity(const QString& serial,
+                                            const QString& windowKey)
+{
+    m_memorySerial = serial;
+    m_memoryWindowKey = windowKey;
+}
+
+QString MirrorSession::serial() const
+{
+    return m_conn ? m_conn->serial() : QString();
+}
+
+MirrorWindow* MirrorSession::mirrorWindow() const
+{
+    // 定义放 .cpp：mirrorsession.h 里 MirrorWindow 只有前置声明，
+    // QPointer<MirrorWindow> 要转成裸指针得看到完整类型。
+    return m_window;
+}
+
+int MirrorSession::virtualDisplayId() const
+{
+    return m_conn ? m_conn->virtualDisplayId() : -1;
+}
+
+bool MirrorSession::setDisplayPower(bool on)
+{
+    return m_conn && m_conn->setDisplayPower(on);
+}
+
+bool MirrorSession::hasScreenControl() const
+{
+    return m_conn && m_conn->hasControlChannel();
+}
+
+void MirrorSession::start(const QString& serial, const ServerParams& params)
+{
+    if (serial.isEmpty())
+    {
+        fail(QStringLiteral("没有可投屏的设备"));
+        return;
+    }
+
+    if (!hasVideoDecoder())
+    {
+        fail(QStringLiteral("未找到 FFmpeg 解码库，无法解码画面"));
+        return;
+    }
+
+    // 参数留给本会话用：powerOn == false 时起流后要补发熄屏（applyKeepScreenOff）。
+    m_params = params;
+    m_keepScreenOffSent = false;
+
+    m_window = new MirrorWindow(nullptr, AppConfig::gpuRendering);
+    ++s_openWindowCount;
+    if (m_windowTitle.isEmpty())
+    {
+        m_windowTitle = QStringLiteral("桌面");
+    }
+    if (!m_windowTitle.isEmpty())
+    {
+        m_window->setWindowTitle(m_windowTitle);
+    }
+    m_window->setFlexDisplay(!m_params.newDisplay.isEmpty());
+    if (!m_params.newDisplay.isEmpty())
+    {
+        const int x = m_params.newDisplay.indexOf(QLatin1Char('x'));
+        if (x > 0)
+        {
+            const int w = m_params.newDisplay.left(x).toInt();
+            const int h = m_params.newDisplay.mid(x + 1).section(QLatin1Char('/'), 0, 0).toInt();
+            if (w > 0 && h > 0)
+            {
+                const QSize saved =
+                    (!m_memorySerial.isEmpty() && !m_memoryWindowKey.isEmpty())
+                        ? AppWindowMemory::load(m_memorySerial, m_memoryWindowKey)
+                        : QSize();
+                const QSize initialAndroidSize =
+                    saved.isValid() ? saved : QSize(w, h);
+                const QRect available = QGuiApplication::primaryScreen()
+                                            ? QGuiApplication::primaryScreen()->availableGeometry()
+                                            : QRect(0, 0, 1280, 800);
+                constexpr int kAppBarHeight = 45;
+                QSize contentTarget = initialAndroidSize.scaled(
+                    QSize(qRound(available.width() * 0.90),
+                          qMax(155, qRound(available.height() * 0.90) - kAppBarHeight)),
+                    Qt::KeepAspectRatio);
+                contentTarget = contentTarget.expandedTo(QSize(320, 155));
+                m_window->resize(contentTarget.width(),
+                                 contentTarget.height() + kAppBarHeight);
+                m_window->move(available.center() - m_window->rect().center());
+            }
+        }
+    }
+    m_window->setStatusText(QStringLiteral("正在连接 %1 …").arg(serial));
+    bindWindow();
+    m_window->show();
+
+    if (!m_audioWindowOpened)
+    {
+        m_audioWindowOpened = true;
+        AudioRouter::instance()->windowOpened(m_conn, m_audioTargetPackage);
+    }
+
+    m_startAppSent = false;
+    m_lifecycleTargetSent = false;
+
+    emit logMessage(QStringLiteral("开始投屏：%1").arg(serial));
+
+    // 这条路径自己建连接（少数派：没有可复用的持久连接时才会走到）。
+    m_ownsConnection = true;
+    bindConnection(new ScrcpyConnection(this));
+    m_conn->start(serial, params);
+}
+
+bool MirrorSession::attach(ScrcpyConnection* connection)
+{
+    if (!connection)
+    {
+        fail(QStringLiteral("没有可复用的连接"));
+        return false;
+    }
+    if (!hasVideoDecoder())
+    {
+        fail(QStringLiteral("未找到 FFmpeg 解码库，无法解码画面"));
+        return false;
+    }
+
+    // 借别人的连接：不持有、收尾时也不能停它（它还担着屏幕控件那条控制通道）。
+    m_ownsConnection = false;
+    // 只有桌面投屏允许注册 UHID 硬件键盘（见成员注释）。
+    m_hardwareKeyboardAllowed = true;
+    bindConnection(connection);
+
+    // 复用别人会话的参数：不补发熄屏 —— 那是 HomePage 那条连接的职责
+    // （SessionBus::applyKeepScreenOffIfNeeded 会在控制通道就绪时做）。
+    m_params = ServerParams{};
+    m_params.powerOn = true;
+    m_keepScreenOffSent = true;
+
+    m_window = new MirrorWindow(nullptr, AppConfig::gpuRendering);
+    ++s_openWindowCount;
+    m_window->setFlexDisplay(!m_params.newDisplay.isEmpty());
+    m_window->setWindowTitle(m_windowTitle.isEmpty() ? QStringLiteral("桌面") : m_windowTitle);
+    m_window->setStatusText(
+        QStringLiteral("正在接入 %1 …").arg(connection->serial()));
+    bindWindow();
+    m_window->show();
+
+    if (!m_audioWindowOpened)
+    {
+        m_audioWindowOpened = true;
+        AudioRouter::instance()->windowOpened(m_conn, m_audioTargetPackage);
+    }
+
+    emit logMessage(QStringLiteral("开始投屏：复用已连接的会话（%1）").arg(connection->serial()));
+
+    // attach 错过了握手信息和 H.26x config：使用当前信息并请求重新生成 config。
+    // 必须先进入等待状态，丢弃重置生效前到达的裸媒体包。
+    m_awaitingCodecConfig = H26xConfigMerger::neededFor(connection->codecId());
+    if (!connection->requestVideoReset())
+    {
+        emit logMessage(QStringLiteral("警告：无法请求重置视频，画面可能报错或黑屏"));
+    }
+
+    onStreamInfoChanged(connection->sessionInfo());
+    return true;
+}
+
+void MirrorSession::onStreamInfoChanged(const SessionInfo& info)
+{
+    if (m_stopping)
+    {
+        return;
+    }
+    
+    QMetaObject::invokeMethod(m_decodeWorker, "configure", Qt::BlockingQueuedConnection,
+                              Q_ARG(quint32, info.codecId),
+                              Q_ARG(QSize, info.videoSize),
+                              Q_ARG(bool, info.clientResized),
+                              Q_ARG(bool, m_awaitingCodecConfig),
+                              Q_ARG(bool, AppConfig::gpuRendering));
+
+
+    applyKeepScreenOff();
+    applyStartApp();
+}
+
+void MirrorSession::setStartApp(const QString& package)
+{
+    m_startAppPackage = package;
+    m_virtualBackTargetPackage = package;
+    m_lifecycleTargetSent = false;
+    m_startAppSent = false;
+    applyStartApp();
+}
+
+void MirrorSession::setVirtualBackTarget(const QString& package)
+{
+    m_virtualBackTargetPackage = package;
+    m_lifecycleTargetSent = false;
+    applyLifecycleTarget();
+}
+
+void MirrorSession::applyLifecycleTarget()
+{
+    if (m_stopping || !m_conn
+        || m_params.newDisplay.isEmpty()
+        || m_virtualBackTargetPackage.isEmpty()
+        || m_conn->virtualDisplayId() <= 0)
+    {
+        return;
+    }
+    if (m_lifecycleTargetSent)
+    {
+        return;
+    }
+
+    if (AppConfig::activityEventLog)
+    {
+        emit logMessage(QStringLiteral(
+            "D_ACTIVITY_EVENT: 设置生命周期目标 display=%1 package=%2")
+            .arg(m_conn->virtualDisplayId())
+            .arg(m_virtualBackTargetPackage));
+    }
+    m_conn->setLifecycleTarget(m_virtualBackTargetPackage);
+    m_lifecycleTargetSent = true;
+}
+
+void MirrorSession::onVirtualDisplayEnded(int displayId, quint8 reason)
+{
+    if (m_stopping || m_conn == nullptr)
+    {
+        return;
+    }
+
+    const int currentId = m_conn->virtualDisplayId();
+    if (currentId <= 0 || displayId != currentId)
+    {
+        return;
+    }
+
+    const QString detail = reason == 0
+        ? QStringLiteral("虚拟屏已移除")
+        : QStringLiteral("目标应用已退出虚拟屏");
+    if (AppConfig::activityEventLog)
+    {
+        emit logMessage(QStringLiteral(
+            "D_ACTIVITY_EVENT: 收到生命周期结束 display=%1 reason=%2")
+            .arg(displayId)
+            .arg(reason));
+    }
+    emit logMessage(QStringLiteral("%1，关闭投屏窗口").arg(detail));
+    stop();
+}
+
+void MirrorSession::applyStartApp()
+{
+    if (m_startAppSent || m_startAppPackage.isEmpty() || !m_conn)
+    {
+        return;
+    }
+    if (!m_params.newDisplay.isEmpty() && m_conn->virtualDisplayId() <= 0)
+    {
+        // 虚拟屏尚未建好：等 virtualDisplayIdChanged() 再发。
+        return;
+    }
+    if (!m_conn->hasControlChannel())
+    {
+        // 控制通道是服务端最后连的一条，可能还没接上 —— 留着下一次机会再试。
+        return;
+    }
+
+    // 失败就留着标志位等重试；成功就不再重复。
+    m_startAppSent = m_conn->startApp(m_startAppPackage);
+}
+
+void MirrorSession::applyKeepScreenOff()
+{
+    if (m_keepScreenOffSent || m_params.powerOn || !m_conn)
+    {
+        return;
+    }
+    if (!m_conn->hasControlChannel())
+    {
+        // 控制通道还没接上（服务端是后连它的）：留着下一次 session 包再试。
+        return;
+    }
+
+    // 失败则留着标志位，等下次机会重试；成功就不再重复 —— 用户随后的显式操作优先。
+    m_keepScreenOffSent = m_conn->setDisplayPower(false);
+}
+
+void MirrorSession::onFrameArrived(quint64 pts, bool hasPts, bool keyFrame,
+                                   const QByteArray& data)
+{
+    if (m_stopping || !m_decodeWorker)
+    {
+        return;
+    }
+    QMetaObject::invokeMethod(m_decodeWorker, "submit", Qt::QueuedConnection,
+                              Q_ARG(quint64, pts),
+                              Q_ARG(bool, hasPts),
+                              Q_ARG(bool, keyFrame),
+                              Q_ARG(QByteArray, data));
+}
+
+void MirrorSession::onFrameReady(const QImage& frame)
+{
+    if (m_stopping)
+    {
+        return;
+    }
+
+    recordFrame(frame.size(), QStringLiteral("CPU"));
+    if (m_window)
+    {
+        m_window->presentFrame(frame);
+        syncInitialFrameSize();
+    }
+}
+
+void MirrorSession::onFrameReadyYuv(const Scrcpy::VideoFrame& frame)
+{
+    if (m_stopping)
+    {
+        return;
+    }
+
+    recordFrame(frame.size, QStringLiteral("GPU"));
+    if (m_window)
+    {
+        m_window->presentFrameYuv(frame);
+        syncInitialFrameSize();
+    }
+}
+
+void MirrorSession::recordFrame(const QSize& size, const QString& renderer)
+{
+    ++m_framesDecoded;
+    if (m_frameGapTimer.isValid())
+    {
+        const qint64 gapMs = m_frameGapTimer.restart();
+        if (AppConfig::framePerformanceLog && gapMs >= 50)
+        {
+            emit logMessage(QStringLiteral("帧间隔：%1 ms（%2）").arg(gapMs).arg(renderer));
+        }
+    }
+    else
+    {
+        m_frameGapTimer.start();
+    }
+    if (!m_firstFrameLogged)
+    {
+        m_firstFrameLogged = true;
+        emit logMessage(QStringLiteral("首帧已解码：%1x%2")
+                            .arg(size.width())
+                            .arg(size.height()));
+    }
+}
+
+void MirrorSession::syncInitialFrameSize()
+{
+    if (m_window && m_framesDecoded == 1)
+    {
+        m_ignoreNextInitialResizeSave = true;
+        onWindowResized(m_window->physicalContentSize());
+    }
+}
+
+void MirrorSession::onDecoderReady(const QString& decoderName, const QSize& videoSize)
+{
+    if (m_stopping)
+    {
+        return;
+    }
+    emit logMessage(QStringLiteral("解码器已就绪：%1 / %2x%3")
+                        .arg(decoderName)
+                        .arg(videoSize.width())
+                        .arg(videoSize.height()));
+}
+
+void MirrorSession::onFrameSizeChanged(const QSize& videoSize)
+{
+    if (m_stopping)
+    {
+        return;
+    }
+    emit logMessage(QStringLiteral("画面尺寸变化：%1x%2")
+                        .arg(videoSize.width())
+                        .arg(videoSize.height()));
+}
+
+void MirrorSession::onDecodeFailed(const QString& reason)
+{
+    if (!m_stopping)
+    {
+        fail(reason);
+    }
+}
+
+void MirrorSession::onConnectionFinished(const QString& reason)
+{
+    if (m_stopping)
+    {
+        return;
+    }
+
+    if (reason.isEmpty())
+    {
+        emit logMessage(QStringLiteral("投屏已停止（收到 %1 帧）").arg(m_framesDecoded));
+    }
+    else
+    {
+        emit logMessage(QStringLiteral("投屏结束：%1（收到 %2 帧）")
+                            .arg(reason)
+                            .arg(m_framesDecoded));
+    }
+
+    m_stopping = true;
+    if (m_window)
+    {
+        m_window->close();
+    }
+    m_stopping = false;
+
+    teardown();
+    emit finished(reason);
+}
+
+void MirrorSession::onWindowClosed()
+{
+    // 用户关掉窗口 = 主动结束投屏。
+    if (m_stopping)
+    {
+        return;
+    }
+    emit logMessage(QStringLiteral("窗口已关闭，结束投屏"));
+    stop();
+}
+
+void MirrorSession::sendBack()
+{
+    if (m_stopping || !m_conn)
+    {
+        return;
+    }
+    if (AppConfig::activityEventLog)
+    {
+        emit logMessage(QStringLiteral(
+            "D_ACTIVITY_EVENT: 点击返回 display=%1，立即报告任务状态")
+            .arg(m_conn->virtualDisplayId()));
+    }
+    m_conn->reportActivityState();
+    if (!AppConfig::preventSoftKeyboard)
+    {
+        closeHardwareKeyboard();
+    }
+    m_conn->injectKeycode(ScrcpyProtocol::kActionDown,
+                          ScrcpyProtocol::kKeycodeBack, 0, 0);
+    QTimer::singleShot(50, this, [this]() {
+        if (!m_stopping && m_conn)
+        {
+            m_conn->injectKeycode(ScrcpyProtocol::kActionUp,
+                                  ScrcpyProtocol::kKeycodeBack, 0, 0);
+            if (AppConfig::activityEventLog)
+            {
+                emit logMessage(QStringLiteral(
+                    "D_ACTIVITY_EVENT: 返回键 UP 已发送，report 状态将在设备端回调后更新"));
+            }
+            m_conn->reportActivityState();
+        }
+    });
+
+}
+
+
+void MirrorSession::onMouseInput(int action, int actionButton, int buttons,
+                                 const QPoint& position, const QSize& frameSize)
+{
+    if (m_stopping || !m_conn || frameSize.isEmpty())
+    {
+        return;
+    }
+    const bool down = action == 0 || action == 2 || buttons != 0;
+    m_conn->injectMouse(quint8(action), ScrcpyProtocol::kPointerIdMouse,
+                        quint32(position.x()), quint32(position.y()),
+                        quint16(frameSize.width()), quint16(frameSize.height()),
+                        down, actionButton, buttons);
+    if (down)
+    {
+        // 点进输入框后，系统焦点可能还要一两帧才落到 EditText 上，稍微等一下再查。
+        QTimer::singleShot(120, this, [this]() { requestImeFocus(); });
+    }
+}
+
+void MirrorSession::syncLocalIme()
+{
+    if (m_stopping || !m_window)
+    {
+        return;
+    }
+    const bool enabled = AppConfig::forwardLocalIme;
+    m_window->setLocalImeEnabled(enabled);
+    m_imeEditable = false;
+    m_window->setImeFocusRect(QRect());
+    m_lastImeQuery.invalidate();
+    if (enabled)
+    {
+        m_imePollTimer->start();
+        if (m_window->isActiveWindow())
+        {
+            requestImeFocus();
+        }
+    }
+    else
+    {
+        m_imePollTimer->stop();
+    }
+}
+
+void MirrorSession::requestImeFocus()
+{
+    ScrcpyConnection* conn = imeConnection();
+    if (m_stopping || !AppConfig::forwardLocalIme || !conn || !conn->hasControlChannel())
+    {
+        return;
+    }
+    if (m_lastImeQuery.isValid() && m_lastImeQuery.elapsed() < 250)
+    {
+        return;
+    }
+    m_lastImeQuery.restart();
+    conn->requestFocusInfo(inputDisplayId());
+}
+
+int MirrorSession::inputDisplayId() const
+{
+    return m_conn && m_conn->virtualDisplayId() >= 0 ? m_conn->virtualDisplayId() : 0;
+}
+
+ScrcpyConnection* MirrorSession::imeConnection() const
+{
+    // 常驻连接独占设备上的 UiAutomation（一台设备只能注册一个），因此焦点查询和写文本
+    // 都走它；没有常驻连接（极端情况）才退回本会话自己的连接。
+    ScrcpyConnection* conn = SessionBus::instance()->connection();
+    return conn ? conn : m_conn;
+}
+
+void MirrorSession::onFocusInfo(int displayId, bool focused, bool editable,
+                                const QRect& bounds, const QString& text)
+{
+    Q_UNUSED(text);
+    if (m_stopping || !AppConfig::forwardLocalIme)
+    {
+        return;
+    }
+    // 常驻连接能看到所有显示器，只接受当前窗口的焦点。
+    if (displayId != inputDisplayId())
+    {
+        m_imeEditable = false;
+        if (m_window)
+        {
+            m_window->setImeFocusRect(QRect());
+        }
+        return;
+    }
+    const bool wasEditable = m_imeEditable;
+    m_imeEditable = focused && editable;
+    if (m_window)
+    {
+        m_window->setImeFocusRect(m_imeEditable ? bounds : QRect());
+    }
+    if (m_imeEditable && !wasEditable && AppConfig::imeDebugLog)
+    {
+        emit logMessage(QStringLiteral("[D_IME] 电脑输入法：已浮出输入框 %1x%2 @ %3,%4（display %5）")
+                            .arg(bounds.width()).arg(bounds.height())
+                            .arg(bounds.x()).arg(bounds.y()).arg(displayId));
+    }
+}
+
+void MirrorSession::onImeCommit(const QString& text)
+{
+    ScrcpyConnection* conn = imeConnection();
+    if (m_stopping || !AppConfig::forwardLocalIme || !conn || !m_imeEditable || text.isEmpty())
+    {
+        return;
+    }
+    conn->setText(inputDisplayId(), text);
+}
+
+void MirrorSession::onScrollInput(const QPoint& position, const QSize& frameSize,
+                                  float hScroll, float vScroll, int buttons)
+{
+    if (m_stopping || !m_conn || frameSize.isEmpty())
+    {
+        return;
+    }
+    m_conn->injectScroll(quint32(position.x()), quint32(position.y()),
+                         quint16(frameSize.width()), quint16(frameSize.height()),
+                         hScroll, vScroll, buttons);
+}
+
+void MirrorSession::onKeyInput(bool down, int qtKey,
+                               Qt::KeyboardModifiers modifiers, const QString& text)
+{
+    if (m_stopping || !m_conn)
+    {
+        return;
+    }
+    if (AppConfig::preventSoftKeyboard && m_hardwareKeyboardAllowed)
+    {
+        ensureHardwareKeyboard();
+        m_hardwareModifiers = 0;
+        if (modifiers & Qt::ControlModifier) m_hardwareModifiers |= 0x01;
+        if (modifiers & Qt::ShiftModifier) m_hardwareModifiers |= 0x02;
+        if (modifiers & Qt::AltModifier) m_hardwareModifiers |= 0x04;
+        if (modifiers & Qt::MetaModifier) m_hardwareModifiers |= 0x08;
+
+        const quint8 usage = qtKeyToHidUsage(qtKey);
+        if (usage >= 0x04 && usage <= 0x65)
+        {
+            if (down)
+            {
+                m_hardwareKeys.insert(usage);
+            }
+            else
+            {
+                m_hardwareKeys.remove(usage);
+            }
+        }
+        sendHardwareKeyboardReport();
+        return;
+    }
+    const qint32 androidKey = qtKeyToAndroid(qtKey);
+    if (down && androidKey == 0 && !text.isEmpty())
+    {
+        m_conn->injectText(text);
+        return;
+    }
+    if (androidKey > 0)
+    {
+        m_conn->injectKeycode(down ? ScrcpyProtocol::kActionDown
+                                   : ScrcpyProtocol::kActionUp,
+                              androidKey, 0, qtMetaState(modifiers));
+    }
+}
+
+void MirrorSession::ensureHardwareKeyboard()
+{
+    if (!m_conn || !m_hardwareKeyboardAllowed)
+    {
+        return;
+    }
+    if (!AppConfig::preventSoftKeyboard)
+    {
+        closeHardwareKeyboard();
+        return;
+    }
+    if (m_hardwareKeyboardCreated)
+    {
+        return;
+    }
+    if (m_conn->openHardwareKeyboard())
+    {
+        m_hardwareKeyboardCreated = true;
+        emit logMessage(QStringLiteral("已注册 UHID 硬件键盘（阻止软键盘弹出）"));
+        sendHardwareKeyboardReport();
+    }
+    else
+    {
+        emit logMessage(QStringLiteral("注册 UHID 硬件键盘失败，软键盘可能仍会弹出"));
+    }
+}
+
+void MirrorSession::closeHardwareKeyboard()
+{
+    if (!m_conn || !m_hardwareKeyboardCreated)
+    {
+        return;
+    }
+    m_conn->closeHardwareKeyboard();
+    m_hardwareKeyboardCreated = false;
+    m_hardwareKeys.clear();
+    m_hardwareModifiers = 0;
+}
+
+void MirrorSession::sendHardwareKeyboardReport()
+{
+    if (!m_conn || !m_hardwareKeyboardCreated)
+    {
+        return;
+    }
+    QByteArray report(8, 0);
+    report[0] = char(m_hardwareModifiers);
+    int index = 2;
+    for (quint8 usage : m_hardwareKeys)
+    {
+        if (usage >= 0xE0 && usage <= 0xE7)
+        {
+            continue;
+        }
+        if (index >= 8)
+        {
+            break;
+        }
+        report[index++] = char(usage);
+    }
+    m_conn->sendHardwareKeyboardReport(report);
+}
+
+void MirrorSession::onWindowResized(const QSize& size)
+{
+    if (m_stopping || m_params.newDisplay.isEmpty() || !m_conn)
+    {
+        return;
+    }
+    if (size.width() <= 0 || size.height() <= 0)
+    {
+        return;
+    }
+
+    if (!m_memorySerial.isEmpty() && !m_memoryWindowKey.isEmpty())
+    {
+        if (m_ignoreNextInitialResizeSave)
+        {
+            m_ignoreNextInitialResizeSave = false;
+        }
+        else
+        {
+            AppWindowMemory::save(m_memorySerial, m_memoryWindowKey, size);
+        }
+    }
+
+    m_pendingResize = size;
+    if (m_resizeTimer)
+    {
+        m_resizeTimer->start();
+    }
+}
+
+void MirrorSession::stop()
+{
+    if (m_stopping)
+    {
+        return;
+    }
+    teardown();
+    emit finished(QString());
+}
+
+void MirrorSession::cleanupVirtualDisplayTasks()
+{
+    if (!m_conn || m_params.newDisplay.isEmpty())
+    {
+        return;
+    }
+    const int displayId = m_conn->virtualDisplayId();
+    const QString serial = m_conn->serial();
+    if (displayId <= 0 || serial.isEmpty())
+    {
+        return;
+    }
+
+    const QDeadlineTimer deadline(3000);
+    QProcess list;
+    list.start(AppConfig::adbPath,
+               {QStringLiteral("-s"), serial, QStringLiteral("shell"),
+                QStringLiteral("am"), QStringLiteral("stack"), QStringLiteral("list")});
+    if (!ProcessCleanup::waitOrStop(list, int(deadline.remainingTime())))
+    {
+        if (AppConfig::deviceDebugLog)
+        {
+            emit logMessage(QStringLiteral("[D_DEVICE] 清理虚拟屏任务：am stack list 超时"));
+        }
+        return;
+    }
+
+    const QString output = QString::fromUtf8(list.readAllStandardOutput());
+    // Android 10/11 使用 Stack id，Android 12 起使用 RootTask id。
+    QRegularExpression re(QStringLiteral("(?:RootTask|Stack) id=(\\d+).*displayId=(\\d+)"));
+    auto it = re.globalMatch(output);
+    QStringList taskIds;
+    while (it.hasNext())
+    {
+        const QRegularExpressionMatch match = it.next();
+        if (match.captured(2).toInt() == displayId)
+        {
+            taskIds << match.captured(1);
+        }
+    }
+
+    for (const QString& taskId : taskIds)
+    {
+        if (deadline.hasExpired())
+        {
+            break;
+        }
+        QProcess remove;
+        remove.start(AppConfig::adbPath,
+                     {QStringLiteral("-s"), serial, QStringLiteral("shell"),
+                      QStringLiteral("am"), QStringLiteral("stack"),
+                      QStringLiteral("remove"), taskId});
+        const bool finished = ProcessCleanup::waitOrStop(remove, int(deadline.remainingTime()));
+        const int code = finished && remove.exitStatus() == QProcess::NormalExit
+                             ? remove.exitCode() : -1;
+        if (AppConfig::deviceDebugLog)
+        {
+            emit logMessage(QStringLiteral("[D_DEVICE] 清理虚拟屏任务：display=%1 task=%2 exit=%3")
+                                .arg(displayId)
+                                .arg(taskId)
+                                .arg(code));
+        }
+    }
+}
+
+int MirrorSession::s_openWindowCount = 0;
+
+int MirrorSession::openWindowCount()
+{
+    return s_openWindowCount;
+}
+
+void MirrorSession::teardown()
+{
+    if (m_stopping)
+    {
+        return;
+    }
+    m_stopping = true;
+
+    if (m_audioWindowOpened)
+    {
+        m_audioWindowOpened = false;
+        AudioRouter::instance()->windowClosed(m_audioTargetPackage);
+    }
+
+    // 虚拟屏释放前清理任务，避免系统将任务迁回主屏。
+    cleanupVirtualDisplayTasks();
+
+    if (m_imePollTimer)
+    {
+        m_imePollTimer->stop();
+    }
+
+    // 顺序要紧：先断连接（不再有帧进来），再关解码器，最后销毁窗口
+    // （窗口析构会触发 closed()，那里靠 m_stopping 挡住重入）。
+    if (m_conn)
+    {
+        cleanupVirtualDisplayTasks();
+        closeHardwareKeyboard();
+        if (m_ownsConnection)
+        {
+            m_conn->stop();
+        }
+        else
+        {
+            // 借用的连接仍供屏幕控制使用，不能停止。
+            m_conn->disconnect(this);
+        }
+        m_conn = nullptr;
+    }
+
+    if (m_decodeWorker)
+    {
+        QMetaObject::invokeMethod(m_decodeWorker, "stop", Qt::BlockingQueuedConnection);
+    }
+    if (m_decodeThread)
+    {
+        m_decodeThread->quit();
+        m_decodeThread->wait();
+    }
+    if (m_decodeWorker)
+    {
+        // 此时解码线程已停止且 stop() 已完成。worker 不再被线程使用；
+        // deleteLater() 可能因该线程已退出而永久排队，保留陈旧指针也会让
+        // 重复 teardown()/析构再次访问已失效对象。
+        delete m_decodeWorker;
+        m_decodeWorker = nullptr;
+    }
+    m_decodeThread = nullptr;
+    m_keepScreenOffSent = false;
+
+    if (m_window)
+    {
+        // 可能从窗口 closeEvent 同步调用到此处，必须延迟销毁以避免 use-after-free。
+        m_window->hide();
+        m_window->deleteLater();
+        m_window = nullptr;
+        if (s_openWindowCount > 0)
+        {
+            --s_openWindowCount;
+        }
+    }
+
+    m_stopping = false;
+}
+
+void MirrorSession::fail(const QString& reason)
+{
+    const QString text = reason.isEmpty() ? QStringLiteral("未知错误") : reason;
+    emit logMessage(QStringLiteral("投屏失败：%1").arg(text));
+
+    const bool wasStopping = m_stopping;
+    teardown();
+    if (!wasStopping)
+    {
+        emit finished(text);
+    }
+}

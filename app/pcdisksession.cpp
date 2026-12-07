@@ -1,0 +1,154 @@
+#include "pcdisksession.h"
+#include "processcleanup.h"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QUuid>
+#include <utility>
+
+namespace {
+QString shellQuote(QString text)
+{
+    return "'" + text.replace("'", "'\\''") + "'";
+}
+
+QString digest(const QString& path)
+{
+    QFile file(path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+        return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+QString diagnostic(QProcess& process)
+{
+    const auto error = QString::fromUtf8(process.readAllStandardError()).trimmed().right(1200);
+    return error.isEmpty() ? process.errorString() : error;
+}
+}
+
+PcDiskSession::PcDiskSession(QString adb, QString device, QJsonObject exports, bool writeEnabled, QObject* parent)
+    : QThread(parent), serial(std::move(device)), nodes(std::move(exports)), writable(writeEnabled), m_adb(std::move(adb))
+{
+}
+
+PcDiskSession::~PcDiskSession()
+{
+    requestInterruption();
+    wait();
+}
+
+void PcDiskSession::run()
+{
+    const auto cancellation = qScopeGuard([this] {
+        if (isInterruptionRequested()) m_failure.clear();
+    });
+    const QString payload = QCoreApplication::applicationDirPath() + "/smb/";
+    const QString client = "rs4a-diskclient-arm64";
+    const QString jar = "rs4a-volume.jar";
+    const QString clientHash = digest(payload + client);
+    const QString jarHash = digest(payload + jar);
+    if (clientHash.isEmpty() || jarHash.isEmpty()) {
+        m_failure = QStringLiteral("缺少 Android 模拟磁盘组件。");
+        return;
+    }
+    const QString uuid = QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper();
+    const QString name = "rs4a-disk-" + uuid;
+    const QString stage = "/data/local/tmp/" + name;
+    const QString secure = "/data/local/" + name;
+    const QString socket = "localabstract:" + name;
+    const QByteArray token = (QUuid::createUuid().toRfc4122() + QUuid::createUuid().toRfc4122()).toHex() + '\n';
+    const QStringList prefix{"-s", serial};
+    QProcess host, device;
+    bool staged = false;
+    bool forwarded = false;
+    auto adb = [&](const QStringList& args, bool cleanup = false) {
+        QProcess proc;
+        proc.start(m_adb, prefix + args);
+        QElapsedTimer timer;
+        timer.start();
+        while (proc.state() != QProcess::NotRunning) {
+            proc.waitForFinished(100);
+            if ((!cleanup && isInterruptionRequested()) || timer.elapsed() > (cleanup ? 1500 : 30000)) {
+                ProcessCleanup::stop(proc);
+                if (!cleanup) m_failure = QStringLiteral("ADB 操作超时或已取消。");
+                return false;
+            }
+        }
+        const bool ok = proc.error() != QProcess::FailedToStart && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+        if (!ok && !cleanup) m_failure = diagnostic(proc);
+        return ok;
+    };
+    const auto cleanup = qScopeGuard([&] {
+        device.closeWriteChannel();
+        if (device.state() != QProcess::NotRunning) ProcessCleanup::waitOrStop(device, 4000);
+        host.closeWriteChannel();
+        if (host.state() != QProcess::NotRunning) ProcessCleanup::waitOrStop(host, 1000);
+        if (forwarded) adb({"reverse", "--remove", socket}, true);
+        if (staged) adb({"shell", "rm -f " + stage + "/" + jar + " " + stage + "/" + client + "; rmdir " + stage}, true);
+    });
+
+    host.start(payload + "rs4a-diskhost.exe", {writable ? "--nodes-rw" : "--nodes", m_adb, serial, name});
+    host.write(token + QJsonDocument(nodes).toJson(QJsonDocument::Compact) + '\n');
+    QElapsedTimer timer;
+    timer.start();
+    while (!host.canReadLine() && host.state() != QProcess::NotRunning && timer.elapsed() < 10000 && !isInterruptionRequested())
+        host.waitForReadyRead(100);
+    const QByteArray greeting = host.readLine().trimmed();
+    const quint16 port = greeting.startsWith("READY ") ? greeting.mid(6).toUShort() : 0;
+    forwarded = port != 0;
+    if (!forwarded || isInterruptionRequested()) {
+        m_failure = QStringLiteral("电脑目录服务启动失败。") + diagnostic(host);
+        return;
+    }
+    if (!adb({"shell", "mkdir -m 700 " + stage})) return;
+    staged = true;
+    if (!adb({"push", payload + client, payload + jar, stage + "/"})) return;
+
+    // Only run verified copies under a directory owned exclusively by root.
+    const QString bootstrap = QStringLiteral(
+        "set -e; umask 077; mkdir %1; cd %1; "
+        "trap 'rm -f %2 %3; cd /; rmdir %1' EXIT; trap '' HUP; "
+        "cp %4/%2 %2; cp %4/%3 %3; "
+        "echo '%5  %2' | sha256sum -c - >/dev/null; echo '%6  %3' | sha256sum -c - >/dev/null; "
+        "chmod 500 %2; chmod 400 %3; "
+        "CLASSPATH=%1/%3 app_process /system/bin Rs4aVolume %1/%2 %7 %8")
+        .arg(secure, client, jar, stage, clientHash, jarHash, name, uuid);
+    // Keep staging cleanup in the remote shell so it can also run after desktop exit.
+    const QString invoke = "trap " + shellQuote("rm -f " + stage + "/" + jar + " " + stage + "/" + client + "; rmdir " + stage)
+        + " EXIT; trap '' HUP; su -M -c " + shellQuote(bootstrap);
+    device.start(m_adb, prefix + QStringList{"shell", "-T", invoke});
+    device.write(token);
+    timer.restart();
+    bool ready = false;
+    QString lastMessage;
+    while (!isInterruptionRequested()) {
+        device.waitForReadyRead(200);
+        while (device.canReadLine()) {
+            const QByteArray line = device.readLine().trimmed();
+            if (!ready && line.startsWith("READY stub:")) {
+                ready = true;
+                emit mounted();
+            } else if (!line.isEmpty()) {
+                lastMessage = QString::fromUtf8(line).right(1200);
+            }
+        }
+        const QString stderrText = QString::fromUtf8(device.readAllStandardError()).trimmed();
+        if (!stderrText.isEmpty()) lastMessage = stderrText.right(1200);
+        host.waitForFinished(1);
+        if (device.state() == QProcess::NotRunning || host.state() == QProcess::NotRunning) {
+            m_failure = lastMessage.isEmpty() ? QStringLiteral("设备或目录服务连接已结束。") : lastMessage;
+            return;
+        }
+        if (!ready && timer.elapsed() > 90000) {
+            m_failure = QStringLiteral("等待系统挂载超时，请确认手机已解锁并已授予 Root。");
+            return;
+        }
+    }
+}

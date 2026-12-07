@@ -1,0 +1,58 @@
+#ifndef VIDEODECODEWORKER_H
+#define VIDEODECODEWORKER_H
+
+#include <QObject>
+#include <QSize>
+#include <atomic>
+#include <QMutex>
+#include <QElapsedTimer>
+
+#include "scrcpy/h26xconfigmerger.h"
+#include "scrcpy/videodecoder.h"
+ 
+Q_DECLARE_METATYPE(Scrcpy::VideoFrame)
+
+class VideoDecodeWorker : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit VideoDecodeWorker(QObject* parent = nullptr);
+
+public slots:
+    void configure(quint32 codecId, const QSize& videoSize, bool clientResized,
+                   bool awaitingCodecConfig, bool gpuRendering);
+    void submit(quint64 pts, bool hasPts, bool keyFrame, const QByteArray& data);
+    void takeLatestFrame();
+    void stop();
+
+signals:
+    void decoderReady(const QString& decoderName, const QSize& videoSize);
+    void frameReady(const QImage& frame);
+    void frameReadyYuv(const Scrcpy::VideoFrame& frame);
+    void frameReadyAvailable();
+    void frameSizeChanged(const QSize& videoSize);
+    void decodeFailed(const QString& reason);
+    void submitGapMs(qint64 ms);
+    void decodeSubmitMs(qint64 ms);
+    void decodeTakeMs(qint64 ms);
+
+private:
+    std::unique_ptr<Scrcpy::VideoDecoder> m_decoder;
+    Scrcpy::H26xConfigMerger m_merger;
+    quint32 m_codecId = 0;
+    quint32 m_openedCodecId = 0;
+    QSize m_sessionSize;
+    bool m_decoderOpened = false;
+    bool m_awaitingCodecConfig = false;
+    bool m_stopping = false;
+    bool m_gpuRendering = false;
+    QMutex m_latestMutex;
+    Scrcpy::VideoFrame m_latestFrame;
+    bool m_latestFrameValid = false;
+    std::atomic_bool m_framePending{false};
+    QElapsedTimer m_submitTimer;
+};
+
+#endif
+#include <QImage>
