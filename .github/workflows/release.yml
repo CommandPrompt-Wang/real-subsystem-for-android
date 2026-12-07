@@ -43,6 +43,9 @@ jobs:
         with:
           version: '6.11.1'
           arch: win64_llvm_mingw
+          # aqtinstall 3.3.0 尚不支持 Qt 6.11 Windows 的分架构仓库布局。
+          # 使用包含上游修复的固定提交，待发布修复版本后改回 aqtversion。
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7'
           # 只装 llvm-mingw 工具链；CMake 与 Ninja 直接用 runner 自带的，
           # 少装一层就少一处版本风险。
           # 语法：<包目录名>,<包名>，多个用空格分隔。
