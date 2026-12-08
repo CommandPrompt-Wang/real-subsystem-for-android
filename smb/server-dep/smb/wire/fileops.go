@@ -17,7 +17,8 @@ const (
 )
 
 const (
-	FileDirectoryFile uint32 = 0x00000001
+	FileDirectoryFile    uint32 = 0x00000001
+	FileOpenReparsePoint uint32 = 0x00200000
 )
 
 const (
@@ -522,8 +523,8 @@ type IoctlRequest struct {
 
 // Parse populates the request. msg is the full SMB2 message.
 func (r *IoctlRequest) Parse(msg []byte) error {
-	if len(msg) < createBody+57 {
-		return fmt.Errorf("wire: ioctl needs %d bytes", createBody+57)
+	if len(msg) < createBody+56 {
+		return fmt.Errorf("wire: ioctl needs %d bytes", createBody+56)
 	}
 	b := msg[createBody:]
 	if ss := binary.LittleEndian.Uint16(b[0:2]); ss != 57 {
@@ -533,8 +534,8 @@ func (r *IoctlRequest) Parse(msg []byte) error {
 	copy(r.FileId[:], b[8:24])
 	inOff := int(binary.LittleEndian.Uint32(b[24:28]))
 	inLen := int(binary.LittleEndian.Uint32(b[28:32]))
-	r.MaxOutputResponse = binary.LittleEndian.Uint32(b[40:44])
-	r.Flags = binary.LittleEndian.Uint32(b[44:48])
+	r.MaxOutputResponse = binary.LittleEndian.Uint32(b[44:48])
+	r.Flags = binary.LittleEndian.Uint32(b[48:52])
 	if inLen > 0 && inOff+inLen <= len(msg) {
 		r.Input = msg[inOff : inOff+inLen]
 	}

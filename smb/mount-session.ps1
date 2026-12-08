@@ -83,24 +83,30 @@ try {
     if ((Invoke-Phone @('shell','getprop ro.product.cpu.abi')).Trim() -ne 'arm64-v8a') {
         throw 'This device does not support the Android ARM64 SMB server'
     }
+    if (Stop-Requested) { return }
     if ($Root) {
         $step = 'Android Root access'
         if ((@(Invoke-Phone @('shell', "timeout 15 su -c 'id -u'")) -join ' ').Trim() -ne '0') {
             throw 'The Android su command did not grant Root access'
         }
     }
+    if (Stop-Requested) { return }
     $step = 'drive selection'
     $reserved = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 2) })
     $reserved += @(Get-SmbMapping | ForEach-Object LocalPath)
     $drive = 90..68 | ForEach-Object { "$([char]$_):" } |
         Where-Object { $_ -notin $reserved } | Select-Object -First 1
     if (-not $drive) { throw 'No free Windows drive letter is available' }
+    if (Stop-Requested) { return }
 
     $step = 'server deployment'
     Invoke-Phone @('shell', "mkdir -m 700 '$remote'") | Out-Null
     $remoteCreated = $true
+    if (Stop-Requested) { return }
     Invoke-Phone @('push', (Join-Path $PSScriptRoot 'rs4a-smb-server-arm64'), "$remote/server") | Out-Null
+    if (Stop-Requested) { return }
     Invoke-Phone @('shell', "chmod 700 '$remote/server' && touch '$remote/lease' '$remote/server.pid' '$remote/server.log'") | Out-Null
+    if (Stop-Requested) { return }
     $password = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
     $mode = if ($ReadOnly) { '-read-only' } else { '' }
     $shell = if ($Root) { 'su -c' } else { 'sh -c' }
@@ -125,11 +131,13 @@ try {
     if ($text -notmatch '^([0-9]+) ([1-9][0-9]*)$') { throw 'Android SMB server did not report its UID and PID' }
     if ($Root -and $Matches[1] -ne '0') { throw 'Android SMB server did not start as Root' }
     $serverPid = [int]$Matches[2]
+    if (Stop-Requested) { return }
     $step = 'ADB forwarding'
     Write-State "START forwarding"
     $portText = (Invoke-Phone @('forward', 'tcp:0', "tcp:$devicePort")).Trim()
     if ($portText -notmatch '^\d+$') { throw 'ADB did not return a local port' }
     $forward = [int]$portText
+    if (Stop-Requested) { return }
 
     $ip = "127.0.0.1"
     $proxyArgs = "-listen $($ip):0 -upstream 127.0.0.1:$forward -quiet -traffic-file `"$trafficFile`""
@@ -191,6 +199,7 @@ try {
             $firstMappingError = "$($share): $($_.Exception.Message)"
         }
     }
+    if (Stop-Requested) { return }
     $step = 'mount heartbeat'
     Write-State "READY $drive"
     while (-not (Stop-Requested)) {

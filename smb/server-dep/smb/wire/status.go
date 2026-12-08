@@ -27,6 +27,7 @@ const (
 	StatusDiskFull               uint32 = 0xC000007F
 	StatusFileIsADirectory       uint32 = 0xC00000BA
 	StatusNotSupported           uint32 = 0xC00000BB
+	StatusNotAReparsePoint       uint32 = 0xC0000275
 	StatusNotADirectory          uint32 = 0xC0000103
 	StatusDirectoryNotEmpty      uint32 = 0xC0000101
 	StatusLogonFailure           uint32 = 0xC000006D

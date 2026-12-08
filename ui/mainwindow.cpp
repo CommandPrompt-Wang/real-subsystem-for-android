@@ -176,7 +176,7 @@ void MainWindow::initNavigation()
             [this](const QString& drive, bool rootMount) {
                 if (rootMount) {
                     notifyWarning(this, QStringLiteral("Root 挂载成功（%1）").arg(drive),
-                                  QStringLiteral("符号链接的行为尚未统一。部分链接可能显示为普通文件或无法打开，请谨慎操作。"));
+                                  QStringLiteral("Root 权限可访问敏感系统文件。写入时请注意换行格式等兼容性问题，误改可能导致系统异常，请先备份。"));
                     return;
                 }
                 notifySuccess(this, QStringLiteral("文件系统已挂载"),

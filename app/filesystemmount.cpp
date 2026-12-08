@@ -107,7 +107,7 @@ void FilesystemMount::toggleMount()
         return;
     }
     if (!m_controlDir.isEmpty()) {
-        if (m_ready && !m_stopping && m_activeSerial == serial) {
+        if (!m_stopping && m_activeSerial == serial) {
             m_intent = MountIntent::Unmount;
             refresh();
         }
@@ -134,8 +134,7 @@ void FilesystemMount::updateButton()
     } else if (m_ready) {
         label = QStringLiteral("卸载文件系统 (%1)").arg(m_drive);
     } else if (!m_controlDir.isEmpty()) {
-        label = QStringLiteral("正在挂载…");
-        enabled = false;
+        label = QStringLiteral("取消");
     }
 #endif
     emit buttonStateChanged(label, enabled, m_ready ? m_activeSerial : QString());

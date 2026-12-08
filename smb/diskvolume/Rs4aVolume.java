@@ -4,8 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 
 public final class Rs4aVolume {
-    private static final String UUID = "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}";
-
     private static BufferedReader reader(InputStream stream) {
         return new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
     }
@@ -21,7 +19,8 @@ public final class Rs4aVolume {
                         && (!requireMounted || fields[1].equals("mounted"))) found = true;
             }
         }
-        return list.waitFor() == 0 && found;
+        if (list.waitFor() != 0) throw new IOException("Cannot list stub volumes");
+        return found;
     }
 
     private static boolean documentRootReady(String uuid) throws Exception {
@@ -38,9 +37,32 @@ public final class Rs4aVolume {
         return query.waitFor() == 0 && found;
     }
 
-    public static void main(String[] args) throws Exception {
-        if (args.length != 3 || !args[2].matches(UUID))
-            throw new IllegalArgumentException("Expected diskclient, abstract socket and session UUID");
+    public static void main(String[] args) {
+        try {
+            run(args);
+        } catch (Exception failure) {
+            failure.printStackTrace(System.err);
+            System.exit(1);
+        }
+    }
+
+    private static void run(String[] args) throws Exception {
+        if (!(args.length == 1 && args[0].equals("--reset")) && args.length != 2)
+            throw new IllegalArgumentException("Expected diskclient and abstract socket, or --reset");
+        try (Rs4aVolumeState state = new Rs4aVolumeState(new File("/data/local/rs4a"))) {
+            state.checkNoExistingClient();
+            if (args.length == 1) {
+                state.reset();
+                System.out.println("RESET");
+                return;
+            }
+            String uuid = state.uuid();
+            state.recover(uuid);
+            mount(args, uuid, state);
+        }
+    }
+
+    private static void mount(String[] args, String uuid, Rs4aVolumeState state) throws Exception {
         BufferedReader control = reader(System.in);
         String token = control.readLine();
         if (token == null || token.isEmpty()) throw new EOFException("Session token missing");
@@ -52,12 +74,12 @@ public final class Rs4aVolume {
                 Class.forName("android.os.IBinder")).invoke(null, binder);
         Method create = api.getMethod("createStubVolume", String.class, String.class, String.class,
                 String.class, String.class, int.class);
-        Method destroy = api.getMethod("destroyStubVolume", String.class);
-        File mount = new File("/storage", args[2]);
+        File mount = new File("/storage", uuid);
         if (!mount.mkdir()) throw new IOException("Cannot create unique mount directory");
         String id = null;
         Process client = null;
         try {
+            state.markActive(uuid);
             client = new ProcessBuilder(args[0], mount.getPath(), args[1])
                     .redirectError(ProcessBuilder.Redirect.INHERIT).start();
             final Process child = client;
@@ -75,63 +97,134 @@ public final class Rs4aVolume {
                 if (!"READY".equals(status.readLine())) throw new IOException("FUSE startup failed");
                 // kUsb | kStubVisible, as defined by vold's Disk::Flags.
                 id = (String)create.invoke(vold, mount.getPath(), mount.getPath(), "fuse",
-                        args[2], "Windows", 72);
+                        uuid, "Windows", 72);
+                state.markVolume(id);
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
-                while (!findVolume(id, args[2], true) || !documentRootReady(args[2])) {
+                while (!findVolume(id, uuid, true) || !documentRootReady(uuid)) {
                     if (!child.isAlive()) throw new IOException("Storage connection closed");
                     if (System.nanoTime() >= deadline) throw new IOException("Windows volume unavailable in DocumentsProvider; check that the device is unlocked");
                     Thread.sleep(250);
                 }
-                System.out.println("READY " + id);
+                System.out.println("READY " + id + " " + uuid);
                 System.out.flush();
                 while (status.readLine() != null) {}
                 if (child.waitFor() != 0) throw new IOException("FUSE service stopped unexpectedly");
             }
         } finally {
-            try {
-                if (id != null) {
-                    try {
-                        destroy.invoke(vold, id);
-                    } catch (ReflectiveOperationException failure) {
-                        // Obtain a fresh binder if vold restarted during teardown.
-                        Object service = Class.forName("android.os.ServiceManager")
-                                .getMethod("getService", String.class).invoke(null, "vold");
-                        Object fresh = Class.forName("android.os.IVold$Stub")
-                                .getMethod("asInterface", Class.forName("android.os.IBinder"))
-                                .invoke(null, service);
-                        // A restarted vold can reuse a stub ID; match the session UUID as well.
-                        if (findVolume(id, args[2], false)) destroy.invoke(fresh, id);
-                    }
+            cleanup(state, uuid, id, mount, client);
+        }
+    }
+
+    private static void cleanup(Rs4aVolumeState state, String uuid, String id, File mount, Process client)
+            throws Exception {
+        Exception failure = null;
+        try {
+            if (id != null && id.equals(findStubVolume(uuid, id))) {
+                if (isMountedAt(mount.getPath()) && !isOwnedMount(mount.getPath()))
+                    throw new IOException("Refusing to destroy a volume with an unknown filesystem");
+                destroyVolume(id);
+            }
+        } catch (Exception error) {
+            failure = error;
+        }
+        try {
+            if (client != null) {
+                client.getOutputStream().close();
+                if (!client.waitFor(5, TimeUnit.SECONDS)) {
+                    client.destroyForcibly();
+                    client.waitFor();
                 }
-            } finally {
-                try {
-                    if (client != null) {
-                        try { client.getOutputStream().close(); } catch (IOException ignored) {}
-                        if (!client.waitFor(5, TimeUnit.SECONDS)) {
-                            client.destroyForcibly();
-                            client.waitFor();
-                        }
-                    }
-                } finally {
-                    try {
-                        if (isMountedAt(mount.getPath()) &&
-                                new ProcessBuilder("umount", "-l", mount.getPath()).start().waitFor() != 0)
-                            System.err.println("Could not detach " + mount);
-                        if (!mount.delete()) System.err.println("Could not remove " + mount);
-                    } finally {
-                        if (id != null && new ProcessBuilder("sm", "forget", args[2]).start().waitFor() != 0)
-                            System.err.println("Could not forget " + args[2]);
-                    }
+            }
+        } catch (Exception error) {
+            if (failure == null) failure = error; else failure.addSuppressed(error);
+        }
+        try {
+            if (isMountedAt(mount.getPath())) {
+                if (!isOwnedMount(mount.getPath())) throw new IOException("Refusing to detach an unknown filesystem");
+                if (new ProcessBuilder("umount", "-l", mount.getPath()).start().waitFor() != 0)
+                    throw new IOException("Cannot detach simulated disk");
+            }
+            if (mount.exists()) {
+                Rs4aVolumeState.verify(mount, "directory", "700");
+                if (!mount.delete()) throw new IOException("Cannot remove volume directory");
+            }
+            if (findStubVolume(uuid, id) != null || isMountedAt(mount.getPath()))
+                throw new IOException("Simulated disk is still active");
+            if (id != null && new ProcessBuilder("sm", "forget", uuid).start().waitFor() != 0)
+                throw new IOException("Cannot forget simulated disk");
+        } catch (Exception error) {
+            if (failure == null) failure = error; else failure.addSuppressed(error);
+        }
+        if (failure != null) throw failure;
+        state.clearActive();
+    }
+
+    static String findStubVolume(String uuid, String expectedId) throws Exception {
+        Process list = new ProcessBuilder("sm", "list-volumes", "all").redirectErrorStream(true).start();
+        String result = null;
+        try (BufferedReader lines = reader(list.getInputStream())) {
+            String line;
+            while ((line = lines.readLine()) != null) {
+                String[] fields = line.trim().split("\\s+");
+                if (fields.length == 3 && fields[0].equals(expectedId) && !fields[2].equals(uuid))
+                    throw new IOException("Recorded stub ID belongs to another or incomplete volume");
+                if (fields.length == 3 && fields[2].equals(uuid)) {
+                    if (!fields[0].startsWith("stub:") || result != null)
+                        throw new IOException("Volume UUID belongs to another volume");
+                    result = fields[0];
                 }
             }
         }
+        if (list.waitFor() != 0) throw new IOException("Cannot list volumes");
+        return result;
     }
-    private static boolean isMountedAt(String path) throws IOException {
+
+    static boolean hasIncompleteStubVolume() throws Exception {
+        Process list = new ProcessBuilder("sm", "list-volumes", "stub").redirectErrorStream(true).start();
+        boolean incomplete = false;
+        try (BufferedReader lines = reader(list.getInputStream())) {
+            String line;
+            while ((line = lines.readLine()) != null) {
+                String[] fields = line.trim().split("\\s+");
+                if (fields.length == 3 && fields[0].startsWith("stub:") && fields[2].equals("null"))
+                    incomplete = true;
+            }
+        }
+        if (list.waitFor() != 0) throw new IOException("Cannot list stub volumes");
+        return incomplete;
+    }
+
+    static void destroyVolume(String id) throws Exception {
+        Class<?> api = Class.forName("android.os.IVold");
+        Object binder = Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
+                .invoke(null, "vold");
+        Object vold = Class.forName("android.os.IVold$Stub").getMethod("asInterface",
+                Class.forName("android.os.IBinder")).invoke(null, binder);
+        api.getMethod("destroyStubVolume", String.class).invoke(vold, id);
+    }
+
+    static boolean isMountedAt(String path) throws IOException {
         try (BufferedReader mounts = new BufferedReader(new FileReader("/proc/self/mountinfo"))) {
             String line;
             while ((line = mounts.readLine()) != null) {
                 String[] fields = line.split(" ", 6);
                 if (fields.length >= 5 && fields[4].equals(path)) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isOwnedMount(String path) throws IOException {
+        try (BufferedReader mounts = new BufferedReader(new FileReader("/proc/self/mountinfo"))) {
+            String line;
+            while ((line = mounts.readLine()) != null) {
+                String[] fields = line.split(" ");
+                if (fields.length >= 5 && fields[4].equals(path)) {
+                    int separator = line.indexOf(" - ");
+                    if (separator < 0) return false;
+                    String[] filesystem = line.substring(separator + 3).split(" ");
+                    return filesystem.length >= 2 && filesystem[0].startsWith("fuse.") && filesystem[1].equals("Windows");
+                }
             }
         }
         return false;

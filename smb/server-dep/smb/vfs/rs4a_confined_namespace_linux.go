@@ -24,6 +24,13 @@ func (h *confinedHandle) Rename(_ context.Context, newPath string, replaceIfExis
 	if err != nil {
 		return err
 	}
+	dest, err = b.links.resolve(dest)
+	if err != nil {
+		return err
+	}
+	if dest == "" {
+		return fs.ErrPermission
+	}
 	if opened, ok := b.opens[h]; !ok {
 		return os.ErrClosed
 	} else if dest == "." || !opened.Mode().IsRegular() {

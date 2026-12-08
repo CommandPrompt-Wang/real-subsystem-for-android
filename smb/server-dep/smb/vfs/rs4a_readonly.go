@@ -13,8 +13,9 @@ import (
 )
 
 type ReadOnlyBackend struct {
-	root *os.Root
-	path string
+	root  *os.Root
+	path  string
+	links *linkResolver
 }
 
 func NewReadOnlyBackend(name string) (*ReadOnlyBackend, error) {
@@ -22,7 +23,7 @@ func NewReadOnlyBackend(name string) (*ReadOnlyBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ReadOnlyBackend{root: root, path: name}, nil
+	return &ReadOnlyBackend{root: root, path: name, links: newLinkResolver(root, name)}, nil
 }
 
 func (b *ReadOnlyBackend) Close() error   { return b.root.Close() }
@@ -36,11 +37,25 @@ func (b *ReadOnlyBackend) Open(_ context.Context, opts OpenOptions) (Handle, err
 	if err != nil {
 		return nil, err
 	}
+	if opts.OpenReparsePoint {
+		info, _, err := b.links.reparseEntry(name)
+		if err != nil {
+			return nil, err
+		}
+		if info.IsReparsePoint {
+			return &reparseHandle{info: info}, nil
+		}
+	}
+	resolved, err := b.links.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	name = b.links.rootName(resolved)
 	f, err := b.root.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	return &readOnlyHandle{f: f, name: filepath.Base(name)}, nil
+	return &readOnlyHandle{f: f, name: filepath.Base(name), dir: resolved, links: b.links}, nil
 }
 
 func confinedPath(p string) (string, error) {
@@ -58,8 +73,10 @@ func confinedPath(p string) (string, error) {
 }
 
 type readOnlyHandle struct {
-	f    *os.File
-	name string
+	f     *os.File
+	name  string
+	dir   string
+	links *linkResolver
 }
 
 func (h *readOnlyHandle) Read(_ context.Context, offset int64, p []byte) (int, error) {
@@ -98,12 +115,12 @@ func (h *readOnlyHandle) Enumerate(_ context.Context, pattern string) iter.Seq2[
 					continue
 				}
 			}
-			fi, err := entry.Info()
+			fi, _, err := h.links.entryInfo(h.dir, entry.Name())
 			if err != nil {
 				yield(FileInfo{}, err)
 				return
 			}
-			if !yield(statToFileInfo(entry.Name(), fi), nil) {
+			if !yield(fi, nil) {
 				return
 			}
 		}

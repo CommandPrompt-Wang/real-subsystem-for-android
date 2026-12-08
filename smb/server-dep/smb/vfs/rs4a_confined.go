@@ -38,6 +38,7 @@ type ConfinedBackend struct {
 
 	root  *os.Root
 	path  string
+	links *linkResolver
 	mu    sync.Mutex
 	opens map[*confinedHandle]fs.FileInfo
 }
@@ -47,7 +48,7 @@ func NewConfinedBackend(name string) (*ConfinedBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ConfinedBackend{root: root, path: name, opens: make(map[*confinedHandle]fs.FileInfo)}, nil
+	return &ConfinedBackend{root: root, path: name, links: newLinkResolver(root, name), opens: make(map[*confinedHandle]fs.FileInfo)}, nil
 }
 
 func (b *ConfinedBackend) Close() error { return b.root.Close() }
@@ -59,6 +60,24 @@ func (b *ConfinedBackend) Open(_ context.Context, opts OpenOptions) (Handle, err
 	if err != nil {
 		return nil, err
 	}
+	if opts.OpenReparsePoint && opts.Disposition == DispositionOpen && !opts.CreateDir {
+		info, _, err := b.links.reparseEntry(name)
+		if err != nil {
+			return nil, err
+		}
+		if info.IsReparsePoint {
+			const writeAccess = accessWriteData | accessAppendData | accessWriteAttributes | accessDelete | accessGenericWrite | accessGenericAll
+			if opts.DesiredAccess&writeAccess != 0 {
+				return nil, fs.ErrPermission
+			}
+			return &reparseHandle{info: info}, nil
+		}
+	}
+	resolved, err := b.links.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	name = b.links.rootName(resolved)
 	if err := b.checkPendingParents(name); err != nil {
 		return nil, err
 	}
@@ -100,7 +119,7 @@ func (b *ConfinedBackend) Open(_ context.Context, opts OpenOptions) (Handle, err
 			_ = f.Close()
 			return nil, err
 		}
-		h := &confinedHandle{readOnlyHandle: &readOnlyHandle{f: f, name: filepath.Base(name)}, backend: b, desiredAccess: opts.DesiredAccess, shareAccess: opts.ShareAccess, path: name}
+		h := &confinedHandle{readOnlyHandle: &readOnlyHandle{f: f, name: filepath.Base(name), dir: resolved, links: b.links}, backend: b, desiredAccess: opts.DesiredAccess, shareAccess: opts.ShareAccess, path: name}
 		b.opens[h] = fi
 		return h, nil
 	}
@@ -156,7 +175,7 @@ func (b *ConfinedBackend) Open(_ context.Context, opts OpenOptions) (Handle, err
 		return nil, fmt.Errorf("confined open: %w", err)
 	}
 	h := &confinedHandle{
-		readOnlyHandle: &readOnlyHandle{f: f, name: filepath.Base(name)},
+		readOnlyHandle: &readOnlyHandle{f: f, name: filepath.Base(name), dir: resolved, links: b.links},
 		canRead:        canRead, canWrite: canWrite,
 		backend: b, desiredAccess: opts.DesiredAccess, shareAccess: opts.ShareAccess, path: name,
 	}

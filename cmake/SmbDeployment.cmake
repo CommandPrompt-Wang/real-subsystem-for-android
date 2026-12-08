@@ -60,9 +60,11 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${smb_output}/classes"
     COMMAND "${Java_JAVAC_EXECUTABLE}" --release 8 -d "${smb_output}/classes"
             "${smb_src}/diskvolume/Rs4aVolume.java"
+            "${smb_src}/diskvolume/Rs4aVolumeState.java"
     COMMAND cmd /c call "${RS4A_D8}" --min-api 26 --output "${volume_jar}"
             "${smb_output}/classes/Rs4aVolume.class"
-    DEPENDS "${smb_src}/diskvolume/Rs4aVolume.java"
+            "${smb_output}/classes/Rs4aVolumeState.class"
+    DEPENDS "${smb_src}/diskvolume/Rs4aVolume.java" "${smb_src}/diskvolume/Rs4aVolumeState.java"
     VERBATIM
 )
 foreach(component IN ITEMS diskhost diskclient)

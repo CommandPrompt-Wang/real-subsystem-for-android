@@ -336,6 +336,7 @@ private:
     ElaPushButton *m_btDeviceTest{nullptr};
     ElaPushButton *m_btFilesystemMount{nullptr};
     ElaPushButton* m_btPcStorage{nullptr};
+    ElaPushButton* m_btPcDiskReset{nullptr};
     ElaText* m_pcStorageStatus{nullptr};
     ElaText* m_pcStorageSmbDescription{nullptr};
     AdbCommand* m_pcStorageCommand{nullptr};
@@ -354,6 +355,7 @@ private:
     QString m_pcStorageName;
     quint16 m_pcStoragePort{0};
     PcDiskSession* m_pcDisk{nullptr};
+    QString m_pcDiskUuid;
     bool m_pcStorageDiskMode{false};
     bool m_pcDiskMounted{false};
     QString m_pcStorageAttemptedSerial;

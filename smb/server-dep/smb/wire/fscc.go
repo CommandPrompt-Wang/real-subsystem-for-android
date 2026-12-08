@@ -45,6 +45,7 @@ type FileInfo struct {
 	EndOfFile      uint64
 	AllocationSize uint64
 	FileAttributes uint32
+	ReparseTag     uint32
 	CreationTime   uint64
 	LastAccessTime uint64
 	LastWriteTime  uint64
@@ -83,7 +84,7 @@ func AppendFileFullDirInfo(dst []byte, fi FileInfo) (out []byte, entryStart int)
 	nameLength := len(UTF16ToBytes(fi.Name))
 	entryStart = len(dst)
 	out = append(dst, basic[:FileDirInfoMinSize]...)
-	out = append(out, 0, 0, 0, 0)
+	out = binary.LittleEndian.AppendUint32(out, fi.ReparseTag)
 	out = append(out, basic[FileDirInfoMinSize:FileDirInfoMinSize+nameLength]...)
 	for (len(out)-entryStart)%8 != 0 {
 		out = append(out, 0)
@@ -109,6 +110,7 @@ func AppendFileBothDirInfo(dst []byte, fi FileInfo) (out []byte, entryStart int)
 	entryStart = len(dst)
 	out = append(dst, basic[:FileDirInfoMinSize]...)
 	out = append(out, make([]byte, FileBothDirInfoMinSize-FileDirInfoMinSize)...)
+	put32(out[entryStart+64:entryStart+68], fi.ReparseTag)
 	out = append(out, basic[FileDirInfoMinSize:FileDirInfoMinSize+nameLength]...)
 	for (len(out)-entryStart)%8 != 0 {
 		out = append(out, 0)
@@ -132,7 +134,7 @@ func AppendFileIdBothDirInfo(dst []byte, fi FileInfo) (out []byte, entryStart in
 	put64(b[48:56], fi.AllocationSize)
 	put32(b[56:60], fi.FileAttributes)
 	put32(b[60:64], uint32(len(name)))
-	put32(b[64:68], 0)
+	put32(b[64:68], fi.ReparseTag)
 	b[68] = 0
 	b[69] = 0
 	put64(b[96:104], fi.FileID)

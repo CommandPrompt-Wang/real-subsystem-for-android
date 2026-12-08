@@ -52,3 +52,23 @@ func TestRS4AFileIdBothDirectoryInfo(t *testing.T) {
 		t.Fatal("invalid FileIdBothDirectoryInformation")
 	}
 }
+
+func TestRS4ADirectoryInformationReparseTags(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		encode func([]byte, FileInfo) ([]byte, int)
+	}{
+		{"full", AppendFileFullDirInfo},
+		{"both", AppendFileBothDirInfo},
+		{"id-both", AppendFileIdBothDirInfo},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, tag := range []uint32{0, IOReparseTagSymlink} {
+				buf, start := tc.encode([]byte{1, 2, 3}, FileInfo{Name: "item", ReparseTag: tag})
+				if got := binary.LittleEndian.Uint32(buf[start+64 : start+68]); got != tag {
+					t.Fatalf("reparse tag = %08x, want %08x", got, tag)
+				}
+			}
+		})
+	}
+}

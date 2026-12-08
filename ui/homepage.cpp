@@ -42,6 +42,7 @@
 #include "toast.h"
 #include "devicestate.h"
 #include "filesystemmount.h"
+#include "confirmdialog.h"
 #include "scrcpy/scrcpyprotocol.h"
 #include "sessionbus.h"
 #include "audioplayer.h"
@@ -555,7 +556,7 @@ void HomePage::initFilesystemDrawer()
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
                                      UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
-    headerLayout->addWidget(new ElaText(QStringLiteral("挂载文件系统"), UiStyle::FontItemTitle, header));
+    headerLayout->addWidget(new ElaText(QStringLiteral("挂载手机文件系统"), UiStyle::FontItemTitle, header));
     headerLayout->addStretch();
     m_btFilesystemMount = new ElaPushButton(QStringLiteral("挂载"), header);
     m_btFilesystemMount->setMinimumWidth(116);
@@ -652,6 +653,33 @@ void HomePage::initPcStorageDrawer()
     auto* disk = addMode(QStringLiteral("模拟磁盘"),
                          new ElaText(QStringLiteral("需要 root 权限，可以被系统文件管理识别"),
                                      UiStyle::FontDescription, body));
+    m_btPcDiskReset = new ElaPushButton(QStringLiteral("重置模拟磁盘标识"), body);
+    layout->addWidget(m_btPcDiskReset);
+    connect(m_btPcDiskReset, &ElaPushButton::clicked, this, [this] {
+        const QString serial = selectedSerial();
+        if (m_pcDisk || m_pcStorageClosing || m_deviceStates.value(serial) != QStringLiteral("device")) return;
+        if (!confirmAction(this, QStringLiteral("重置模拟磁盘标识"),
+                           QStringLiteral("重置后，手机上已保存的 Windows 卷路径和文档记录将失效。\n"
+                                          "请先卸载模拟磁盘，并确认要继续。"),
+                           QStringLiteral("重置"))) return;
+        if (selectedSerial() != serial || m_pcDisk || m_pcStorageClosing ||
+            m_deviceStates.value(serial) != QStringLiteral("device")) return;
+        m_pcStorageAttemptedSerial = serial;
+        m_pcDisk = new PcDiskSession(AppConfig::adbPath, serial, {}, false, this, true);
+        connect(m_pcDisk, &QThread::finished, this, [this] {
+            const QString error = m_pcDisk->failure();
+            const bool cancelled = m_pcDisk->isInterruptionRequested();
+            m_pcDisk->deleteLater();
+            m_pcDisk = nullptr;
+            updatePcStorageDrawer();
+            if (!error.isEmpty() && !m_pcStorageClosing)
+                notifyError(this, QStringLiteral("无法重置模拟磁盘标识"), error);
+            else if (!cancelled && error.isEmpty())
+                notifySuccess(this, QStringLiteral("模拟磁盘标识已重置"), QStringLiteral("下次挂载时将生成新标识。"));
+        });
+        m_pcDisk->start();
+        updatePcStorageDrawer();
+    });
     m_pcStorageDiskMode = AppConfig::pcStorageDefaultDiskMode;
     smb->setChecked(!m_pcStorageDiskMode);
     disk->setChecked(m_pcStorageDiskMode);
@@ -890,8 +918,8 @@ void HomePage::stopPcDiskForNodeChanges()
     }
     m_pcStorageAttemptedSerial.clear();
     if (m_pcDisk) {
-        if (m_pcDisk->nodes != AppConfig::pcStorageNodes
-            || m_pcDisk->writable == AppConfig::pcStorageReadOnly) {
+        if (!m_pcDisk->reset && (m_pcDisk->nodes != AppConfig::pcStorageNodes
+            || m_pcDisk->writable == AppConfig::pcStorageReadOnly)) {
             m_pcDisk->requestInterruption();
             updatePcStorageDrawer();
         } else {
@@ -934,8 +962,9 @@ void HomePage::mountPcDirectory(bool automatic)
     m_pcStorageAttemptedSerial = serial;
     m_pcDisk = new PcDiskSession(AppConfig::adbPath, serial, AppConfig::pcStorageNodes,
                                  !AppConfig::pcStorageReadOnly, this);
-    connect(m_pcDisk, &PcDiskSession::mounted, this, [this]() {
+    connect(m_pcDisk, &PcDiskSession::mounted, this, [this](const QString& uuid) {
         if (m_pcDisk->isInterruptionRequested()) return;
+        m_pcDiskUuid = uuid;
         m_pcDiskMounted = true;
         updatePcStorageDrawer();
         if (!m_capsInfoSerial.isEmpty()) applyCapabilityInfo(m_capsInfo);
@@ -945,10 +974,11 @@ void HomePage::mountPcDirectory(bool automatic)
     });
     connect(m_pcDisk, &QThread::finished, this, [this]() {
         const QString error = m_pcDisk->failure();
-        const bool intentional = error.isEmpty() || m_pcStorageClosing || !m_pcStorageDiskMode;
+        const bool intentional = error.isEmpty() || m_pcStorageClosing;
         m_pcDisk->deleteLater();
         m_pcDisk = nullptr;
         m_pcDiskMounted = false;
+        m_pcDiskUuid.clear();
         updatePcStorageDrawer();
         if (!m_capsInfoSerial.isEmpty()) applyCapabilityInfo(m_capsInfo);
         if (intentional) {
@@ -972,6 +1002,8 @@ void HomePage::updatePcStorageDrawer()
     const bool disk = m_pcStorageDiskMode;
     const QString serial = selectedSerial();
     const bool online = m_deviceStates.value(serial) == QStringLiteral("device");
+    m_btPcDiskReset->setVisible(disk);
+    m_btPcDiskReset->setEnabled(disk && online && !m_pcDisk && !m_pcStorageClosing && m_pcStorageName.isEmpty());
     m_pcSmbLogin->setVisible(!disk && m_pcStoragePort);
     const quint16 displayPort = m_pcStoragePort ? m_pcStoragePort : kPcStorageSmbPort;
     m_pcStorageSmbDescription->setText(
@@ -980,10 +1012,13 @@ void HomePage::updatePcStorageDrawer()
     m_btPcStorage->setEnabled(!m_pcStorageClosing && !busy && !m_pcDisk && (online || m_pcStoragePort));
     if (disk) {
         const bool stopping = m_pcDisk && m_pcDisk->isInterruptionRequested();
-        m_btPcStorage->setEnabled(!m_pcStorageClosing && m_pcStorageName.isEmpty() && !stopping && (online || m_pcDisk));
-        m_btPcStorage->setText(stopping ? QStringLiteral("正在卸载…") : m_pcDiskMounted ? QStringLiteral("卸载")
+        m_btPcStorage->setEnabled(!m_pcStorageClosing && m_pcStorageName.isEmpty() && !stopping &&
+                                  (!m_pcDisk || !m_pcDisk->reset) && (online || m_pcDisk));
+        m_btPcStorage->setText(m_pcDisk && m_pcDisk->reset ? QStringLiteral("正在重置…")
+                               : stopping ? QStringLiteral("正在卸载…") : m_pcDiskMounted ? QStringLiteral("卸载")
                                : m_pcDisk ? QStringLiteral("取消") : QStringLiteral("挂载"));
-        m_pcStorageStatus->setText(m_pcDiskMounted ? QStringLiteral("Windows · %1 · %2 个节点").arg(m_pcDisk->writable ? QStringLiteral("读写") : QStringLiteral("只读")).arg(m_pcDisk->nodes.size())
+        m_pcStorageStatus->setText(m_pcDisk && m_pcDisk->reset ? QStringLiteral("正在重置模拟磁盘标识，请允许 Root 请求。")
+                                : m_pcDiskMounted ? QStringLiteral("Windows · %1 · %2 个节点\n卷标识：%3").arg(m_pcDisk->writable ? QStringLiteral("读写") : QStringLiteral("只读")).arg(m_pcDisk->nodes.size()).arg(m_pcDiskUuid)
                                 : m_pcDisk ? QStringLiteral("等待系统挂载，请解锁手机并允许 Root 请求。")
                                            : QStringLiteral("在设置中配置节点后，可在手机的 Windows 卷中访问。"));
     } else if (busy) {

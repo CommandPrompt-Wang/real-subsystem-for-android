@@ -77,7 +77,11 @@ func (h *confinedHandle) Rename(_ context.Context, path string, replace bool) er
 	if err != nil {
 		return err
 	}
-	if dest == "." {
+	dest, err = b.links.resolve(dest)
+	if err != nil {
+		return err
+	}
+	if dest == "." || dest == "" {
 		return fs.ErrPermission
 	}
 	if err := b.checkPendingParents(dest); err != nil {

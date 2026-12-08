@@ -327,11 +327,12 @@ func (c *conn) handleCreate(ctx context.Context, msg []byte, hdr *wire.Header, t
 		}
 	}
 	opts := vfs.OpenOptions{
-		Path:          name,
-		Disposition:   req.CreateDisposition,
-		CreateDir:     req.CreateOptions&wire.FileDirectoryFile != 0,
-		DesiredAccess: req.DesiredAccess,
-		ShareAccess:   req.ShareAccess,
+		Path:             name,
+		Disposition:      req.CreateDisposition,
+		CreateDir:        req.CreateOptions&wire.FileDirectoryFile != 0,
+		OpenReparsePoint: req.CreateOptions&wire.FileOpenReparsePoint != 0,
+		DesiredAccess:    req.DesiredAccess,
+		ShareAccess:      req.ShareAccess,
 	}
 	h, err := tr.share.Backend().Open(ctx, opts)
 	if err != nil {
@@ -389,10 +390,16 @@ func (c *conn) handleCreate(ctx context.Context, msg []byte, hdr *wire.Header, t
 }
 
 func toFileAttributes(fi vfs.FileInfo) uint32 {
+	var attributes uint32
 	if fi.IsDir {
-		return 0x10
+		attributes = 0x10
+	} else {
+		attributes = 0x20
 	}
-	return 0x20
+	if fi.IsReparsePoint {
+		attributes |= 0x400
+	}
+	return attributes
 }
 
 func (c *conn) handleClose(ctx context.Context, msg []byte, tr *tree) uint32 {
@@ -565,6 +572,9 @@ func (c *conn) handleQueryDirectory(ctx context.Context, msg []byte, tr *tree) u
 			LastAccessTime: wire.TimeToFiletime(fi.LastAccess),
 			LastWriteTime:  wire.TimeToFiletime(fi.LastWrite),
 			ChangeTime:     wire.TimeToFiletime(fi.ChangeTime),
+		}
+		if fi.IsReparsePoint {
+			encFi.ReparseTag = wire.IOReparseTagSymlink
 		}
 		var entryStart int
 		c.out, entryStart = encoder(c.out, encFi)

@@ -3,11 +3,46 @@ package server
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"sync"
+	"unicode/utf16"
 
 	"github.com/sonroyaalmerol/go-smb-server/smb/vfs"
 	"github.com/sonroyaalmerol/go-smb-server/smb/wire"
 )
+
+func buildSymlinkReparseBuffer(point vfs.ReparsePoint) ([]byte, error) {
+	target := utf16.Encode([]rune(point.Target))
+	pathBytes := make([]byte, 0, (len(target)+2)*4)
+	for _, unit := range target {
+		pathBytes = binary.LittleEndian.AppendUint16(pathBytes, unit)
+	}
+	pathBytes = binary.LittleEndian.AppendUint16(pathBytes, 0)
+	substituteLength := len(target) * 2
+	printOffset := len(pathBytes)
+	for _, unit := range target {
+		pathBytes = binary.LittleEndian.AppendUint16(pathBytes, unit)
+	}
+	pathBytes = binary.LittleEndian.AppendUint16(pathBytes, 0)
+
+	const symlinkHeaderSize = 12
+	dataLength := symlinkHeaderSize + len(pathBytes)
+	if substituteLength > 0xffff || printOffset > 0xffff || dataLength > 0xffff {
+		return nil, errors.New("symbolic link reparse data exceeds the SMB limit")
+	}
+	out := make([]byte, 8+dataLength)
+	binary.LittleEndian.PutUint32(out[0:4], wire.IOReparseTagSymlink)
+	binary.LittleEndian.PutUint16(out[4:6], uint16(dataLength))
+	binary.LittleEndian.PutUint16(out[8:10], 0)
+	binary.LittleEndian.PutUint16(out[10:12], uint16(substituteLength))
+	binary.LittleEndian.PutUint16(out[12:14], uint16(printOffset))
+	binary.LittleEndian.PutUint16(out[14:16], uint16(substituteLength))
+	if point.Relative {
+		binary.LittleEndian.PutUint32(out[16:20], 1)
+	}
+	copy(out[20:], pathBytes)
+	return out, nil
+}
 
 type lockRange struct {
 	start, end uint64
@@ -108,6 +143,7 @@ func (c *conn) handleLock(_ context.Context, msg []byte, tr *tree) uint32 {
 func (c *conn) handleIoctl(ctx context.Context, msg []byte, tr *tree) uint32 {
 	var req wire.IoctlRequest
 	if err := req.Parse(msg); err != nil {
+		c.log.Debug("invalid IOCTL request", "err", err, "length", len(msg))
 		return c.errBody(wire.StatusInvalidParameter)
 	}
 	switch req.CtlCode {
@@ -125,6 +161,32 @@ func (c *conn) handleIoctl(ctx context.Context, msg []byte, tr *tree) uint32 {
 		return wire.StatusSuccess
 	case wire.FSCTLQueryNetworkInterfaceInfo:
 		c.out = wire.IoctlResponseAppend(c.out, req.CtlCode, req.FileId, nil, nil, req.Flags)
+		return wire.StatusSuccess
+	case wire.FSCTLGetReparsePoint:
+		if tr == nil {
+			return c.errBody(wire.StatusInvalidDeviceRequest)
+		}
+		oh, ok := tr.opens[req.FileId]
+		if !ok {
+			return c.errBody(wire.StatusInvalidHandle)
+		}
+		handle, ok := oh.h.(vfs.ReparsePointHandle)
+		if !ok {
+			return c.errBody(wire.StatusNotAReparsePoint)
+		}
+		point, ok := handle.GetReparsePoint()
+		if !ok {
+			return c.errBody(wire.StatusNotAReparsePoint)
+		}
+		resp, err := buildSymlinkReparseBuffer(point)
+		if err != nil {
+			c.log.Warn("failed to encode symbolic link reparse point", "err", err)
+			return c.errBody(wire.StatusInvalidParameter)
+		}
+		if req.MaxOutputResponse < uint32(len(resp)) {
+			return c.errBody(wire.StatusBufferTooSmall)
+		}
+		c.out = wire.IoctlResponseAppend(c.out, req.CtlCode, req.FileId, nil, resp, req.Flags)
 		return wire.StatusSuccess
 	case wire.FSCTLPipeWait:
 		c.out = wire.IoctlResponseAppend(c.out, req.CtlCode, req.FileId, nil, nil, req.Flags)

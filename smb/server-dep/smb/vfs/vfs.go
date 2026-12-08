@@ -39,12 +39,18 @@ const (
 )
 
 type OpenOptions struct {
-	Path          string
-	Disposition   uint32
-	CreateDir     bool
-	Append        bool
-	DesiredAccess uint32
-	ShareAccess   uint32
+	Path             string
+	Disposition      uint32
+	CreateDir        bool
+	Append           bool
+	OpenReparsePoint bool
+	DesiredAccess    uint32
+	ShareAccess      uint32
+}
+
+type ReparsePoint struct {
+	Target   string
+	Relative bool
 }
 
 type FileInfo struct {
@@ -53,6 +59,8 @@ type FileInfo struct {
 	Size           int64
 	AllocationSize *uint64
 	IsDir          bool
+	IsReparsePoint bool
+	ReparsePoint   ReparsePoint
 	Attributes     uint32
 	CreationTime   time.Time
 	LastAccess     time.Time
@@ -73,6 +81,10 @@ type Handle interface {
 	Close(ctx context.Context) error
 	Stat(ctx context.Context) (FileInfo, error)
 	Enumerate(ctx context.Context, pattern string) iter.Seq2[FileInfo, error]
+}
+
+type ReparsePointHandle interface {
+	GetReparsePoint() (ReparsePoint, bool)
 }
 
 type Backend interface {
