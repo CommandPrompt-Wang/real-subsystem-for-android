@@ -23,6 +23,7 @@ class ElaTeachingTip;
 class QPushButton;
 class ElaDrawerArea;
 class ElaLineEdit;
+class ElaCheckBox;
 class ElaToggleSwitch;
 class SndcpySession;
 class MdnsBrowser;
@@ -337,6 +338,9 @@ private:
     ElaPushButton *m_btFilesystemMount{nullptr};
     ElaPushButton* m_btPcStorage{nullptr};
     ElaPushButton* m_btPcDiskReset{nullptr};
+    ElaPushButton* m_btPcDiskForceCleanup{nullptr};
+    QWidget* m_pcDiskCleanupSection{nullptr};
+    ElaCheckBox* m_pcDiskCleanup{nullptr};
     ElaText* m_pcStorageStatus{nullptr};
     ElaText* m_pcStorageSmbDescription{nullptr};
     AdbCommand* m_pcStorageCommand{nullptr};

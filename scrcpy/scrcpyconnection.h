@@ -310,6 +310,7 @@ private:
     void onNewConnection();
     void onSocketReadyRead();
     void onSocketError();
+    void onVideoDisconnected(const QString& reason);
     void onServerOutput();
 
     /// 认领服务端连进来的第一个 socket —— 视频流。之后开始读流头。
@@ -356,6 +357,9 @@ private:
     /// 最近一次尺寸变更是否由客户端 resize 触发（session header 的 R 位）。
     /// 由 streamInfoChanged() 携带出去，所以必须留下来，不能只当局部变量用。
     bool m_clientResized = false;
+    bool m_videoResourcesExhausted = false;
+    bool m_waitingForServerExit = false;
+    QByteArray m_serverOutputBuffer;
 
     /// 服务端新建的虚拟屏 display id（从它那行 "New display: … (id=N)" 日志里抠的）。
     /// -1 = 还没拿到 / 本会话投的是主屏。见 Utils::parseVirtualDisplayId()。

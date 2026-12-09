@@ -150,7 +150,7 @@ target_link_libraries(rs4a
 )
 if(WIN32)
     # dnsapi：Windows 系统 DNS-SD（mDNS 发现）。见 mdnsbrowser.cpp。
-    target_link_libraries(rs4a PRIVATE dwmapi dnsapi cfgmgr32 advapi32)
+    target_link_libraries(rs4a PRIVATE dwmapi dnsapi cfgmgr32 advapi32 shell32 ole32 propsys shlwapi uuid)
 endif()
 
 # =============================================================================

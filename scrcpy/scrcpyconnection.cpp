@@ -191,6 +191,9 @@ void ScrcpyConnection::start(const QString& serial, const Scrcpy::ServerParams& 
 
     m_serial = serial;
     m_params = params;
+    m_videoResourcesExhausted = false;
+    m_waitingForServerExit = false;
+    m_serverOutputBuffer.clear();
     // scid 必须是 31 位非负整数（Options.java:345-351）。它同时充当设备端 abstract
     // socket 名的后缀和服务端的 scid= 参数。
     m_scid = QRandomGenerator::global()->bounded(quint32(1), quint32(0x7FFFFFFF));
@@ -698,9 +701,12 @@ void ScrcpyConnection::setState(State state, const QString& detail)
 
 void ScrcpyConnection::fail(const QString& reason)
 {
-    emit logMessage(QStringLiteral("✗ %1").arg(reason));
+    const QString detail = m_videoResourcesExhausted && !m_params.newDisplay.isEmpty()
+        ? QStringLiteral("编码器资源不足，此投屏窗口已关闭。请关闭其他投屏窗口后重试。")
+        : reason;
+    emit logMessage(QStringLiteral("✗ %1").arg(detail));
     ++m_generation; // 作废在途回调，免得收尾过程中又触发一次失败
-    teardown(reason);
+    teardown(detail);
 }
 
 void ScrcpyConnection::runAdb(const QStringList& args, AdbCallback done, bool reverseCleanup)
@@ -1010,6 +1016,11 @@ void ScrcpyConnection::stepLaunch(quint64 gen)
                     return;
                 }
                 onServerOutput(); // 把最后残留的日志吐出来
+                if (!m_serverOutputBuffer.isEmpty())
+                {
+                    m_serverOutputBuffer.append('\n');
+                    onServerOutput();
+                }
                 const QString how = (status == QProcess::CrashExit)
                                         ? QStringLiteral("被信号终止")
                                         : QStringLiteral("exit=%1").arg(code);
@@ -1083,7 +1094,7 @@ void ScrcpyConnection::adoptVideoSocket(QTcpSocket* socket)
         {
             return;
         }
-        fail(QStringLiteral("设备端断开了连接"));
+        onVideoDisconnected(QStringLiteral("设备端断开了连接"));
     });
 
     emit logMessage(QStringLiteral("服务端已接入，读取流头…"));
@@ -1363,7 +1374,34 @@ void ScrcpyConnection::onSocketError()
     {
         return;
     }
-    fail(QStringLiteral("socket 错误：%1").arg(m_socket->errorString()));
+    const QString reason = QStringLiteral("socket 错误：%1").arg(m_socket->errorString());
+    if (m_socket->error() == QAbstractSocket::RemoteHostClosedError)
+    {
+        onVideoDisconnected(reason);
+        return;
+    }
+    fail(reason);
+}
+
+void ScrcpyConnection::onVideoDisconnected(const QString& reason)
+{
+    if (m_serverProc && !m_params.newDisplay.isEmpty())
+    {
+        if (!m_waitingForServerExit)
+        {
+            m_waitingForServerExit = true;
+            const quint64 gen = m_generation;
+            QTimer::singleShot(1000, this, [this, gen, reason]() {
+                if (alive(gen))
+                {
+                    onServerOutput();
+                    fail(reason);
+                }
+            });
+        }
+        return;
+    }
+    fail(reason);
 }
 
 void ScrcpyConnection::onServerOutput()
@@ -1372,16 +1410,12 @@ void ScrcpyConnection::onServerOutput()
     {
         return;
     }
-    const QByteArray raw = m_serverProc->readAllStandardOutput();
-    if (raw.isEmpty())
+    m_serverOutputBuffer.append(m_serverProc->readAllStandardOutput());
+    int newline = -1;
+    while ((newline = m_serverOutputBuffer.indexOf('\n')) >= 0)
     {
-        return;
-    }
-    const QStringList lines =
-        execDecodeOutput(raw).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    for (const QString& line : lines)
-    {
-        const QString trimmed = line.trimmed();
+        const QString trimmed = execDecodeOutput(m_serverOutputBuffer.left(newline)).trimmed();
+        m_serverOutputBuffer.remove(0, newline + 1);
         if (trimmed.isEmpty())
         {
             continue;
@@ -1394,6 +1428,10 @@ void ScrcpyConnection::onServerOutput()
         // 先把服务端原话放出去，再报我们从中读到的结论 —— 顺序跟人的阅读习惯一致，
         // 否则日志页上会先冒出"虚拟屏 display id = 8"，再冒出产生它的那行 server 日志。
         emit logMessage(QStringLiteral("[server] %1").arg(trimmed));
+        if (trimmed.contains(QLatin1String("RS4A_VIDEO_ERROR_INSUFFICIENT_RESOURCES")))
+        {
+            m_videoResourcesExhausted = true;
+        }
 
         if (m_virtualDisplayId < 0)
         {

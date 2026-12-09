@@ -49,6 +49,8 @@ public:
 
     /// 还没有画面时显示的一行提示（例如"正在连接…"）。
     void setStatusText(const QString& text);
+    /// Assign a stable Windows taskbar group for an Android package.
+    QString setTaskbarAppPackage(const QString& package);
 
     /// 启用 flex display 后，窗口客户区尺寸变化时通知会话同步虚拟屏尺寸。
     void setFlexDisplay(bool flex);
@@ -89,6 +91,7 @@ protected:
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 private:
+    void clearTaskbarAppId();
     QPoint mapFramePoint(const QPoint& windowPoint) const;
     QSize frameSizeForInput() const;
     QRect contentRect() const;
@@ -103,6 +106,7 @@ private:
     QString m_status;     ///< 无画面时的提示文字
     QSize m_frameSize;
     bool m_flexDisplay = false;
+    bool m_taskbarAppIdSet = false;
     ElaThemeType::ThemeMode m_themeMode{ElaThemeType::Light};
 
     /// PC 输入法桥：设备坐标下的焦点输入框矩形；空 = 没有可用输入框。

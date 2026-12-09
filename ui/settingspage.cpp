@@ -610,6 +610,33 @@ SettingsPage::SettingsPage(QWidget* parent)
     keyboardLayout->addWidget(m_swPreventSoftKeyboard);
     root->addWidget(keyboardCard);
 
+    auto* createWindowCard = new ElaScrollPageArea(m_content);
+    createWindowCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto* createWindowLayout = new QHBoxLayout(createWindowCard);
+    createWindowLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
+    auto* createWindowText = new QWidget(createWindowCard);
+    createWindowText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto* createWindowTextLayout = new QVBoxLayout(createWindowText);
+    createWindowTextLayout->setContentsMargins(0, 0, 0, 0);
+    createWindowTextLayout->setSpacing(UiStyle::TitleDescSpacing);
+    createWindowTextLayout->addWidget(
+        new ElaText(QStringLiteral("尝试响应窗口创建功能"), UiStyle::FontItemTitle, createWindowText));
+    auto* createWindowDescription =
+        detailText(QStringLiteral("响应微信小程序、Edge 新窗口的创建，若存在问题可关闭。关闭后会在同一窗口打开。"),
+                   createWindowText);
+    createWindowDescription->setWordWrap(true);
+    createWindowDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    createWindowTextLayout->addWidget(createWindowDescription);
+    createWindowLayout->addWidget(createWindowText);
+    createWindowLayout->addStretch();
+    m_swSyncWindowCreation = new ElaToggleSwitch(createWindowCard);
+    m_swSyncWindowCreation->setIsToggled(AppConfig::syncWindowCreation);
+    m_swSyncWindowCreation->setToolTip(
+        QStringLiteral("开启：应用自己新开窗口时，桌面上补一路对应的投屏窗口。\n"
+                       "关闭：新窗口仍在原来那个投屏窗口里显示。"));
+    createWindowLayout->addWidget(m_swSyncWindowCreation);
+    root->addWidget(createWindowCard);
+
     auto* imeCard = new ElaScrollPageArea(m_content);
     imeCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto* imeLayout = new QHBoxLayout(imeCard);
@@ -1111,6 +1138,10 @@ SettingsPage::SettingsPage(QWidget* parent)
     });
     connect(m_swPreventSoftKeyboard, &ElaToggleSwitch::toggled, this, [](bool checked) {
         AppConfig::preventSoftKeyboard = checked;
+        AppConfig::save();
+    });
+    connect(m_swSyncWindowCreation, &ElaToggleSwitch::toggled, this, [](bool checked) {
+        AppConfig::syncWindowCreation = checked;
         AppConfig::save();
     });
     connect(m_swFramePerformanceLog, &ElaToggleSwitch::toggled, this, [](bool checked) {

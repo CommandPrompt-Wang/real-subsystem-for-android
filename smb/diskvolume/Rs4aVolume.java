@@ -1,6 +1,8 @@
 import java.io.*;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.*;
 
 public final class Rs4aVolume {
@@ -47,16 +49,26 @@ public final class Rs4aVolume {
     }
 
     private static void run(String[] args) throws Exception {
-        if (!(args.length == 1 && args[0].equals("--reset")) && args.length != 2)
-            throw new IllegalArgumentException("Expected diskclient and abstract socket, or --reset");
+        boolean reset = args.length == 1 && args[0].equals("--reset");
+        boolean forceCleanup = args.length == 1 && args[0].equals("--force-cleanup");
+        boolean maintenance = reset || forceCleanup;
+        boolean clean = args.length == 3 && (args[2].equals("--clean-empty") || args[2].equals("--clean-all"));
+        if (!maintenance && args.length != 2 && !clean)
+            throw new IllegalArgumentException("Expected diskclient and abstract socket, optional cleanup, --reset or --force-cleanup");
         try (Rs4aVolumeState state = new Rs4aVolumeState(new File("/data/local/rs4a"))) {
             state.checkNoExistingClient();
-            if (args.length == 1) {
-                state.reset();
-                System.out.println("RESET");
+            if (maintenance) {
+                if (reset) {
+                    state.reset();
+                    System.out.println("RESET");
+                } else {
+                    state.forceRecover();
+                    System.out.println("CLEANED");
+                }
                 return;
             }
             String uuid = state.uuid();
+            if (clean) state.cleanMount(args[2].equals("--clean-empty"));
             state.recover(uuid);
             mount(args, uuid, state);
         }
@@ -75,7 +87,7 @@ public final class Rs4aVolume {
         Method create = api.getMethod("createStubVolume", String.class, String.class, String.class,
                 String.class, String.class, int.class);
         File mount = new File("/storage", uuid);
-        if (!mount.mkdir()) throw new IOException("Cannot create unique mount directory");
+        ensureGuard(mount, uuid);
         String id = null;
         Process client = null;
         try {
@@ -120,8 +132,7 @@ public final class Rs4aVolume {
         Exception failure = null;
         try {
             if (id != null && id.equals(findStubVolume(uuid, id))) {
-                if (isMountedAt(mount.getPath()) && !isOwnedMount(mount.getPath()))
-                    throw new IOException("Refusing to destroy a volume with an unknown filesystem");
+                verifyCleanupMount(mount, uuid);
                 destroyVolume(id);
             }
         } catch (Exception error) {
@@ -139,16 +150,13 @@ public final class Rs4aVolume {
             if (failure == null) failure = error; else failure.addSuppressed(error);
         }
         try {
-            if (isMountedAt(mount.getPath())) {
-                if (!isOwnedMount(mount.getPath())) throw new IOException("Refusing to detach an unknown filesystem");
+            if (isOwnedMount(mount.getPath())) {
                 if (new ProcessBuilder("umount", "-l", mount.getPath()).start().waitFor() != 0)
                     throw new IOException("Cannot detach simulated disk");
             }
-            if (mount.exists()) {
-                Rs4aVolumeState.verify(mount, "directory", "700");
-                if (!mount.delete()) throw new IOException("Cannot remove volume directory");
-            }
-            if (findStubVolume(uuid, id) != null || isMountedAt(mount.getPath()))
+            if (!isGuardMount(mount.getPath(), uuid))
+                throw new IOException("Simulated disk write guard is missing or obscured");
+            if (findStubVolume(uuid, id) != null)
                 throw new IOException("Simulated disk is still active");
             if (id != null && new ProcessBuilder("sm", "forget", uuid).start().waitFor() != 0)
                 throw new IOException("Cannot forget simulated disk");
@@ -161,22 +169,36 @@ public final class Rs4aVolume {
 
     static String findStubVolume(String uuid, String expectedId) throws Exception {
         Process list = new ProcessBuilder("sm", "list-volumes", "all").redirectErrorStream(true).start();
-        String result = null;
+        List<String> volumes = new ArrayList<>();
         try (BufferedReader lines = reader(list.getInputStream())) {
             String line;
-            while ((line = lines.readLine()) != null) {
-                String[] fields = line.trim().split("\\s+");
-                if (fields.length == 3 && fields[0].equals(expectedId) && !fields[2].equals(uuid))
-                    throw new IOException("Recorded stub ID belongs to another or incomplete volume");
-                if (fields.length == 3 && fields[2].equals(uuid)) {
-                    if (!fields[0].startsWith("stub:") || result != null)
-                        throw new IOException("Volume UUID belongs to another volume");
-                    result = fields[0];
-                }
-            }
+            while ((line = lines.readLine()) != null) volumes.add(line);
         }
         if (list.waitFor() != 0) throw new IOException("Cannot list volumes");
+        return findStubVolume(volumes, uuid, expectedId);
+    }
+
+    static String findStubVolume(List<String> volumes, String uuid, String expectedId) throws IOException {
+        String result = null;
+        for (String line : volumes) {
+            String[] fields = line.trim().split("\\s+");
+            if (fields.length == 3 && fields[0].equals(expectedId) && !fields[2].equals(uuid))
+                throw new IOException("Recorded stub ID belongs to another or incomplete volume");
+            if (fields.length == 3 && fields[2].equals(uuid)) {
+                if (!fields[0].startsWith("stub:"))
+                    throw new IOException("Volume UUID belongs to another volume");
+                if (result != null)
+                    throw new IOException("Multiple stub volumes share this UUID; cannot verify ownership");
+                result = fields[0];
+            }
+        }
         return result;
+    }
+
+    static void verifyCleanupMount(File mount, String uuid) throws Exception {
+        if (isMountedAt(mount.getPath()) && !isOwnedMount(mount.getPath())
+                && !isGuardMount(mount.getPath(), uuid))
+            throw new IOException("Refusing to destroy a volume with an unknown filesystem");
     }
 
     static boolean hasIncompleteStubVolume() throws Exception {
@@ -203,30 +225,75 @@ public final class Rs4aVolume {
         api.getMethod("destroyStubVolume", String.class).invoke(vold, id);
     }
 
-    static boolean isMountedAt(String path) throws IOException {
+    private static String topMountInfo(String path) throws IOException {
+        List<String> matches = new ArrayList<>();
         try (BufferedReader mounts = new BufferedReader(new FileReader("/proc/self/mountinfo"))) {
             String line;
             while ((line = mounts.readLine()) != null) {
                 String[] fields = line.split(" ", 6);
-                if (fields.length >= 5 && fields[4].equals(path)) return true;
+                if (fields.length >= 6 && fields[4].equals(path)) matches.add(line);
             }
         }
-        return false;
+        String top = null;
+        for (String line : matches) {
+            String id = line.split(" ", 3)[0];
+            boolean hasChild = false;
+            for (String other : matches) {
+                if (other.split(" ", 3)[1].equals(id)) hasChild = true;
+            }
+            if (!hasChild) {
+                if (top != null) throw new IOException("Ambiguous mount stack at " + path);
+                top = line;
+            }
+        }
+        if (!matches.isEmpty() && top == null) throw new IOException("Invalid mount stack at " + path);
+        return top;
+    }
+
+    static boolean isMountedAt(String path) throws IOException {
+        return topMountInfo(path) != null;
     }
 
     static boolean isOwnedMount(String path) throws IOException {
-        try (BufferedReader mounts = new BufferedReader(new FileReader("/proc/self/mountinfo"))) {
-            String line;
-            while ((line = mounts.readLine()) != null) {
-                String[] fields = line.split(" ");
-                if (fields.length >= 5 && fields[4].equals(path)) {
-                    int separator = line.indexOf(" - ");
-                    if (separator < 0) return false;
-                    String[] filesystem = line.substring(separator + 3).split(" ");
-                    return filesystem.length >= 2 && filesystem[0].startsWith("fuse.") && filesystem[1].equals("Windows");
-                }
-            }
+        String line = topMountInfo(path);
+        if (line == null) return false;
+        int separator = line.indexOf(" - ");
+        if (separator < 0) throw new IOException("Invalid mount information");
+        String[] filesystem = line.substring(separator + 3).split(" ");
+        return filesystem.length >= 2 && filesystem[0].startsWith("fuse.") && filesystem[1].equals("Windows");
+    }
+
+    static boolean isGuardMount(String path, String uuid) throws Exception {
+        String line = topMountInfo(path);
+        if (line == null) return false;
+        int separator = line.indexOf(" - ");
+        if (separator < 0) throw new IOException("Invalid mount information");
+        String[] fields = line.substring(0, separator).split(" ");
+        String[] filesystem = line.substring(separator + 3).split(" ");
+        if (fields.length < 6 || filesystem.length < 2 || !filesystem[0].equals("tmpfs")
+                || !filesystem[1].equals("rs4a-guard-" + uuid)) return false;
+        boolean readOnly = false;
+        for (String option : fields[5].split(",")) if (option.equals("ro")) readOnly = true;
+        if (!readOnly) throw new IOException("Simulated disk write guard is not read-only");
+        Rs4aVolumeState.verify(new File(path), "directory", "0");
+        return true;
+    }
+
+    static void ensureGuard(File mount, String uuid) throws Exception {
+        if (isGuardMount(mount.getPath(), uuid)) return;
+        if (isMountedAt(mount.getPath()) || !mount.mkdir())
+            throw new IOException("Volume path is already in use");
+        try {
+            Rs4aVolumeState.verify(mount, "directory", "700");
+            Process guard = new ProcessBuilder("mount", "-t", "tmpfs", "-o",
+                    "ro,mode=000,nosuid,nodev,noexec", "rs4a-guard-" + uuid, mount.getPath())
+                    .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            if (guard.waitFor() != 0 || !isGuardMount(mount.getPath(), uuid))
+                throw new IOException("Cannot install simulated disk write guard");
+        } catch (Exception failure) {
+            if (!isMountedAt(mount.getPath()) && !mount.delete())
+                failure.addSuppressed(new IOException("Cannot remove failed guard directory"));
+            throw failure;
         }
-        return false;
     }
 }

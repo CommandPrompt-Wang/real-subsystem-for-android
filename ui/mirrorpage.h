@@ -2,10 +2,12 @@
 #define MIRRORPAGE_H
 
 #include <QHash>
+#include <QIcon>
 #include <QList>
 #include <QPoint>
 #include <QPointer>
 #include <QPixmap>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -15,6 +17,7 @@
 
 class QImage;
 class QLabel;
+class QTimer;
 class QWidget;
 class AdbCommand;
 class AppIconLoader;
@@ -126,6 +129,7 @@ private slots:
 
     /// `am display move-stack` 回来 —— 失败要收掉那个空窗口，不能让它黑着。
     void onAppMoveTaskFinished(bool ok, const QString& output, const QString& errorMessage);
+
 
     /// `adb shell wm size` 回来 —— 拿到设备分辨率，“应用虚拟屏”才开得起来。
     void onAppsWmSizeFinished(bool ok, const QString& output, const QString& errorMessage);
@@ -306,17 +310,25 @@ private:
     ///
     /// deviceSize 为空时先查 `wm size`，查完再回来调它。
     ///
-    /// moveRootTaskId > 0 = 搬移：**不发** START_APP，等 display id 到手后用
-    /// `am display move-stack <moveRootTaskId> <displayId>` 把主屏上那个根任务
-    /// 整体搬进来。应用不重启、不新开实例；关窗时按“随窗口删除”清掉。
+    /// moveRootTaskId > 0 = 搬移：等 display id 和视频会话，再核验来源并搬移。
+    /// 应用不重启、不新开实例；关窗时按“随窗口删除”清掉。
+    ///
+    /// forked = true 表示这一路是“应用自己又开了个窗口”之后补开的（见 pollTaskWatch）。
+    /// 它决定窗口身份 key：不加区分的话，第二路窗口会撞上第一路的 key，
+    /// 走进"已经开着，抬到前面"那条分支，用户点完新建窗口什么也不会发生。
     bool startAppDisplaySession(const QString& package,
                                const QStringList& intentArgs = {},
                                const QString& label = {},
                                const QString& title = {},
-                               int moveRootTaskId = 0);
+                               int moveRootTaskId = 0,
+                               bool forked = false,
+                               int sourceDisplayId = 0);
 
     /// 某一路虚拟屏报出了 display id：记下来，并把它欠着的 intent 发出去。
     void onAppDisplayIdReady(MirrorSession* session, int displayId);
+    void onAppVideoReady(MirrorSession* session);
+    void startNextTaskMove();
+    void onTaskMoveVerified(bool ok, const QString& output, const QString& errorMessage);
 
     /// 某一路“应用虚拟屏”结束了：把它从列表里摘掉并回收。
     ///
@@ -326,6 +338,21 @@ private:
 
     /// 当前开着的那一路虚拟屏会话。key 见 displayKey()；没有返回 nullptr。
     MirrorSession* appDisplayFor(const QString& key) const;
+
+    /// 按“有没有应用虚拟屏”开关任务巡检（见 pollTaskWatch）。
+    void updateTaskWatch();
+
+    /// 巡检一轮：看每块虚拟屏上是不是多出了应用自己新建的窗口。
+    void pollTaskWatch();
+
+    /// 巡检结果：把"多出来的根任务"收敛成该有的窗口数。
+    void onTaskWatchFinished(bool ok, const QString& output, const QString& errorMessage);
+
+    /// 应用自己新建或重新激活了一个窗口：为它的根任务补一路虚拟屏并搬进去。
+    ///
+    /// 只在“尝试响应窗口创建功能”开启时动手；关窗仍按既有路径清掉该屏上的任务。
+    void forkWindowForTask(const QString& package, const QString& label, int taskId,
+                           int sourceDisplayId);
 
     /// “强行终止”—— `am force-stop`。
     ///
@@ -400,6 +427,8 @@ private:
 
     /// `am display move-stack` —— 把主屏的根任务搬进新虚拟屏。
     AdbCommand* m_appMoveTask{nullptr};
+    AdbCommand* m_appMoveVerify{nullptr};
+
 
     /// 正在搬的那一路。AdbCommand 是共用的，回调里认不出是哪一窗。
     QPointer<MirrorSession> m_moveSession;
@@ -412,6 +441,8 @@ private:
 
     /// 包名 → 图标。GUI 线程独占：QPixmap 只能在 GUI 线程创建。
     QHash<QString, QPixmap> m_appIcons;
+    /// 标题栏和任务栏使用未缩小的设备图标。
+    QHash<QString, QIcon> m_appWindowIcons;
 
     /// 包名 → 当前列表里那一行的图标槽。
     ///
@@ -451,6 +482,8 @@ private:
     /// 空 = 还不知道，虚拟屏那一步会先去查。缓存起来是因为分辨率在一次连接里不会变，
     /// 每点一次应用就 fork 一个 adb 不值当。
     QSize m_deviceSize;
+    QString m_deviceSizeSerial;
+    QString m_wmSizeRequestSerial;
 
     /// 开着的“应用虚拟屏”—— **可以同时有好几路**。
     ///
@@ -478,6 +511,8 @@ private:
         /// 这个窗口在干什么的人类可读名字（"应用设置"、或快捷项的标签）。
         /// 失败弹窗用它，否则用户只看到一句"打不开这个入口"，不知道是哪个。
         QString label;
+        /// 应用名称，也供自动补出的窗口继承。
+        QString title;
 
         /// 这块虚拟屏的 display id；-1 = 服务端还没回报（见 onAppDisplayIdReady）。
         int displayId{-1};
@@ -488,12 +523,41 @@ private:
         /// 非空 = 等 id 一到就发出去，然后清掉（“应用设置”、将来的“扫一扫”）。
         QStringList pendingIntent;
 
-        /// > 0 = 这一路是“搬移”：把主屏上这个根任务整体搬进来，不是 START_APP 新建。
+        /// > 0 = 这一路是“搬移”：把来源屏上的根任务搬进来，不是 START_APP 新建。
         ///
         /// 0 = “启动”/“应用设置”/快捷项，按 pendingIntent 与 START_APP 的老路走。
         int moveRootTaskId{0};
+
+        /// 这块屏上**属于这个窗口**的根任务 id；-1 = 还没认下来。
+        ///
+        /// 应用自己新建窗口时，同一块屏上会多出第二条同包根任务 —— 判断"哪条是我的、
+        /// 哪条是新来的"全靠它。认下来之后即使应用把旧任务换成新的（唯一的标签被
+        /// 移走），也只改这一个字段，不去多开窗口。
+        int taskId{-1};
+        int sourceDisplayId{0};
+        bool videoReady{false};
     };
     QList<AppDisplay> m_appDisplays;
+
+    QTimer* m_taskWatchTimer{nullptr};
+    AdbCommand* m_taskWatchCommand{nullptr};
+    /// 上一轮还没回来：跳过这一轮，绝不排队（`am stack list` 偶尔会慢到几百毫秒）。
+    bool m_taskWatchBusy{false};
+    bool m_taskWatchFailureReported{false};
+    quint64 m_taskWatchGeneration{0};
+    quint64 m_taskWatchPollGeneration{0};
+
+    QHash<int, DisplayTaskSnapshot> m_taskWatch;
+
+    /// 正在为它开新窗口的根任务：搬移没结束之前不许再开第二个。
+    QSet<int> m_forkingTasks;
+
+    /// 搬移失败过的根任务：再试只会反复开窗又收窗，放弃。应用下次真正重开
+    /// 会得到新的任务 ID，自然不受影响。
+    QSet<int> m_forkIgnoredTasks;
+
+    /// 正在搬的那个根任务（`onAppMoveTaskFinished` 里认不出是谁，只能提前记下）。
+    int m_moveTaskId{0};
 
     /// 正在等 `wm size` 回来时挂着的请求。
     ///

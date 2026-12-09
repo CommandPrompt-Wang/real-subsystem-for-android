@@ -34,9 +34,10 @@ QString diagnostic(QProcess& process)
 }
 }
 
-PcDiskSession::PcDiskSession(QString adb, QString device, QJsonObject exports, bool writeEnabled, QObject* parent, bool resetRequested)
+PcDiskSession::PcDiskSession(QString adb, QString device, QJsonObject exports, bool writeEnabled, QObject* parent,
+                             Action requestedAction, AppConfig::PcDiskCleanup requestedCleanup)
     : QThread(parent), serial(std::move(device)), nodes(std::move(exports)), writable(writeEnabled),
-      reset(resetRequested), m_adb(std::move(adb))
+      action(requestedAction), cleanupMode(requestedCleanup), m_adb(std::move(adb))
 {
 }
 
@@ -48,6 +49,7 @@ PcDiskSession::~PcDiskSession()
 
 void PcDiskSession::run()
 {
+    const bool maintenance = action != Action::Mount;
     const QString payload = QCoreApplication::applicationDirPath() + "/smb/";
     const QString client = "rs4a-diskclient-arm64";
     const QString jar = "rs4a-volume.jar";
@@ -100,7 +102,7 @@ void PcDiskSession::run()
     });
 
     QElapsedTimer timer;
-    if (!reset) {
+    if (!maintenance) {
         host.start(payload + "rs4a-diskhost.exe", {writable ? "--nodes-rw" : "--nodes", m_adb, serial, name});
         host.write(token + QJsonDocument(nodes).toJson(QJsonDocument::Compact) + '\n');
         timer.start();
@@ -120,7 +122,16 @@ void PcDiskSession::run()
     if (!adb({"push", payload + client, payload + jar, stage + "/"})) return;
 
     // Only run verified copies under a directory owned exclusively by root.
-    const QString command = reset ? QStringLiteral("--reset") : secure + "/" + client + " " + name;
+    QString command;
+    switch (action) {
+    case Action::Reset: command = QStringLiteral("--reset"); break;
+    case Action::ForceCleanup: command = QStringLiteral("--force-cleanup"); break;
+    case Action::Mount:
+        command = secure + "/" + client + " " + name;
+        if (cleanupMode == AppConfig::PcDiskCleanup::EmptyDirectories) command += QStringLiteral(" --clean-empty");
+        else if (cleanupMode == AppConfig::PcDiskCleanup::All) command += QStringLiteral(" --clean-all");
+        break;
+    }
     const QString bootstrap = QStringLiteral(
         "set -e; umask 077; mkdir %1; cd %1; "
         "trap 'rm -f %2 %3; cd /; rmdir %1' EXIT; trap '' HUP; "
@@ -131,18 +142,33 @@ void PcDiskSession::run()
         .arg(secure, client, jar, stage, clientHash, jarHash, command);
     // Keep staging cleanup in the remote shell so it can also run after desktop exit.
     const QString invoke = "trap " + shellQuote("rm -f " + stage + "/" + jar + " " + stage + "/" + client + "; rmdir " + stage)
-        + " EXIT; trap '' HUP; su -M -c " + shellQuote(bootstrap);
+        + " EXIT; trap '' HUP; SU='su -M'; $SU -c true >/dev/null 2>&1 || SU=su; $SU -c " + shellQuote(bootstrap);
     device.start(m_adb, prefix + QStringList{"shell", "-T", invoke});
-    if (!reset) device.write(token);
+    if (!maintenance) device.write(token);
     timer.restart();
     bool ready = false;
     QString lastMessage;
+    QString residueMessage;
     while (!isInterruptionRequested()) {
         device.waitForReadyRead(200);
         if (isInterruptionRequested()) break;
         while (device.canReadLine()) {
             const QByteArray line = device.readLine().trimmed();
-            if (reset && line == "RESET") ready = true;
+            if ((action == Action::Reset && line == "RESET")
+                || (action == Action::ForceCleanup && line == "CLEANED")) ready = true;
+            if (line.startsWith("RESIDUE ")) {
+                const auto fields = line.split(' ');
+                static const QRegularExpression uuidPattern(QStringLiteral("^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"));
+                bool foldersOk = false, filesOk = false;
+                const qulonglong folders = fields.size() == 4 ? fields.at(2).toULongLong(&foldersOk) : 0;
+                const qulonglong files = fields.size() == 4 ? fields.at(3).toULongLong(&filesOk) : 0;
+                if (fields.size() == 4 && uuidPattern.match(QString::fromLatin1(fields.at(1))).hasMatch()
+                        && foldersOk && filesOk) {
+                    residueMessage = QStringLiteral("/storage/%1 被应用写入，包含 %2 个文件夹、%3 个文件或其他条目。请清理，或更换挂载点（不建议）。")
+                                         .arg(QString::fromLatin1(fields.at(1))).arg(folders).arg(files);
+                }
+                continue;
+            }
             if (!ready && line.startsWith("READY stub:")) {
                 const auto fields = line.split(' ');
                 static const QRegularExpression uuidPattern(QStringLiteral("^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"));
@@ -158,11 +184,12 @@ void PcDiskSession::run()
         }
         const QString stderrText = QString::fromUtf8(device.readAllStandardError()).trimmed();
         if (!stderrText.isEmpty()) lastMessage = stderrText.right(1200);
-        if (!reset) host.waitForFinished(1);
-        if (reset && device.state() == QProcess::NotRunning && ready &&
+        if (!maintenance) host.waitForFinished(1);
+        if (maintenance && device.state() == QProcess::NotRunning && ready &&
             device.exitStatus() == QProcess::NormalExit && device.exitCode() == 0) return;
-        if (device.state() == QProcess::NotRunning || (!reset && host.state() == QProcess::NotRunning)) {
-            m_failure = lastMessage.isEmpty() ? QStringLiteral("设备或目录服务连接已结束。") : lastMessage;
+        if (device.state() == QProcess::NotRunning || (!maintenance && host.state() == QProcess::NotRunning)) {
+            m_failure = !residueMessage.isEmpty() ? residueMessage
+                        : lastMessage.isEmpty() ? QStringLiteral("设备或目录服务连接已结束。") : lastMessage;
             return;
         }
         if (!ready && timer.elapsed() > 90000) {

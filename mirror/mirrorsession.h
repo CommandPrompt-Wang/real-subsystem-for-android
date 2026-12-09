@@ -2,6 +2,7 @@
 #define MIRRORSESSION_H
 
 #include <QObject>
+#include <QIcon>
 #include <QPointer>
 #include <QSize>
 #include <QString>
@@ -38,6 +39,8 @@ public:
     void stop();
 
     void setWindowTitleText(const QString& title);
+    void setWindowIcon(const QIcon& icon);
+    void setTaskbarAppPackage(const QString& package) { m_taskbarAppPackage = package; }
     void setWindowMemoryIdentity(const QString& serial, const QString& windowKey);
 
     /// 在投屏显示上启动应用；START_APP 等控制通道就绪后发送。
@@ -77,6 +80,9 @@ signals:
 
     /// 虚拟屏创建完成后才能获得 id 并在该显示上启动 intent。
     void virtualDisplayIdChanged(int displayId);
+
+    /// 服务端编码器已启动并发送首个视频会话信息。
+    void videoSessionReady();
 
 private:
     void applyLifecycleTarget();
@@ -146,6 +152,8 @@ private:
 
     QPointer<MirrorWindow> m_window;
     QString m_windowTitle;
+    QIcon m_windowIcon;
+    QString m_taskbarAppPackage;
     QString m_memorySerial;
     QString m_memoryWindowKey;
 
@@ -161,8 +169,6 @@ private:
     QString m_virtualBackTargetPackage;
     /// 是否已经发过 START_APP。与熄屏同理：发失败就留着，下次机会重试。
     bool m_startAppSent = false;
-    /// 虚拟屏建立后是否已有一轮延迟 START_APP 重试在排队。
-    bool m_startAppRetryPending = false;
     /// 生命周期目标已交给设备端监听器；display id/控制通道就绪时只设置一次。
     bool m_lifecycleTargetSent = false;
 

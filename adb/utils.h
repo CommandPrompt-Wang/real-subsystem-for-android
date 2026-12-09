@@ -6,6 +6,7 @@
 #include <QIcon>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -51,6 +52,67 @@ struct AppShortcut
     /// 里面的值都已经过 Utils::shellQuote()。
     QStringList intentArgs;
 };
+
+/// `am stack list` 里落在**某一块 display** 上的一条根任务。
+///
+/// 只抽三样东西：要搬的是根任务 id，判断"归谁"的是包名，"用户正看着哪一个"
+/// 是 visible。根任务里的 Activity 名不参与判断 —— 同一个包建新窗口时，
+/// 顶层 Activity 可能是 `Main` 也可能是 `ChromeTabbedActivity`（实测两者都有）。
+struct DisplayTask
+{
+    int id{0};           ///< 根任务 id（`RootTask id=` / `Stack id=`）
+    QString package;     ///< 该根任务里的包名
+    bool visible{false}; ///< 有 task 行标了 `visible=true`
+    bool visibilityKnown{false}; ///< 可明确判断至少一个 task 可见，或全部不可见
+};
+
+struct DisplayTaskChanges
+{
+    bool baseline{false};
+    QSet<int> added;
+    QSet<int> removed;
+    QSet<int> becameVisible;
+    QSet<int> becameHidden;
+};
+
+struct DisplayTaskSnapshot
+{
+    QSet<int> ids;
+    QHash<int, bool> visibility;
+    QSet<int> owned; ///< 窗口自己的任务：基线时已在屏上的任务，消失后移出
+    bool initialized{false};
+
+    DisplayTaskChanges update(const QSet<int>& current,
+                              const QHash<int, bool>& currentVisibility = {});
+};
+
+/// 可能是应用另开的窗口的任务。
+struct WindowCandidate
+{
+    enum class Kind
+    {
+        Created,    ///< 窗口自己的任务之外新出现的根任务
+        Reactivated ///< 已存在的非自有任务重新可见（复用隐藏任务）
+    };
+
+    int taskId{0};
+    Kind kind{Kind::Created};
+
+    bool operator==(const WindowCandidate& other) const
+    {
+        return taskId == other.taskId && kind == other.kind;
+    }
+};
+
+/// 从一次快照变化中挑出候选任务；claimed 是已被其他窗口认领的任务，不再重复报告。
+/// 只做判定，不触发任何搬移；基线快照没有候选。
+QList<WindowCandidate> windowCandidates(const DisplayTaskChanges& changes,
+                                        const DisplayTaskSnapshot& snapshot,
+                                        const QSet<int>& claimed = {});
+
+/// 确认待搬移的根任务仍属于来源屏及目标包；自动补窗不搬移已隐藏的任务。
+bool canMoveDisplayTask(const QList<DisplayTask>& tasks, int taskId,
+                        const QString& package, bool requireVisible);
 
 /// adb 命令的默认超时（毫秒）。
 ///
@@ -198,6 +260,18 @@ public:
     /// 桌面（home）任务会被跳过 —— 把 launcher 搬进虚拟屏只会让主屏没有桌面。
     /// 返回 0 表示没找到。
     static int findRootTaskForPackage(const QString& output, const QString& package, int displayId);
+
+    /// 解析 `am stack list`，返回指定 display 上的根任务，**顺序与输出一致**（自上而下）。
+    ///
+    /// 与 findRootTaskForPackage() 的区别：那个回答"这个包在哪条根任务上"，
+    /// 这个回答"这块屏上现在有哪几条根任务" —— 应用自己新建窗口时，
+    /// 同一块屏上会出现**多条同包根任务**，正是靠两份快照的差集发现的。
+    ///
+    /// 桌面（home）任务与包名为 `unknown` 的系统占位任务会被跳过：
+    /// 前者搬走会让主屏没有桌面，后者根本不是应用窗口。
+    /// `valid` 为 false 时输出不可信，不能将结果当作空快照。
+    static QList<DisplayTask> parseDisplayTasks(const QString& output, int displayId,
+                                                bool* valid = nullptr);
 
     /// 判断指定虚拟 display 的活动 dump 中是否仍有目标应用。
     /// 只有 dump 明确可识别且目标包名确实不存在时才返回 false；

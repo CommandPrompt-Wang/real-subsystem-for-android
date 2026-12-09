@@ -4,9 +4,15 @@
 #ifdef Q_OS_WIN
 #include <dwmapi.h>
 #include <windows.h>
+#include <shellapi.h>
+#include <propsys.h>
+#include <propkey.h>
+#include <propvarutil.h>
 #endif
 
 #include <QCloseEvent>
+#include <QCryptographicHash>
+#include <QDebug>
 #include <QMutex>
 #include <QLineEdit>
 #include <QOpenGLFunctions>
@@ -380,7 +386,81 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     }
 }
 
-MirrorWindow::~MirrorWindow() = default;
+MirrorWindow::~MirrorWindow()
+{
+    clearTaskbarAppId();
+}
+
+QString MirrorWindow::setTaskbarAppPackage(const QString& package)
+{
+#ifdef Q_OS_WIN
+    const QString appId = QStringLiteral("RS4A.Android.") +
+        QString::fromLatin1(QCryptographicHash::hash(package.toUtf8(), QCryptographicHash::Sha256).toHex());
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE)
+    {
+        return QStringLiteral("COM 初始化失败：0x%1").arg(quint32(initialized), 8, 16, QLatin1Char('0'));
+    }
+
+    IPropertyStore* store = nullptr;
+    HRESULT result = SHGetPropertyStoreForWindow(reinterpret_cast<HWND>(winId()),
+                                                  IID_IPropertyStore, reinterpret_cast<void**>(&store));
+    if (SUCCEEDED(result))
+    {
+        PROPVARIANT value;
+        PropVariantInit(&value);
+        const std::wstring id = appId.toStdWString();
+        result = InitPropVariantFromString(id.c_str(), &value);
+        if (SUCCEEDED(result))
+        {
+            result = store->SetValue(PKEY_AppUserModel_ID, value);
+            PropVariantClear(&value);
+        }
+        store->Release();
+    }
+    if (SUCCEEDED(initialized)) CoUninitialize();
+    if (FAILED(result))
+    {
+        return QStringLiteral("设置任务栏分组失败：0x%1").arg(quint32(result), 8, 16, QLatin1Char('0'));
+    }
+    m_taskbarAppIdSet = true;
+#else
+    Q_UNUSED(package);
+#endif
+    return {};
+}
+
+void MirrorWindow::clearTaskbarAppId()
+{
+#ifdef Q_OS_WIN
+    if (!m_taskbarAppIdSet) return;
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE)
+    {
+        qWarning() << "Cannot initialize COM to clear taskbar identity:" << Qt::hex << initialized;
+        return;
+    }
+    IPropertyStore* store = nullptr;
+    HRESULT result = SHGetPropertyStoreForWindow(reinterpret_cast<HWND>(winId()),
+                                                  IID_IPropertyStore, reinterpret_cast<void**>(&store));
+    if (SUCCEEDED(result))
+    {
+        PROPVARIANT value;
+        PropVariantInit(&value);
+        result = store->SetValue(PKEY_AppUserModel_ID, value);
+        store->Release();
+    }
+    if (SUCCEEDED(initialized)) CoUninitialize();
+    if (FAILED(result))
+    {
+        qWarning() << "Cannot clear taskbar identity:" << Qt::hex << result;
+    }
+    else
+    {
+        m_taskbarAppIdSet = false;
+    }
+#endif
+}
 
 namespace {
 
@@ -769,6 +849,7 @@ void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
 
 void MirrorWindow::closeEvent(QCloseEvent* event)
 {
+    clearTaskbarAppId();
     emit closed();
     QWidget::closeEvent(event);
 }

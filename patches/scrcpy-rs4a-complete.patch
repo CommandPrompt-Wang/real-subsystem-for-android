@@ -1486,10 +1486,10 @@ index a18a2e5dcd8888399e17f79425f6b536339bd6ab..4dcab3aad13557e7aba0a4751db7b5fe
  }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/VirtualDisplayLifecycleMonitor.java b/server/src/main/java/com/genymobile/scrcpy/control/VirtualDisplayLifecycleMonitor.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3879ecd34e3cc487403264f2fbac81adda39da36
+index 0000000000000000000000000000000000000000..52cf26668c86f3e877abc55d6ffb403578581a12
 --- /dev/null
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/VirtualDisplayLifecycleMonitor.java
-@@ -0,0 +1,512 @@
+@@ -0,0 +1,552 @@
 +package com.genymobile.scrcpy.control;
 +
 +import com.genymobile.scrcpy.util.Ln;
@@ -1499,18 +1499,23 @@ index 0000000000000000000000000000000000000000..3879ecd34e3cc487403264f2fbac81ad
 +import com.genymobile.scrcpy.model.Size;
 +
 +import android.annotation.SuppressLint;
++import android.app.ActivityManager;
 +import android.content.ComponentName;
 +import android.os.Binder;
 +import android.os.Handler;
 +import android.os.HandlerThread;
 +import android.os.IInterface;
++import android.os.Parcel;
++import android.os.RemoteException;
 +
 +import java.lang.reflect.Field;
 +import java.lang.reflect.Method;
 +import java.lang.reflect.Proxy;
 +import java.util.HashSet;
++import java.util.HashMap;
 +import java.util.List;
 +import java.util.Collections;
++import java.util.Map;
 +import java.util.Set;
 +
 +@SuppressLint("BlockedPrivateApi")
@@ -1545,7 +1550,42 @@ index 0000000000000000000000000000000000000000..3879ecd34e3cc487403264f2fbac81ad
 +    private Object taskStackListenerProxy;
 +    private Object activityTaskManager;
 +
-+    private final Binder taskStackBinder = new Binder();
++    private volatile Map<Integer, String> taskStackTransactions = Collections.emptyMap();
++    private volatile Set<Integer> taskInfoTransactions = Collections.emptySet();
++    private final Binder taskStackBinder = new Binder() {
++        @Override
++        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
++            String name = taskStackTransactions.get(code);
++            if (name == null) {
++                return super.onTransact(code, data, reply, flags);
++            }
++            data.enforceInterface("android.app.ITaskStackListener");
++            synchronized (sync) {
++                if (!debugEnabled || !taskInfoTransactions.contains(code)) {
++                    return true;
++                }
++            }
++            try {
++                ActivityManager.RunningTaskInfo task = data.readInt() != 0
++                        ? ActivityManager.RunningTaskInfo.CREATOR.createFromParcel(data) : null;
++                Integer taskId = getIntField(task, "taskId");
++                Integer taskDisplayId = getIntField(task, "displayId");
++                if (taskId == null || taskDisplayId == null) {
++                    Ln.w("VirtualDisplayLifecycleMonitor: task callback missing task or display id");
++                } else {
++                    synchronized (sync) {
++                        if (taskDisplayId != displayId) {
++                            return true;
++                        }
++                    }
++                    debugLn("task stack callback=" + name + " display=" + taskDisplayId + " task=" + taskId);
++                }
++            } catch (RuntimeException e) {
++                Ln.w("VirtualDisplayLifecycleMonitor: task callback decode failed: " + e);
++            }
++            return true;
++        }
++    };
 +
 +    public VirtualDisplayLifecycleMonitor(DeviceMessageSender sender) {
 +        this.sender = sender;
@@ -1656,45 +1696,45 @@ index 0000000000000000000000000000000000000000..3879ecd34e3cc487403264f2fbac81ad
 +    private void registerTaskStackListener() {
 +        try {
 +            Class<?> listenerClass = Class.forName("android.app.ITaskStackListener");
++            Class<?> stubClass = Class.forName("android.app.ITaskStackListener$Stub");
++            Map<Integer, String> transactions = new HashMap<>();
++            for (Field field : stubClass.getDeclaredFields()) {
++                if (field.getName().startsWith("TRANSACTION_") && field.getType() == int.class) {
++                    field.setAccessible(true);
++                    transactions.put(field.getInt(null), field.getName().substring("TRANSACTION_".length()));
++                }
++            }
++            if (transactions.isEmpty()) {
++                Ln.w("VirtualDisplayLifecycleMonitor: task listener transaction codes unavailable; using polling");
++                return;
++            }
++            Set<Integer> taskInfoCodes = new HashSet<>();
++            for (Method method : listenerClass.getMethods()) {
++                if (!"onTaskMovedToFront".equals(method.getName()) && !"onActivityRestartAttempt".equals(method.getName())) {
++                    continue;
++                }
++                Class<?>[] params = method.getParameterTypes();
++                if (params.length == 0 || params[0] != ActivityManager.RunningTaskInfo.class) {
++                    Ln.w("VirtualDisplayLifecycleMonitor: unsupported task callback signature: " + method.getName());
++                    continue;
++                }
++                for (Map.Entry<Integer, String> entry : transactions.entrySet()) {
++                    if (entry.getValue().equals(method.getName())) {
++                        taskInfoCodes.add(entry.getKey());
++                    }
++                }
++            }
++            if (taskInfoCodes.isEmpty()) {
++                Ln.w("VirtualDisplayLifecycleMonitor: task callback details unavailable; using polling");
++            }
++            taskInfoTransactions = Collections.unmodifiableSet(taskInfoCodes);
++            taskStackTransactions = Collections.unmodifiableMap(transactions);
 +            taskStackListenerProxy = Proxy.newProxyInstance(
 +                    ClassLoader.getSystemClassLoader(),
 +                    new Class<?>[] {listenerClass},
 +                    (proxy, method, args) -> {
 +                        if ("asBinder".equals(method.getName())) {
 +                            return taskStackBinder;
-+                        }
-+                        if ("onTaskRemoved".equals(method.getName()) && args != null
-+                                && args.length == 1) {
-+                            try {
-+                                int removedTaskId = (int) args[0];
-+                                debugLn("task removed task=" + removedTaskId);
-+                                checkTargetTasks();
-+                            } catch (Exception e) {
-+                                Ln.w("VirtualDisplayLifecycleMonitor: task removed callback failed");
-+                            }
-+                            return null;
-+                        }
-+                        if ("onTaskRemovalStarted".equals(method.getName())
-+                                && args != null && args.length == 1
-+                                && args[0] != null) {
-+                            Integer taskId = getIntField(args[0], "taskId");
-+                            if (taskId != null) {
-+                                debugLn("task removal started task=" + taskId);
-+                                checkTargetTasks();
-+                            }
-+                            return null;
-+                        }
-+                        if ("onBackPressedOnTaskRoot".equals(method.getName())
-+                                && args != null && args.length == 1
-+                                && args[0] != null) {
-+                            Integer taskId = getIntField(args[0], "taskId");
-+                            debugLn("back pressed on task root task=" + taskId);
-+                            checkTargetTasks();
-+                            return null;
-+                        }
-+                        if (method.getName().startsWith("on")) {
-+                            debugLn("task stack callback=" + method.getName());
-+                            checkTargetTasks();
 +                        }
 +                        return null;
 +                    });
@@ -2062,7 +2102,7 @@ index 615675a1e6aa797c21e7c5606f9336b4262afa4c..9a36a1ed3d3eb7c30705b32ab1011e0f
  
      public static void sendBroadcast(Intent intent) {
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
-index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..f6d68c56adeb5615bca5decae5a7511494faf334 100644
+index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..fea3b217e64079e2371e74e361dfe333d2fb7854 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
 @@ -41,6 +41,7 @@ public class NewDisplayCapture extends SurfaceCapture {
@@ -2073,21 +2113,21 @@ index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..f6d68c56adeb5615bca5decae5a75114
  
      private final VirtualDisplayListener vdListener;
      private final NewDisplay newDisplay;
-@@ -211,24 +212,14 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -211,24 +212,16 @@ public class NewDisplayCapture extends SurfaceCapture {
      public void startNew(Surface surface) {
          try {
              int flags = VIRTUAL_DISPLAY_FLAG_PUBLIC
 -                    | VIRTUAL_DISPLAY_FLAG_PRESENTATION
                      | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                     | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
+-                    | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
++                    | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH;
 -                    | VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT;
--            if (vdDestroyContent) {
--                flags |= VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
--            }
+             if (vdDestroyContent) {
+                 flags |= VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
+             }
 -            if (vdSystemDecorations) {
 -                flags |= VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS;
 -            }
-+                    | VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
              if (Build.VERSION.SDK_INT >= AndroidVersions.API_33_ANDROID_13) {
 -                flags |= VIRTUAL_DISPLAY_FLAG_TRUSTED
 -                        | VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP
@@ -2101,11 +2141,87 @@ index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..f6d68c56adeb5615bca5decae5a75114
                  }
              }
              VirtualDisplay vd = ServiceManager.getDisplayManager()
+@@ -341,6 +334,15 @@ public class NewDisplayCapture extends SurfaceCapture {
+         debouncer.requestResize(newSize);
+     }
+ 
++    public synchronized boolean restoreSize(Size size) {
++        if (!flexDisplay || virtualDisplay == null) {
++            return false;
++        }
++        debouncer.cancelResize();
++        triggerResize(size);
++        return true;
++    }
++
+     private synchronized void setCurrentVirtualDisplay(VirtualDisplay virtualDisplay) {
+         this.virtualDisplay = virtualDisplay;
+     }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b318a25c1a 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
-@@ -307,7 +307,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -49,6 +49,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+ 
+     private boolean firstFrameSent;
+     private int consecutiveErrors;
++    private final ResizeRecovery resizeRecovery = new ResizeRecovery();
+ 
+     private Thread thread;
+     private final AtomicBoolean stopped = new AtomicBoolean();
+@@ -146,7 +147,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+                             streamer.writeSessionMeta(size.getWidth(), size.getHeight(), isClientResize);
+ 
+                             // If a reset is requested during encode(), it will interrupt the encoding by an EOS
+-                            encode(mediaCodec, streamer);
++                            encode(mediaCodec, streamer, size);
+                         }
+ 
+                         // The capture might have been closed internally (for example if the camera is disconnected)
+@@ -159,6 +160,10 @@ public class SurfaceEncoder implements AsyncProcessor {
+                     }
+                     Ln.e("Capture/encoding error: " + e.getClass().getName() + ": " + e.getMessage());
+                     if (!prepareRetry(caps, size)) {
++                        if (e instanceof MediaCodec.CodecException
++                                && CodecErrors.insufficientResources(((MediaCodec.CodecException) e).getDiagnosticInfo())) {
++                            Ln.e("RS4A_VIDEO_ERROR_INSUFFICIENT_RESOURCES");
++                        }
+                         throw e;
+                     }
+                     // Keep the current resetReasons flags for the retry
+@@ -196,6 +201,14 @@ public class SurfaceEncoder implements AsyncProcessor {
+                 SystemClock.sleep(50);
+                 return true;
+             }
++            if (capture instanceof NewDisplayCapture) {
++                Size restore = resizeRecovery.takeRestoreSize(currentSize);
++                if (restore != null && ((NewDisplayCapture) capture).restoreSize(restore)) {
++                    Ln.w("Video resize failed at " + currentSize + ", restoring " + restore);
++                    consecutiveErrors = 0;
++                    return true;
++                }
++            }
+         }
+ 
+         if (!downsizeOnError) {
+@@ -249,7 +262,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+         return 0;
+     }
+ 
+-    private void encode(MediaCodec codec, Streamer streamer) throws IOException {
++    private void encode(MediaCodec codec, Streamer streamer, Size size) throws IOException {
+         MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+ 
+         boolean eos;
+@@ -264,6 +277,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+                         // If this is not a config packet, then it contains a frame
+                         firstFrameSent = true;
+                         consecutiveErrors = 0;
++                        resizeRecovery.frameEncoded(size);
+                     }
+ 
+                     ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
+@@ -307,7 +321,7 @@ public class SurfaceEncoder implements AsyncProcessor {
          }
      }
  
@@ -2114,6 +2230,94 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b3
          MediaFormat format = new MediaFormat();
          format.setString(MediaFormat.KEY_MIME, videoMimeType);
          format.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/CodecErrors.java b/server/src/main/java/com/genymobile/scrcpy/video/CodecErrors.java
+new file mode 100644
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/video/CodecErrors.java
+@@ -0,0 +1,11 @@
++package com.genymobile.scrcpy.video;
++
++final class CodecErrors {
++    private CodecErrors() {
++    }
++
++    static boolean insufficientResources(String diagnostic) {
++        return "android.media.MediaCodec.error_neg_12".equals(diagnostic)
++                || "android.media.MediaCodec.error_1100".equals(diagnostic);
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/ResizeRecovery.java b/server/src/main/java/com/genymobile/scrcpy/video/ResizeRecovery.java
+new file mode 100644
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/video/ResizeRecovery.java
+@@ -0,0 +1,20 @@
++package com.genymobile.scrcpy.video;
++
++import com.genymobile.scrcpy.model.Size;
++
++final class ResizeRecovery {
++    private Size lastWorkingSize;
++
++    void frameEncoded(Size size) {
++        lastWorkingSize = size;
++    }
++
++    Size takeRestoreSize(Size failedSize) {
++        if (lastWorkingSize == null || lastWorkingSize.equals(failedSize)) {
++            return null;
++        }
++        Size restore = lastWorkingSize;
++        lastWorkingSize = null;
++        return restore;
++    }
++}
+diff --git a/server/src/test/java/com/genymobile/scrcpy/video/CodecErrorsTest.java b/server/src/test/java/com/genymobile/scrcpy/video/CodecErrorsTest.java
+new file mode 100644
+--- /dev/null
++++ b/server/src/test/java/com/genymobile/scrcpy/video/CodecErrorsTest.java
+@@ -0,0 +1,14 @@
++package com.genymobile.scrcpy.video;
++
++import org.junit.Assert;
++import org.junit.Test;
++
++public class CodecErrorsTest {
++    @Test
++    public void identifiesResourceErrors() {
++        Assert.assertTrue(CodecErrors.insufficientResources("android.media.MediaCodec.error_neg_12"));
++        Assert.assertTrue(CodecErrors.insufficientResources("android.media.MediaCodec.error_1100"));
++        Assert.assertFalse(CodecErrors.insufficientResources("android.media.MediaCodec.error_1101"));
++        Assert.assertFalse(CodecErrors.insufficientResources(null));
++    }
++}
+diff --git a/server/src/test/java/com/genymobile/scrcpy/video/ResizeRecoveryTest.java b/server/src/test/java/com/genymobile/scrcpy/video/ResizeRecoveryTest.java
+new file mode 100644
+--- /dev/null
++++ b/server/src/test/java/com/genymobile/scrcpy/video/ResizeRecoveryTest.java
+@@ -0,0 +1,23 @@
++package com.genymobile.scrcpy.video;
++
++import com.genymobile.scrcpy.model.Size;
++
++import org.junit.Assert;
++import org.junit.Test;
++
++public class ResizeRecoveryTest {
++    @Test
++    public void restoresOnlyAfterAFrameAndOnlyOnceUntilAnotherFrame() {
++        ResizeRecovery recovery = new ResizeRecovery();
++        Size initial = new Size(592, 1284);
++        Size resized = new Size(800, 1284);
++
++        Assert.assertNull(recovery.takeRestoreSize(resized));
++        recovery.frameEncoded(initial);
++        Assert.assertNull(recovery.takeRestoreSize(initial));
++        Assert.assertEquals(initial, recovery.takeRestoreSize(resized));
++        Assert.assertNull(recovery.takeRestoreSize(resized));
++        recovery.frameEncoded(initial);
++        Assert.assertEquals(initial, recovery.takeRestoreSize(resized));
++    }
++}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
 index 1be04c3a799720af62837f8eda5f76fa559ae429..d01da9cc6bef7acfb6507b9462a60fddd7644fa3 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java

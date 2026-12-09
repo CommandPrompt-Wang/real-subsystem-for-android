@@ -42,6 +42,7 @@ private:
     ElaDoubleSpinBox* m_numMaxSize{nullptr};
     ElaToggleSwitch* m_swGpuRendering{nullptr};
     ElaToggleSwitch* m_swPreventSoftKeyboard{nullptr};
+    ElaToggleSwitch* m_swSyncWindowCreation{nullptr};
     ElaDrawerArea* m_drawerDebug{nullptr};
     ElaDrawerArea* m_drawerWindowMemory{nullptr};
     ElaToggleSwitch* m_swFramePerformanceLog{nullptr};

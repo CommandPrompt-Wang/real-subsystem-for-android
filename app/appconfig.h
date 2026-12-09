@@ -25,6 +25,10 @@ inline int maxSize = 0;
 /// 启动投屏时保持设备物理屏幕熄灭。
 inline bool keepPhysScreenOff = false;
 
+/// 应用自己新建窗口（微信小程序、Edge 新窗口）时，自动补一路投屏窗口。
+/// 关闭后新窗口留在原窗口里显示。
+inline bool syncWindowCreation = true;
+
 /// 使用 UHID 硬件键盘，阻止 Android 弹出软键盘。
 inline bool preventSoftKeyboard = true;
 inline bool forwardLocalIme = true;
@@ -65,6 +69,8 @@ inline bool pcStorageReadOnly = false;
 inline bool pcSmb21ReadOnly = false;
 inline QString pcSmbAuthMode = QStringLiteral("random");
 inline bool pcStorageAutoMount = true;
+enum class PcDiskCleanup { Off, EmptyDirectories, All };
+inline PcDiskCleanup pcDiskCleanup = PcDiskCleanup::Off;
 
 /// 调试选项：以只读方式挂载手机文件系统。
 inline bool filesystemReadOnly = false;

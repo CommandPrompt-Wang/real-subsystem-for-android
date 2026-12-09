@@ -3,6 +3,7 @@
 
 #include <QFont>
 #include <QFontInfo>
+#include <QDialog>
 #include <QTimer>
 #include <QToolButton>
 #include "elateachingtip.h"
@@ -23,6 +24,8 @@
 #include <QUuid>
 
 #include "ElaLineEdit.h"
+#include "ElaCheckBox.h"
+#include "ElaContentDialog.h"
 #include "ElaPushButton.h"
 #include "ElaRadioButton.h"
 #include "ElaText.h"
@@ -56,6 +59,35 @@
 namespace {
 
 constexpr quint16 kPcStorageSmbPort = 1445;
+
+bool confirmDiskCleanup(QWidget* parent, bool& emptyOnly)
+{
+    ElaContentDialog dialog(parent);
+    auto* body = new QWidget(&dialog);
+    auto* layout = new QVBoxLayout(body);
+    layout->setContentsMargins(20, 24, 20, 14);
+    layout->addWidget(new ElaText(QStringLiteral("数据丢失风险"), UiStyle::FontDialogTitle, body));
+    layout->addSpacing(10);
+    auto* message = new ElaText(QStringLiteral(
+        "卸载虚拟磁盘后，部分应用可能会因为权限放开而在 /storage/{id}/Android 创建文件夹。\n"
+        "一般来说不会出现保存文件的情况，但是目前没有绝对的保证。\n"
+        "开启后，每次挂载时会直接删除目录重建。取消勾选将删除其中的文件和文件夹。\n"
+        "勾选下面的复选框以在删除前检查确实全为空目录，否则放弃挂载并警告。"),
+        UiStyle::FontItemTitle, body);
+    message->setWordWrap(false);
+    layout->addWidget(message);
+    auto* check = new ElaCheckBox(body);
+    check->setText(QStringLiteral("清理前检查空目录（可能减慢加载速度）"));
+    check->setChecked(true);
+    layout->addWidget(check);
+    dialog.setCentralWidget(body);
+    dialog.setLeftButtonText(QStringLiteral("取消"));
+    dialog.setMiddleButtonText(QString());
+    dialog.setRightButtonText(QStringLiteral("确认"));
+    if (dialog.exec() != QDialog::Accepted) return false;
+    emptyOnly = check->isChecked();
+    return true;
+}
 
 // Segoe 图标字体的码位。
 // Win11 装的是 "Segoe Fluent Icons"，Win10 装的是 "Segoe MDL2 Assets"，
@@ -665,7 +697,7 @@ void HomePage::initPcStorageDrawer()
         if (selectedSerial() != serial || m_pcDisk || m_pcStorageClosing ||
             m_deviceStates.value(serial) != QStringLiteral("device")) return;
         m_pcStorageAttemptedSerial = serial;
-        m_pcDisk = new PcDiskSession(AppConfig::adbPath, serial, {}, false, this, true);
+        m_pcDisk = new PcDiskSession(AppConfig::adbPath, serial, {}, false, this, PcDiskSession::Action::Reset);
         connect(m_pcDisk, &QThread::finished, this, [this] {
             const QString error = m_pcDisk->failure();
             const bool cancelled = m_pcDisk->isInterruptionRequested();
@@ -680,6 +712,47 @@ void HomePage::initPcStorageDrawer()
         m_pcDisk->start();
         updatePcStorageDrawer();
     });
+    m_btPcDiskForceCleanup = new ElaPushButton(QStringLiteral("强制清理残留卷"), body);
+    const auto updateCleanupButtonColor = [this]() {
+        const QColor red = eTheme->getThemeMode() == ElaThemeType::Dark
+            ? QColor(0xFF, 0x99, 0xA4) : QColor(0xC4, 0x2B, 0x1C);
+        Utils::setBtnCustomColor(m_btPcDiskForceCleanup, red);
+    };
+    updateCleanupButtonColor();
+    connect(eTheme, &ElaTheme::themeModeChanged, this,
+            [updateCleanupButtonColor](ElaThemeType::ThemeMode) { updateCleanupButtonColor(); });
+    layout->addWidget(m_btPcDiskForceCleanup);
+    connect(m_btPcDiskForceCleanup, &ElaPushButton::clicked, this, [this] {
+        const QString serial = selectedSerial();
+        if (m_pcDisk || m_pcStorageClosing || !m_pcStorageName.isEmpty()
+            || m_deviceStates.value(serial) != QStringLiteral("device")) return;
+        if (!confirmAction(this, QStringLiteral("强制清理残留卷"),
+                           QStringLiteral("将清理当前设备上属于本程序的残留模拟磁盘卷，不会删除共享文件。\n"
+                                          "请先停止所有模拟磁盘会话。需要 Root 授权。"),
+                           QStringLiteral("清理"))) return;
+        if (selectedSerial() != serial || m_pcDisk || m_pcStorageClosing || !m_pcStorageName.isEmpty()
+            || m_deviceStates.value(serial) != QStringLiteral("device")) return;
+        m_pcStorageAttemptedSerial = serial;
+        m_pcDisk = new PcDiskSession(AppConfig::adbPath, serial, {}, false, this,
+                                     PcDiskSession::Action::ForceCleanup);
+        connect(m_pcDisk, &QThread::finished, this, [this] {
+            const QString error = m_pcDisk->failure();
+            const bool cancelled = m_pcDisk->isInterruptionRequested();
+            m_pcDisk->deleteLater();
+            m_pcDisk = nullptr;
+            updatePcStorageDrawer();
+            if (!error.isEmpty() && !m_pcStorageClosing) {
+                log(LogLevel::Error, QStringLiteral("清理模拟磁盘残留失败：") + error);
+                notifyError(this, QStringLiteral("无法清理残留卷"), error);
+            } else if (!cancelled && error.isEmpty()) {
+                log(QStringLiteral("模拟磁盘残留卷已清理。"));
+                notifySuccess(this, QStringLiteral("残留卷已清理"),
+                              QStringLiteral("可以重新挂载模拟磁盘。"));
+            }
+        });
+        m_pcDisk->start();
+        updatePcStorageDrawer();
+    });
     m_pcStorageDiskMode = AppConfig::pcStorageDefaultDiskMode;
     smb->setChecked(!m_pcStorageDiskMode);
     disk->setChecked(m_pcStorageDiskMode);
@@ -687,6 +760,48 @@ void HomePage::initPcStorageDrawer()
     m_pcStorageStatus->setWordWrap(true);
     m_pcStorageStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(m_pcStorageStatus);
+    m_pcDiskCleanupSection = new QWidget;
+    auto* cleanupLayout = new QVBoxLayout(m_pcDiskCleanupSection);
+    cleanupLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::ListRowMarginV,
+                                      UiStyle::CardMargin, UiStyle::ListRowMarginV);
+    cleanupLayout->setSpacing(UiStyle::DrawerRowSpacing);
+    m_pcDiskCleanup = new ElaCheckBox(QStringLiteral("自动清理挂载点"), m_pcDiskCleanupSection);
+    m_pcDiskCleanup->setTristate(true);
+    const auto cleanupState = [](AppConfig::PcDiskCleanup mode) {
+        return mode == AppConfig::PcDiskCleanup::All ? Qt::Checked
+             : mode == AppConfig::PcDiskCleanup::EmptyDirectories ? Qt::PartiallyChecked : Qt::Unchecked;
+    };
+    m_pcDiskCleanup->setCheckState(cleanupState(AppConfig::pcDiskCleanup));
+    cleanupLayout->addWidget(m_pcDiskCleanup);
+    auto* cleanupDescription = new ElaText(QStringLiteral("半选：仅清理空目录；全选：删除所有内容；未选：关闭。下次挂载时生效。"),
+                                           UiStyle::FontDescription, m_pcDiskCleanupSection);
+    cleanupDescription->setWordWrap(true);
+    cleanupLayout->addWidget(cleanupDescription);
+    const auto onCleanupStateChanged = [this, cleanupState](int) {
+        const auto previous = AppConfig::pcDiskCleanup;
+        if (previous != AppConfig::PcDiskCleanup::Off) {
+            AppConfig::pcDiskCleanup = AppConfig::PcDiskCleanup::Off;
+            const QSignalBlocker blocker(m_pcDiskCleanup);
+            m_pcDiskCleanup->setCheckState(Qt::Unchecked);
+        } else {
+            {
+                const QSignalBlocker blocker(m_pcDiskCleanup);
+                m_pcDiskCleanup->setCheckState(cleanupState(previous));
+            }
+            bool emptyOnly = true;
+            if (!confirmDiskCleanup(this, emptyOnly)) return;
+            AppConfig::pcDiskCleanup = emptyOnly ? AppConfig::PcDiskCleanup::EmptyDirectories
+                                                : AppConfig::PcDiskCleanup::All;
+            const QSignalBlocker blocker(m_pcDiskCleanup);
+            m_pcDiskCleanup->setCheckState(cleanupState(AppConfig::pcDiskCleanup));
+        }
+        AppConfig::save();
+    };
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    connect(m_pcDiskCleanup, &ElaCheckBox::checkStateChanged, this, onCleanupStateChanged);
+#else
+    connect(m_pcDiskCleanup, &ElaCheckBox::stateChanged, this, onCleanupStateChanged);
+#endif
     m_pcSmbLogin = new ElaText(QString(), UiStyle::FontDescription, body);
     m_pcSmbLogin->setTextFormat(Qt::RichText);
     m_pcSmbLogin->setWordWrap(true);
@@ -701,6 +816,7 @@ void HomePage::initPcStorageDrawer()
                                                                         : QStringLiteral("密码"));
     });
     drawer->addDrawer(body);
+    drawer->addDrawer(m_pcDiskCleanupSection);
     const int spacerIndex = ui->layRoot->indexOf(ui->spacerRoot);
     ui->layRoot->insertWidget(spacerIndex >= 0 ? spacerIndex : ui->layRoot->count(), drawer);
 
@@ -918,7 +1034,7 @@ void HomePage::stopPcDiskForNodeChanges()
     }
     m_pcStorageAttemptedSerial.clear();
     if (m_pcDisk) {
-        if (!m_pcDisk->reset && (m_pcDisk->nodes != AppConfig::pcStorageNodes
+        if (m_pcDisk->action == PcDiskSession::Action::Mount && (m_pcDisk->nodes != AppConfig::pcStorageNodes
             || m_pcDisk->writable == AppConfig::pcStorageReadOnly)) {
             m_pcDisk->requestInterruption();
             updatePcStorageDrawer();
@@ -961,7 +1077,8 @@ void HomePage::mountPcDirectory(bool automatic)
         return;
     m_pcStorageAttemptedSerial = serial;
     m_pcDisk = new PcDiskSession(AppConfig::adbPath, serial, AppConfig::pcStorageNodes,
-                                 !AppConfig::pcStorageReadOnly, this);
+                                 !AppConfig::pcStorageReadOnly, this, PcDiskSession::Action::Mount,
+                                 AppConfig::pcDiskCleanup);
     connect(m_pcDisk, &PcDiskSession::mounted, this, [this](const QString& uuid) {
         if (m_pcDisk->isInterruptionRequested()) return;
         m_pcDiskUuid = uuid;
@@ -1004,6 +1121,9 @@ void HomePage::updatePcStorageDrawer()
     const bool online = m_deviceStates.value(serial) == QStringLiteral("device");
     m_btPcDiskReset->setVisible(disk);
     m_btPcDiskReset->setEnabled(disk && online && !m_pcDisk && !m_pcStorageClosing && m_pcStorageName.isEmpty());
+    m_btPcDiskForceCleanup->setVisible(disk);
+    m_btPcDiskForceCleanup->setEnabled(disk && online && !m_pcDisk && !m_pcStorageClosing && m_pcStorageName.isEmpty());
+    m_pcDiskCleanupSection->setVisible(disk);
     m_pcSmbLogin->setVisible(!disk && m_pcStoragePort);
     const quint16 displayPort = m_pcStoragePort ? m_pcStoragePort : kPcStorageSmbPort;
     m_pcStorageSmbDescription->setText(
@@ -1013,11 +1133,13 @@ void HomePage::updatePcStorageDrawer()
     if (disk) {
         const bool stopping = m_pcDisk && m_pcDisk->isInterruptionRequested();
         m_btPcStorage->setEnabled(!m_pcStorageClosing && m_pcStorageName.isEmpty() && !stopping &&
-                                  (!m_pcDisk || !m_pcDisk->reset) && (online || m_pcDisk));
-        m_btPcStorage->setText(m_pcDisk && m_pcDisk->reset ? QStringLiteral("正在重置…")
+                                  (!m_pcDisk || m_pcDisk->action == PcDiskSession::Action::Mount) && (online || m_pcDisk));
+        m_btPcStorage->setText(m_pcDisk && m_pcDisk->action == PcDiskSession::Action::ForceCleanup ? QStringLiteral("正在清理…")
+                               : m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Reset ? QStringLiteral("正在重置…")
                                : stopping ? QStringLiteral("正在卸载…") : m_pcDiskMounted ? QStringLiteral("卸载")
                                : m_pcDisk ? QStringLiteral("取消") : QStringLiteral("挂载"));
-        m_pcStorageStatus->setText(m_pcDisk && m_pcDisk->reset ? QStringLiteral("正在重置模拟磁盘标识，请允许 Root 请求。")
+        m_pcStorageStatus->setText(m_pcDisk && m_pcDisk->action == PcDiskSession::Action::ForceCleanup ? QStringLiteral("正在清理残留卷，请允许 Root 请求。")
+                                : m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Reset ? QStringLiteral("正在重置模拟磁盘标识，请允许 Root 请求。")
                                 : m_pcDiskMounted ? QStringLiteral("Windows · %1 · %2 个节点\n卷标识：%3").arg(m_pcDisk->writable ? QStringLiteral("读写") : QStringLiteral("只读")).arg(m_pcDisk->nodes.size()).arg(m_pcDiskUuid)
                                 : m_pcDisk ? QStringLiteral("等待系统挂载，请解锁手机并允许 Root 请求。")
                                            : QStringLiteral("在设置中配置节点后，可在手机的 Windows 卷中访问。"));

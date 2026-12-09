@@ -291,6 +291,159 @@ int main(int argc, char **argv)
     check(Utils::adbFailureHint(QStringLiteral("error: no such device '1.2.3.4:1'")).isEmpty(),
           QStringLiteral("无关错误不给建议"));
 
+    // ---- 虚拟屏上的根任务快照 ----
+    //
+    // 实测样本（Xiaomi / Android 16）：Edge「将选项卡移动到新的窗口」会在**同一块**
+    // 虚拟屏上再建一条同包根任务，旧的那条转成 visible=false。窗口同步就是靠
+    // 两份快照的差集发现"多出来一个窗口"，所以这里的解析必须一条不漏。
+    {
+        const QString sample = QStringLiteral(
+            "RootTask id=1911 bounds=[0,0][1280,1280] displayId=48 userId=0\n"
+            " configuration={1.0 460mcc [zh_CN] winConfig={ mActivityType=standard } s.1}\n"
+            "  taskId=1911: com.microsoft.emmx/org.chromium.chrome.browser.ChromeTabbedActivity"
+            " bounds=[0,0][1280,1280] userId=0 visible=true topActivity=ComponentInfo{x}\n"
+            "\n"
+            "RootTask id=1910 bounds=[0,0][1280,1280] displayId=48 userId=0\n"
+            " configuration={1.0 460mcc [zh_CN] winConfig={ mActivityType=standard } s.1}\n"
+            "  taskId=1910: com.microsoft.emmx/com.microsoft.ruby.Main"
+            " bounds=[0,0][1280,1280] userId=0 visible=false topActivity=ComponentInfo{y}\n"
+            "\n"
+            "RootTask id=1 bounds=[0,0][1280,2772] displayId=0 userId=0\n"
+            " configuration={1.0 460mcc [zh_CN] winConfig={ mActivityType=home } s.1}\n"
+            "  taskId=2: com.miui.home/com.miui.home.launcher.Launcher"
+            " bounds=[0,0][1280,2772] userId=0 visible=true\n"
+            "\n"
+            "RootTask id=3 bounds=[0,0][1280,2772] displayId=0 userId=0\n"
+            " configuration={1.0 460mcc [zh_CN] winConfig={ mActivityType=undefined } s.1}\n"
+            "  taskId=4: unknown bounds=[0,0][1280,2772] userId=0 visible=false\n");
+
+        const QList<DisplayTask> virtualDisplay = Utils::parseDisplayTasks(sample, 48);
+        check(virtualDisplay.size() == 2, QStringLiteral("虚拟屏上解析出 2 条同包根任务"));
+        check(virtualDisplay.value(0).id == 1911 && virtualDisplay.value(1).id == 1910,
+              QStringLiteral("顺序与输出一致（自上而下），id 不串号"));
+        check(virtualDisplay.value(0).visible && !virtualDisplay.value(1).visible,
+              QStringLiteral("visible 逐条记录（新窗口可见、旧窗口不可见）"));
+        check(virtualDisplay.value(0).package == QStringLiteral("com.microsoft.emmx")
+                  && virtualDisplay.value(1).package == QStringLiteral("com.microsoft.emmx"),
+              QStringLiteral("包名取自 task 行，不受顶层 Activity 名影响"));
+
+        const QList<DisplayTask> mainDisplay = Utils::parseDisplayTasks(sample, 0);
+        check(mainDisplay.isEmpty(),
+              QStringLiteral("桌面任务与 unknown 占位任务都被跳过"));
+
+        check(Utils::parseDisplayTasks(sample, 99).isEmpty(),
+              QStringLiteral("不存在的 display 返回空列表"));
+
+        // 一条根任务底下多个 task（分屏/文档模式）：搬移以根任务为单位，只产出 1 条。
+        const QString split = QStringLiteral(
+            "RootTask id=77 bounds=[0,0][1280,1280] displayId=5 userId=0\n"
+            " configuration={1.0 460mcc winConfig={ mActivityType=standard }}\n"
+            "  taskId=77: com.example.a/A bounds=[0,0][1280,640] userId=0 visible=false\n"
+            "  taskId=78: com.example.a/B bounds=[0,640][1280,1280] userId=0 visible=true\n");
+        const QList<DisplayTask> merged = Utils::parseDisplayTasks(split, 5);
+        check(merged.size() == 1 && merged.value(0).id == 77 && merged.value(0).visible,
+              QStringLiteral("同根任务的多个 task 合并为一条，visible 取或"));
+        check(merged.value(0).visibilityKnown,
+              QStringLiteral("同根任务有可见子任务时可见性明确"));
+
+        const QString uncertain = QStringLiteral(
+            "RootTask id=80 displayId=5\n"
+            "  taskId=80: com.example.a/A visible=false\n"
+            "  taskId=81: com.example.a/B\n");
+        const QList<DisplayTask> uncertainTasks = Utils::parseDisplayTasks(uncertain, 5);
+        check(uncertainTasks.size() == 1 && !uncertainTasks.first().visibilityKnown,
+              QStringLiteral("子任务可见性缺失时不能认作隐藏"));
+        const QList<DisplayTask> partlyVisible =
+            Utils::parseDisplayTasks(uncertain + QStringLiteral(
+                "  taskId=82: com.example.a/C visible=true\n"), 5);
+        check(partlyVisible.size() == 1 && partlyVisible.first().visibilityKnown
+                  && partlyVisible.first().visible,
+              QStringLiteral("子任务可见性部分缺失但另有可见子任务时仍可判断"));
+
+        bool valid = false;
+        const QList<DisplayTask> emptyDisplay = Utils::parseDisplayTasks(sample, 99, &valid);
+        check(valid && emptyDisplay.isEmpty(), QStringLiteral("可识别的空屏快照有效"));
+        Utils::parseDisplayTasks(QStringLiteral("error: device offline"), 5, &valid);
+        check(!valid, QStringLiteral("错误输出不能当作空任务快照"));
+        Utils::parseDisplayTasks(split + QStringLiteral("RootTask id=bad displayId=5\n"), 5, &valid);
+        check(!valid, QStringLiteral("不完整的根任务输出不能当作有效快照"));
+        const QString mixed = split
+            + QStringLiteral("  taskId=79: com.example.other/C visible=true\n");
+        const QList<DisplayTask> mixedTasks = Utils::parseDisplayTasks(mixed, 5, &valid);
+        check(valid && mixedTasks.size() == 1 && mixedTasks.first().package.isEmpty(),
+              QStringLiteral("跨包根任务不能归属于第一个包"));
+
+        DisplayTaskSnapshot snapshot;
+        const DisplayTaskChanges first = snapshot.update(QSet<int>{10, 11});
+        check(first.baseline && first.added.isEmpty() && first.removed.isEmpty(),
+              QStringLiteral("首次快照只建立基线"));
+        const DisplayTaskChanges replacement = snapshot.update(QSet<int>{11, 12});
+        check(!replacement.baseline && replacement.added == QSet<int>{12}
+                  && replacement.removed == QSet<int>{10},
+              QStringLiteral("数量不变时仍可检测任务替换"));
+        const DisplayTaskChanges cleared = snapshot.update({});
+        check(cleared.added.isEmpty() && cleared.removed == QSet<int>{11, 12},
+              QStringLiteral("有效空快照记录任务消失"));
+
+        DisplayTaskSnapshot visibilitySnapshot;
+        const DisplayTaskChanges visibleBaseline =
+            visibilitySnapshot.update(QSet<int>{10, 11}, {{10, true}, {11, false}});
+        check(visibleBaseline.baseline && visibleBaseline.becameVisible.isEmpty()
+                 && visibleBaseline.becameHidden.isEmpty(),
+              QStringLiteral("初始可见状态只建立基线"));
+        const DisplayTaskChanges switched =
+            visibilitySnapshot.update(QSet<int>{10, 11, 12}, {{10, false}, {11, true}, {12, true}});
+        check(switched.becameHidden == QSet<int>{10} && switched.becameVisible == QSet<int>{11}
+                 && switched.added == QSet<int>{12},
+              QStringLiteral("已有任务可见性切换与新增任务分别记录"));
+        visibilitySnapshot.update(QSet<int>{10, 11}, {{10, false}});
+        const DisplayTaskChanges restored =
+            visibilitySnapshot.update(QSet<int>{10, 11}, {{10, false}, {11, false}});
+        check(restored.becameHidden.isEmpty() && restored.becameVisible.isEmpty(),
+              QStringLiteral("可见性缺失后恢复不会推测期间状态"));
+
+        DisplayTaskSnapshot wechat;
+        wechat.update(QSet<int>{21}, {{21, true}});
+        const DisplayTaskChanges opened = wechat.update(QSet<int>{21, 22}, {{21, false}, {22, true}});
+        check(windowCandidates(opened, wechat)
+                  == QList<WindowCandidate>{{22, WindowCandidate::Kind::Created}},
+              QStringLiteral("新增非自有任务是新建候选"));
+        const DisplayTaskChanges back = wechat.update(QSet<int>{21, 22}, {{21, true}, {22, false}});
+        check(windowCandidates(back, wechat).isEmpty(),
+              QStringLiteral("自有任务重新可见不是候选"));
+        const DisplayTaskChanges reopened =
+            wechat.update(QSet<int>{21, 22}, {{21, false}, {22, true}});
+        check(windowCandidates(reopened, wechat)
+                  == QList<WindowCandidate>{{22, WindowCandidate::Kind::Reactivated}},
+              QStringLiteral("复用的隐藏任务重新可见是重新激活候选"));
+        check(windowCandidates(reopened, wechat, QSet<int>{22}).isEmpty(),
+              QStringLiteral("已认领任务不再报告"));
+
+        DisplayTaskSnapshot moveOut;
+        moveOut.update(QSet<int>{30}, {{30, true}});
+        const DisplayTaskChanges handover = moveOut.update(QSet<int>{31}, {{31, true}});
+        check(windowCandidates(handover, moveOut).isEmpty(),
+              QStringLiteral("自有任务被替换时归属转移，不算新窗口"));
+        check(windowCandidates(first, snapshot).isEmpty(), QStringLiteral("基线没有候选"));
+    }
+
+    {
+        const QList<DisplayTask> tasks{{41, QStringLiteral("com.example"), true, true},
+                                       {42, QStringLiteral("com.example"), false, true},
+                                       {43, QStringLiteral("com.example"), false, false}};
+        check(canMoveDisplayTask(tasks, 41, QStringLiteral("com.example"), true),
+              QStringLiteral("来源屏可见任务可以搬移"));
+        check(!canMoveDisplayTask(tasks, 42, QStringLiteral("com.example"), true),
+              QStringLiteral("自动补窗不搬移已隐藏的任务"));
+        check(canMoveDisplayTask(tasks, 42, QStringLiteral("com.example"), false),
+              QStringLiteral("手动搬移可使用来源屏的隐藏任务"));
+        check(canMoveDisplayTask(tasks, 43, QStringLiteral("com.example"), true),
+              QStringLiteral("可见性未知时保留候选"));
+        check(!canMoveDisplayTask(tasks, 41, QStringLiteral("other.package"), true)
+                  && !canMoveDisplayTask(tasks, 44, QStringLiteral("com.example"), true),
+              QStringLiteral("任务或包名不匹配时取消搬移"));
+    }
+
     {
         const QString savedAdb = AppConfig::adbPath;
         AppConfig::adbPath = QCoreApplication::applicationFilePath();

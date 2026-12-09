@@ -492,6 +492,8 @@ QString serializeSettings()
     out << QStringLiteral("screen:");
     out << QStringLiteral("  # 启动投屏时保持设备物理屏幕熄灭");
     out << QStringLiteral("  keepPhysScreenOff: ") + boolText(AppConfig::keepPhysScreenOff);
+    out << QStringLiteral("  # 应用自己新建窗口时补一路投屏窗口");
+    out << QStringLiteral("  syncWindowCreation: ") + boolText(AppConfig::syncWindowCreation);
     out << QString();
     out << QStringLiteral("keyboard:");
     out << QStringLiteral("  # 把键盘输入标记为 UHID 硬件键盘，Android 不再弹软键盘");
@@ -531,6 +533,10 @@ QString serializeSettings()
     out << QStringLiteral("  pcSmbAuthMode: ") + AppConfig::pcSmbAuthMode;
     out << QStringLiteral("  pcReadOnly: ") + boolText(AppConfig::pcStorageReadOnly);
     out << QStringLiteral("  pcAutoMount: ") + boolText(AppConfig::pcStorageAutoMount);
+    out << QStringLiteral("  # 模拟磁盘挂载点自动清理：off / empty / all（all 会删除文件）");
+    out << QStringLiteral("  pcDiskCleanup: ") + (AppConfig::pcDiskCleanup == AppConfig::PcDiskCleanup::All
+        ? QStringLiteral("all") : AppConfig::pcDiskCleanup == AppConfig::PcDiskCleanup::EmptyDirectories
+        ? QStringLiteral("empty") : QStringLiteral("off"));
     QString nodes = QString::fromUtf8(QJsonDocument(AppConfig::pcStorageNodes).toJson(QJsonDocument::Compact));
     out << QStringLiteral("  pcNodes: '") + nodes.replace("'", "''") + "'";
     out << QString();
@@ -554,6 +560,7 @@ void applyDefaults()
     AppConfig::maxFps = 30.0;
     AppConfig::maxSize = 0;
     AppConfig::keepPhysScreenOff = false;
+    AppConfig::syncWindowCreation = true;
     AppConfig::preventSoftKeyboard = true;
     AppConfig::forwardLocalIme = true;
     AppConfig::framePerformanceLog = false;
@@ -571,6 +578,7 @@ void applyDefaults()
     AppConfig::pcSmb21ReadOnly = false;
     AppConfig::pcSmbAuthMode = QStringLiteral("random");
     AppConfig::pcStorageAutoMount = true;
+    AppConfig::pcDiskCleanup = AppConfig::PcDiskCleanup::Off;
     AppConfig::filesystemPath = QStringLiteral("/sdcard");
     AppConfig::filesystemRoot = false;
     AppConfig::filesystemReadOnly = false;
@@ -598,6 +606,8 @@ void applyValues(const QHash<QString, QString>& values)
         intValue(values, QStringLiteral("video/maxSize"), 0);
     AppConfig::keepPhysScreenOff =
         boolValue(values, QStringLiteral("screen/keepPhysScreenOff"), false);
+    AppConfig::syncWindowCreation =
+        boolValue(values, QStringLiteral("screen/syncWindowCreation"), true);
     AppConfig::preventSoftKeyboard =
         boolValue(values, QStringLiteral("keyboard/preventSoftKeyboard"), true);
     AppConfig::forwardLocalIme = boolValue(values, QStringLiteral("keyboard/forwardLocalIme"), true);
@@ -631,6 +641,9 @@ void applyValues(const QHash<QString, QString>& values)
     AppConfig::pcSmb21ReadOnly = boolValue(values, QStringLiteral("filesystem/pcSmb21ReadOnly"), false);
     AppConfig::pcStorageReadOnly = boolValue(values, QStringLiteral("filesystem/pcReadOnly"), false);
     AppConfig::pcStorageAutoMount = boolValue(values, QStringLiteral("filesystem/pcAutoMount"), true);
+    const QString diskCleanup = values.value(QStringLiteral("filesystem/pcDiskCleanup"));
+    if (diskCleanup == QStringLiteral("empty")) AppConfig::pcDiskCleanup = AppConfig::PcDiskCleanup::EmptyDirectories;
+    else if (diskCleanup == QStringLiteral("all")) AppConfig::pcDiskCleanup = AppConfig::PcDiskCleanup::All;
     AppConfig::pcStorageNodes = QJsonDocument::fromJson(values.value(QStringLiteral("filesystem/pcNodes")).toUtf8()).object();
     AppConfig::appSortKey =
         sortKeyValue(values, QStringLiteral("apps/sortBy"), AppConfig::AppSortKey::Name);

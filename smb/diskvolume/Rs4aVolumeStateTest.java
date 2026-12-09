@@ -1,10 +1,182 @@
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 
 public final class Rs4aVolumeStateTest {
+    private static void checkRecovery(File directory) throws Exception {
+        boolean isolated = false;
+        for (String line : Files.readAllLines(new File("/proc/self/mountinfo").toPath(), StandardCharsets.UTF_8)) {
+            if (line.contains(" /storage ") && line.contains(" - tmpfs rs4a-test-isolated-storage ")) isolated = true;
+        }
+        if (!isolated) throw new AssertionError("Test requires isolated storage");
+        try (Rs4aVolumeState state = new Rs4aVolumeState(directory)) {
+            try {
+                state.forceRecover();
+                throw new AssertionError("Cleanup accepted a missing UUID");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("No simulated disk UUID")) throw expected;
+            }
+            String uuid = state.uuid();
+            File mount = new File("/storage", uuid);
+            File android = new File(mount, "Android");
+            if (!mount.mkdir() || !android.mkdir()) throw new AssertionError("Cannot create stale volume");
+            File data = new File(android, "file");
+            Files.write(data.toPath(), "preserve".getBytes(StandardCharsets.US_ASCII));
+            state.markActive(uuid);
+            try {
+                state.recover(uuid);
+                throw new AssertionError("Nonempty stale volume was accepted");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("Cannot remove stale volume")) throw expected;
+            }
+            try {
+                state.cleanMount(true);
+                throw new AssertionError("Empty-only cleanup accepted a file");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("contains files")) throw expected;
+            }
+            if (!"preserve".equals(new String(Files.readAllBytes(data.toPath()), StandardCharsets.US_ASCII)))
+                throw new AssertionError("Safe cleanup changed data");
+            Files.delete(data.toPath());
+            state.cleanMount(true);
+            if (mount.exists()) throw new AssertionError("Empty stale volume was not removed");
+            Rs4aVolume.ensureGuard(mount, uuid);
+            state.markActive(uuid);
+            state.cleanMount(true);
+            state.recover(uuid);
+            if (!Rs4aVolume.isGuardMount(mount.getPath(), uuid)) throw new AssertionError("Guard was not retained");
+            if (new ProcessBuilder("umount", mount.getPath()).start().waitFor() != 0 || !mount.delete())
+                throw new AssertionError("Cannot remove test guard");
+            if (!mount.mkdir() || !android.mkdir()) throw new AssertionError("Cannot create forced cleanup test");
+            Files.write(data.toPath(), "delete".getBytes(StandardCharsets.US_ASCII));
+            state.markActive(uuid);
+            state.cleanMount(false);
+            if (mount.exists()) throw new AssertionError("Forced cleanup did not remove the tree");
+            if (!mount.mkdir() || !android.mkdir()) throw new AssertionError("Cannot create recovery test");
+            Files.write(data.toPath(), "preserve".getBytes(StandardCharsets.US_ASCII));
+            state.markActive(uuid);
+            try {
+                state.forceRecover();
+                throw new AssertionError("Force recovery deleted a nonempty directory");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("Cannot remove stale volume")) throw expected;
+            }
+            if (!"preserve".equals(new String(Files.readAllBytes(data.toPath()), StandardCharsets.US_ASCII)))
+                throw new AssertionError("Force recovery changed data");
+            Files.delete(data.toPath());
+            Files.delete(android.toPath());
+            state.forceRecover();
+            if (mount.exists()) throw new AssertionError("Force recovery did not remove empty stale directory");
+        }
+    }
+
+    private static void checkCleanup(File directory) throws Exception {
+        File mount = new File(directory, "cleanup-test");
+        File sub = new File(mount, "sub");
+        File empty = new File(sub, "empty");
+        if (!mount.mkdir() || !sub.mkdir() || !empty.mkdir()) throw new AssertionError("Cannot create cleanup test");
+        File data = new File(sub, "data");
+        Files.write(data.toPath(), "preserve".getBytes(StandardCharsets.US_ASCII));
+        File outside = new File(directory, "outside-test");
+        Files.write(outside.toPath(), "outside".getBytes(StandardCharsets.US_ASCII));
+        Files.createSymbolicLink(new File(mount, "link").toPath(), outside.toPath());
+        long[] counts = Rs4aVolumeState.inspectOrClean(mount, true, true);
+        if (counts[0] != 2 || counts[1] != 2 || !data.exists() || !empty.isDirectory())
+            throw new AssertionError("Safe cleanup did not preserve a nonempty tree");
+        Rs4aVolumeState.inspectOrClean(mount, true, false);
+        if (mount.exists() || !"outside".equals(new String(Files.readAllBytes(outside.toPath()), StandardCharsets.US_ASCII)))
+            throw new AssertionError("Forced cleanup followed a symbolic link");
+        Files.delete(outside.toPath());
+        if (!mount.mkdir() || !sub.mkdir()) throw new AssertionError("Cannot create empty cleanup test");
+        counts = Rs4aVolumeState.inspectOrClean(mount, true, true);
+        if (counts[0] != 1 || counts[1] != 0 || mount.exists())
+            throw new AssertionError("Empty directory cleanup failed");
+        if (!mount.mkdir() || !sub.mkdir()) throw new AssertionError("Cannot create mount cleanup test");
+        if (new ProcessBuilder("mount", "-t", "tmpfs", "rs4a-test-nested", sub.getPath()).start().waitFor() != 0)
+            throw new AssertionError("Cannot create nested test mount");
+        try {
+            try {
+                Rs4aVolumeState.inspectOrClean(mount, true, false);
+                throw new AssertionError("Nested mount was accepted");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("filesystem mount")) throw expected;
+            }
+        } finally {
+            if (new ProcessBuilder("umount", sub.getPath()).start().waitFor() != 0)
+                throw new AssertionError("Cannot unmount nested test mount");
+            Files.delete(sub.toPath());
+            Files.delete(mount.toPath());
+        }
+    }
+
+    private static void checkGuard(File directory) throws Exception {
+        String uuid = "00000000-0000-0000-0000-000000000001";
+        File mount = new File(directory, "guard-test");
+        Rs4aVolume.ensureGuard(mount, uuid);
+        try {
+            if (!Rs4aVolume.isGuardMount(mount.getPath(), uuid))
+                throw new AssertionError("Guard was not recognized");
+            Rs4aVolume.verifyCleanupMount(mount, uuid);
+            if (new ProcessBuilder("mkdir", new File(mount, "blocked").getPath()).start().waitFor() == 0)
+                throw new AssertionError("Guard allowed a write");
+            Rs4aVolume.ensureGuard(mount, uuid);
+            if (new ProcessBuilder("mount", "-t", "tmpfs", "-o", "rw,mode=700",
+                    "rs4a-test-overlay", mount.getPath()).start().waitFor() != 0)
+                throw new AssertionError("Cannot mount test overlay");
+            try {
+                if (!Rs4aVolume.isMountedAt(mount.getPath()) || Rs4aVolume.isGuardMount(mount.getPath(), uuid))
+                    throw new AssertionError("Covered guard was treated as the top mount");
+                try {
+                    Rs4aVolume.ensureGuard(mount, uuid);
+                    throw new AssertionError("Unknown overlay was accepted");
+                } catch (java.io.IOException expected) {
+                    if (!expected.getMessage().contains("already in use")) throw expected;
+                }
+                try {
+                    Rs4aVolume.verifyCleanupMount(mount, uuid);
+                    throw new AssertionError("Unknown overlay was accepted during cleanup");
+                } catch (java.io.IOException expected) {
+                    if (!expected.getMessage().contains("unknown filesystem")) throw expected;
+                }
+            } finally {
+                if (new ProcessBuilder("umount", mount.getPath()).start().waitFor() != 0)
+                    throw new AssertionError("Cannot unmount test overlay");
+            }
+            if (!Rs4aVolume.isGuardMount(mount.getPath(), uuid)
+                    || new ProcessBuilder("mkdir", new File(mount, "blocked").getPath()).start().waitFor() == 0)
+                throw new AssertionError("Guard did not protect the path after unmount");
+        } finally {
+            if (new ProcessBuilder("umount", mount.getPath()).start().waitFor() != 0)
+                throw new AssertionError("Cannot unmount test guard");
+            if (!mount.delete()) throw new AssertionError("Cannot remove test directory");
+        }
+        File occupied = new File(directory, "occupied-test");
+        if (!occupied.mkdir()) throw new AssertionError("Cannot create occupied test directory");
+        File data = new File(occupied, "data");
+        Files.write(data.toPath(), "preserve".getBytes(StandardCharsets.US_ASCII));
+        try {
+            try {
+                Rs4aVolume.ensureGuard(occupied, uuid);
+                throw new AssertionError("Occupied path was accepted");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("already in use")) throw expected;
+            }
+            if (!"preserve".equals(new String(Files.readAllBytes(data.toPath()), StandardCharsets.US_ASCII)))
+                throw new AssertionError("Existing data was changed");
+        } finally {
+            Files.delete(data.toPath());
+            Files.delete(occupied.toPath());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         File directory = new File(args[0]);
+        if (args.length == 2 && args[1].equals("recovery")) {
+            checkRecovery(directory);
+            System.out.println("RECOVERY PASS");
+            return;
+        }
         if (args.length == 2) {
             try (Rs4aVolumeState ignored = new Rs4aVolumeState(directory)) {
                 throw new AssertionError("Concurrent session acquired the lock");
@@ -14,8 +186,23 @@ public final class Rs4aVolumeStateTest {
             return;
         }
         String first;
+        String testUuid = "00000000-0000-0000-0000-000000000001";
+        if (!"stub:1".equals(Rs4aVolume.findStubVolume(
+                Arrays.asList("stub:1 mounted " + testUuid), testUuid, "stub:1")))
+            throw new AssertionError("Recorded stub not found");
+        try {
+            Rs4aVolume.findStubVolume(Arrays.asList("stub:1 mounted " + testUuid,
+                    "stub:2 mounted " + testUuid), testUuid, "stub:1");
+            throw new AssertionError("Duplicate stub volumes were accepted");
+        } catch (java.io.IOException expected) {
+            if (!expected.getMessage().contains("Multiple stub volumes")) throw expected;
+        }
         System.out.println("Checking UUID and lock");
         try (Rs4aVolumeState state = new Rs4aVolumeState(directory)) {
+            System.out.println("Checking write guard");
+            checkGuard(directory);
+            System.out.println("Checking mount cleanup");
+            checkCleanup(directory);
             System.out.println("Lock acquired");
             first = state.uuid();
             System.out.println("UUID created");

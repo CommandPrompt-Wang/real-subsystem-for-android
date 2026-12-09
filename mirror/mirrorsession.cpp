@@ -154,21 +154,12 @@ MirrorSession::MirrorSession(QObject* parent)
         {
             return;
         }
-        // 编码器要求 16 对齐；不对齐的尺寸会直接 CodecException，触发 server 的
-        // 降级重试把画面截断。这里先把窗口请求对齐，并夹到编码器上限内。
-        QSize target = m_pendingResize;
-        const QSize codecMax = SessionBus::instance()->codecMaxSize(m_conn->serial());
-        if (codecMax.isValid())
+        if (!m_conn->resizeVirtualDisplay(m_pendingResize.width(), m_pendingResize.height()))
         {
-            target = target.boundedTo(codecMax);
+            emit logMessage(QStringLiteral("同步虚拟屏尺寸失败：%1x%2")
+                                .arg(m_pendingResize.width())
+                                .arg(m_pendingResize.height()));
         }
-        target.setWidth(target.width() / 16 * 16);
-        target.setHeight(target.height() / 16 * 16);
-        if (target.width() < 16 || target.height() < 16)
-        {
-            return;
-        }
-        m_conn->resizeVirtualDisplay(target.width(), target.height());
     });
 
     m_decodeThread = new QThread(this);
@@ -231,6 +222,8 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
 
     connect(m_conn, &ScrcpyConnection::streamInfoChanged, this,
             &MirrorSession::onStreamInfoChanged);
+    connect(m_conn, &ScrcpyConnection::sessionReady, this,
+            [this](const QString&, quint32, const QSize&) { emit videoSessionReady(); });
     connect(m_conn, &ScrcpyConnection::frameArrived, this, &MirrorSession::onFrameArrived);
     connect(m_conn, &ScrcpyConnection::socketGapMs,
             this, [this](qint64 ms) {
@@ -289,21 +282,6 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
                 // START_APP 可能在新虚拟屏建立前就收到控制通道就绪信号。
                 // 等 display id 到达后重试，避免被服务端忽略而窗口一直是空/桌面。
                 applyStartApp();
-                if (!m_startAppRetryPending)
-                {
-                    m_startAppRetryPending = true;
-                    QTimer::singleShot(750, this, [this]() {
-                        m_startAppRetryPending = false;
-                        if (m_stopping || m_startAppPackage.isEmpty() || !m_conn)
-                        {
-                            return;
-                        }
-                        // 第一次写成功也可能早于虚拟屏 Activity 完成初始化；
-                        // 清掉成功标志再发一次，确保应用确实进入这块新屏。
-                        m_startAppSent = false;
-                        applyStartApp();
-                    });
-                }
             });
     // START_APP 必须等控制通道就绪才能发；它比 session 包来得晚，所以两处都要试。
     connect(m_conn, &ScrcpyConnection::controlChannelChanged, this,
@@ -356,6 +334,15 @@ void MirrorSession::setWindowTitleText(const QString& title)
     if (m_window)
     {
         m_window->setWindowTitle(title);
+    }
+}
+
+void MirrorSession::setWindowIcon(const QIcon& icon)
+{
+    m_windowIcon = icon;
+    if (m_window)
+    {
+        m_window->setWindowIcon(icon);
     }
 }
 
@@ -413,6 +400,15 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
 
     m_window = new MirrorWindow(nullptr, AppConfig::gpuRendering);
     ++s_openWindowCount;
+    if (!m_taskbarAppPackage.isEmpty())
+    {
+        const QString error = m_window->setTaskbarAppPackage(m_taskbarAppPackage);
+        if (!error.isEmpty()) emit logMessage(error);
+    }
+    if (!m_windowIcon.isNull())
+    {
+        m_window->setWindowIcon(m_windowIcon);
+    }
     if (m_windowTitle.isEmpty())
     {
         m_windowTitle = QStringLiteral("桌面");
@@ -456,6 +452,21 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
     bindWindow();
     m_window->show();
 
+    if (m_params.flexDisplay && m_params.newDisplay.contains(QLatin1Char('x')))
+    {
+        const QSize initialSize = m_window->physicalContentSize();
+        if (initialSize.width() > 0 && initialSize.height() > 0)
+        {
+            const int slash = m_params.newDisplay.indexOf(QLatin1Char('/'));
+            const QString density = slash >= 0 ? m_params.newDisplay.mid(slash) : QString();
+            m_params.newDisplay = QStringLiteral("%1x%2%3")
+                                      .arg(initialSize.width())
+                                      .arg(initialSize.height())
+                                      .arg(density);
+            emit logMessage(QStringLiteral("虚拟屏初始尺寸：%1").arg(m_params.newDisplay));
+        }
+    }
+
     if (!m_audioWindowOpened)
     {
         m_audioWindowOpened = true;
@@ -470,7 +481,7 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
     // 这条路径自己建连接（少数派：没有可复用的持久连接时才会走到）。
     m_ownsConnection = true;
     bindConnection(new ScrcpyConnection(this));
-    m_conn->start(serial, params);
+    m_conn->start(serial, m_params);
 }
 
 bool MirrorSession::attach(ScrcpyConnection* connection)
@@ -500,6 +511,10 @@ bool MirrorSession::attach(ScrcpyConnection* connection)
 
     m_window = new MirrorWindow(nullptr, AppConfig::gpuRendering);
     ++s_openWindowCount;
+    if (!m_windowIcon.isNull())
+    {
+        m_window->setWindowIcon(m_windowIcon);
+    }
     m_window->setFlexDisplay(!m_params.newDisplay.isEmpty());
     m_window->setWindowTitle(m_windowTitle.isEmpty() ? QStringLiteral("桌面") : m_windowTitle);
     m_window->setStatusText(
@@ -548,6 +563,11 @@ void MirrorSession::onStreamInfoChanged(const SessionInfo& info)
 
 void MirrorSession::setStartApp(const QString& package)
 {
+    if (m_startAppPackage == package)
+    {
+        applyStartApp();
+        return;
+    }
     m_startAppPackage = package;
     m_virtualBackTargetPackage = package;
     m_lifecycleTargetSent = false;
@@ -609,6 +629,17 @@ void MirrorSession::onVirtualDisplayEnded(int displayId, quint8 reason)
             "D_ACTIVITY_EVENT: 收到生命周期结束 display=%1 reason=%2")
             .arg(displayId)
             .arg(reason));
+    }
+    if (reason == 0)
+    {
+        QTimer::singleShot(1500, this, [this, displayId, detail]() {
+            if (!m_stopping && m_conn && m_conn->virtualDisplayId() == displayId)
+            {
+                emit logMessage(QStringLiteral("%1，关闭投屏窗口").arg(detail));
+                stop();
+            }
+        });
+        return;
     }
     emit logMessage(QStringLiteral("%1，关闭投屏窗口").arg(detail));
     stop();

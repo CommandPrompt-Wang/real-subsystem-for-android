@@ -65,8 +65,8 @@ struct ServerParams
     ///     "WxH/dpi"      尺寸 + 密度
     ///     "/dpi"         只给密度
     ///
-    /// “应用虚拟屏”照抄设备当前生效分辨率（见 Utils::parseWmSize），不省略尺寸、
-    /// 不改写方向；密度按桌面 devicePixelRatio×160 显式传入（例如 1.75×=280dpi）。
+    /// 应用虚拟屏启动前按窗口客户区尺寸调整，密度按桌面 devicePixelRatio×160
+    /// 显式传入（例如 1.75×=280dpi）。
     ///
     /// 同族的还有两个键，暂时都不传（用服务端默认）：
     ///   `vd_destroy_content=`    断开时是否销毁虚拟屏里的应用内容（默认 true，正合我们意）

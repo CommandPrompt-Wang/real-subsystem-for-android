@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QTimer>
 
+#include <algorithm>
 #include <climits>
 #include <optional>
 
@@ -595,6 +596,189 @@ int Utils::findRootTaskForPackage(const QString& output, const QString& package,
     }
 
     return fallback;
+}
+
+DisplayTaskChanges DisplayTaskSnapshot::update(const QSet<int>& current,
+                                               const QHash<int, bool>& currentVisibility)
+{
+    DisplayTaskChanges changes;
+    changes.baseline = !initialized;
+    if (initialized)
+    {
+        changes.added = current - ids;
+        changes.removed = ids - current;
+        for (auto it = currentVisibility.cbegin(); it != currentVisibility.cend(); ++it)
+        {
+            const auto previous = visibility.constFind(it.key());
+            if (!current.contains(it.key()) || !ids.contains(it.key())
+                || previous == visibility.cend() || previous.value() == it.value())
+            {
+                continue;
+            }
+            (it.value() ? changes.becameVisible : changes.becameHidden).insert(it.key());
+        }
+    }
+    if (!initialized)
+    {
+        owned = current;
+    }
+    else
+    {
+        owned &= current;
+        if (owned.isEmpty())
+        {
+            // 自有任务全部消失但屏上还有同包任务：归属交给它们，不当作新窗口。
+            owned = changes.added.isEmpty() ? current : changes.added;
+        }
+    }
+    ids = current;
+    visibility = currentVisibility;
+    initialized = true;
+    return changes;
+}
+
+QList<WindowCandidate> windowCandidates(const DisplayTaskChanges& changes,
+                                        const DisplayTaskSnapshot& snapshot,
+                                        const QSet<int>& claimed)
+{
+    QList<WindowCandidate> result;
+    if (changes.baseline)
+    {
+        return result;
+    }
+    auto sorted = [](const QSet<int>& set) {
+        QList<int> list(set.cbegin(), set.cend());
+        std::sort(list.begin(), list.end());
+        return list;
+    };
+    for (int id : sorted(changes.added))
+    {
+        if (!snapshot.owned.contains(id) && !claimed.contains(id))
+        {
+            result.append({id, WindowCandidate::Kind::Created});
+        }
+    }
+    for (int id : sorted(changes.becameVisible))
+    {
+        if (snapshot.ids.contains(id) && !snapshot.owned.contains(id) && !claimed.contains(id))
+        {
+            result.append({id, WindowCandidate::Kind::Reactivated});
+        }
+    }
+    return result;
+}
+
+bool canMoveDisplayTask(const QList<DisplayTask>& tasks, int taskId,
+                        const QString& package, bool requireVisible)
+{
+    return std::any_of(tasks.cbegin(), tasks.cend(), [&](const DisplayTask& task) {
+        return task.id == taskId && task.package == package
+               && (!requireVisible || !task.visibilityKnown || task.visible);
+    });
+}
+
+QList<DisplayTask> Utils::parseDisplayTasks(const QString& output, int displayId, bool* valid)
+{
+    static const QRegularExpression rootRe(
+        QStringLiteral("^[ \\t]*(?:RootTask|Stack) id=(\\d+).*displayId=(\\d+)"));
+    static const QRegularExpression taskRe(
+        QStringLiteral("^[ \\t]*taskId=(\\d+):\\s*([^/\\s]+)/"));
+    static const QRegularExpression rootPrefixRe(
+        QStringLiteral("^[ \\t]*(?:RootTask|Stack) id="));
+    static const QRegularExpression taskPrefixRe(
+        QStringLiteral("^[ \\t]*taskId=\\d+:"));
+    static const QRegularExpression visibleRe(
+        QStringLiteral("(?:^|\\s)visible=(true|false)(?:\\s|$)"));
+
+    QList<DisplayTask> tasks;
+    bool recognizedRoot = false;
+    bool malformed = false;
+    int currentRoot = 0;
+    int currentDisplay = -1;
+    bool currentIsHome = false;
+    int currentIndex = -1;
+
+    for (const QString& raw : output.split(QLatin1Char('\n')))
+    {
+        const QRegularExpressionMatch root = rootRe.match(raw);
+        if (root.hasMatch())
+        {
+            recognizedRoot = true;
+            currentRoot = root.captured(1).toInt();
+            currentDisplay = root.captured(2).toInt();
+            currentIsHome = raw.contains(QLatin1String("mActivityType=home"));
+            currentIndex = -1;
+            continue;
+        }
+        if (rootPrefixRe.match(raw).hasMatch())
+        {
+            malformed = true;
+            currentRoot = 0;
+            continue;
+        }
+
+        if (currentRoot <= 0 || currentDisplay != displayId)
+        {
+            continue;
+        }
+
+        // 根任务的 configuration 行里带 mActivityType；标签缺失时按 task 行判断不了的
+        // 情况也不会有 —— 桌面任务一定带 home 这条。
+        if (raw.contains(QLatin1String("mActivityType=home")))
+        {
+            currentIsHome = true;
+            continue;
+        }
+        if (currentIsHome)
+        {
+            continue;
+        }
+
+        const QRegularExpressionMatch task = taskRe.match(raw);
+        if (!task.hasMatch())
+        {
+            if (taskPrefixRe.match(raw).hasMatch()
+                && !raw.contains(QLatin1String(": unknown")))
+            {
+                malformed = true;
+            }
+            continue;
+        }
+
+        const QString package = task.captured(2);
+        if (package == QLatin1String("unknown"))
+        {
+            continue;
+        }
+        const QRegularExpressionMatch visibleMatch = visibleRe.match(raw);
+        const bool visible = visibleMatch.hasMatch()
+                             && visibleMatch.captured(1) == QLatin1String("true");
+
+        // 一条根任务底下可能有多个 task（分屏、文档模式）；搬移和归属判断都以
+        // 根任务为单位，所以同一条根任务只产出一条，visible 取或。
+        if (currentIndex < 0)
+        {
+            tasks.append(DisplayTask{currentRoot, package, visible, visibleMatch.hasMatch()});
+            currentIndex = int(tasks.size()) - 1;
+        }
+        else
+        {
+            if (tasks[currentIndex].package != package)
+            {
+                tasks[currentIndex].package.clear();
+            }
+            DisplayTask& rootTask = tasks[currentIndex];
+            rootTask.visibilityKnown = rootTask.visible || visible
+                                       || (rootTask.visibilityKnown && visibleMatch.hasMatch());
+            rootTask.visible = rootTask.visible || visible;
+        }
+    }
+
+    if (valid)
+    {
+        *valid = recognizedRoot && !malformed;
+    }
+    return tasks;
 }
 
 QIcon Utils::glyphIcon(const QString& iconFamily, ushort codePoint,

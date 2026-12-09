@@ -64,6 +64,7 @@ void resetGlobals()
     AppConfig::forwardLocalIme = false;
     AppConfig::framePerformanceLog = true;
     AppConfig::activityEventLog = true;
+    AppConfig::syncWindowCreation = true;
     AppConfig::clipboardSync = false;
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::Light;
     AppConfig::audioBackend = AppConfig::AudioBackend::Scrcpy;
@@ -113,9 +114,11 @@ void testDefaults()
     CHECK(!AppConfig::pcSmb21ReadOnly);
     CHECK(AppConfig::pcSmbAuthMode == QStringLiteral("random"));
     CHECK(AppConfig::pcStorageAutoMount);
+    CHECK(AppConfig::pcDiskCleanup == AppConfig::PcDiskCleanup::Off);
     CHECK(!AppConfig::pcStorageReadOnly);
     CHECK(!AppConfig::filesystemReadOnly);
     CHECK(AppConfig::keepPhysScreenOff == false);
+    CHECK(AppConfig::syncWindowCreation);
     CHECK(qFuzzyCompare(AppConfig::videoBitRateMbps, 8.0));
     CHECK(qFuzzyCompare(AppConfig::maxFps, 30.0));
     CHECK(AppConfig::maxSize == 0);
@@ -150,6 +153,7 @@ void testRoundTrip()
     AppConfig::maxFps = 45.0;
     AppConfig::maxSize = 1440;
     AppConfig::keepPhysScreenOff = true;
+    AppConfig::syncWindowCreation = false;
     AppConfig::preventSoftKeyboard = false;
     AppConfig::forwardLocalIme = false;
     AppConfig::framePerformanceLog = true;
@@ -194,6 +198,7 @@ void testRoundTrip()
     CHECK(qFuzzyCompare(AppConfig::maxFps, 45.0));
     CHECK(AppConfig::maxSize == 1440);
     CHECK(AppConfig::keepPhysScreenOff == true);
+    CHECK(AppConfig::syncWindowCreation == false);
     CHECK(AppConfig::preventSoftKeyboard == false);
     CHECK(!AppConfig::forwardLocalIme);
     CHECK(AppConfig::framePerformanceLog == true);
@@ -213,6 +218,18 @@ void testRoundTrip()
     CHECK(AppConfig::appearanceTheme == AppConfig::AppearanceTheme::Dark);
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
     CHECK(AppConfig::adbPath == QStringLiteral("D:/tools/platform-tools/adb.exe"));
+    for (const auto mode : {AppConfig::PcDiskCleanup::Off, AppConfig::PcDiskCleanup::EmptyDirectories,
+                            AppConfig::PcDiskCleanup::All}) {
+        AppConfig::pcDiskCleanup = mode;
+        AppConfig::save();
+        AppConfig::pcDiskCleanup = AppConfig::PcDiskCleanup::Off;
+        AppConfig::load();
+        CHECK(AppConfig::pcDiskCleanup == mode);
+    }
+    writeSettingsFile("filesystem:\n  pcDiskCleanup: unknown\n");
+    AppConfig::pcDiskCleanup = AppConfig::PcDiskCleanup::All;
+    AppConfig::load();
+    CHECK(AppConfig::pcDiskCleanup == AppConfig::PcDiskCleanup::Off);
 }
 
 // -----------------------------------------------------------------------------
@@ -321,6 +338,8 @@ void testHandEditedFile()
     CHECK(qFuzzyCompare(AppConfig::maxFps, 30.0));
     CHECK(AppConfig::maxSize == 0);
     CHECK(AppConfig::activityEventLog == false);
+    // 老配置没有这个键：默认开启，新功能不必让每个人先去设置里点一下。
+    CHECK(AppConfig::syncWindowCreation);
 }
 
 // -----------------------------------------------------------------------------
