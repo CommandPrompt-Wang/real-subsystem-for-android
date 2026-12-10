@@ -141,25 +141,83 @@ func (h *confinedHandle) SetDeletePending(_ context.Context, pending bool) error
 
 func (h *confinedHandle) removeEntry() error {
 	return h.withEntry(func(_ *os.Root, dir *os.File, name string) error {
-		if !h.backend.opens[h].IsDir() {
-			return syscall.Unlinkat(int(dir.Fd()), name)
+		return unlinkEntry(dir, name, h.backend.opens[h].IsDir())
+	})
+}
+
+func unlinkEntry(dir *os.File, name string, isDir bool) error {
+	if !isDir {
+		return syscall.Unlinkat(int(dir.Fd()), name)
+	}
+	leaf, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return err
+	}
+	const atRemoveDir = 0x200
+	_, _, errno := syscall.Syscall(syscall.SYS_UNLINKAT, dir.Fd(), uintptr(unsafe.Pointer(leaf)), atRemoveDir)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+// SetReparsePoint replaces the freshly created empty file or directory with a symbolic link.
+func (h *confinedHandle) SetReparsePoint(_ context.Context, point ReparsePoint) error {
+	b := h.backend
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.AllowNamespaceWrites {
+		return errors.ErrUnsupported
+	}
+	target, err := posixLinkTarget(point, h.path)
+	if err != nil {
+		return err
+	}
+	const mask = accessWriteData | accessAppendData | accessWriteAttributes |
+		accessDelete | accessGenericWrite | accessGenericAll
+	err = h.withEntryAccess(mask, func(parent *os.Root, dir *os.File, name string) error {
+		isDir := b.opens[h].IsDir()
+		if isDir {
+			f, err := parent.Open(name)
+			if err != nil {
+				return err
+			}
+			_, err = f.ReadDir(1)
+			_ = f.Close()
+			if err == nil {
+				return syscall.ENOTEMPTY
+			}
+			if !errors.Is(err, io.EOF) {
+				return err
+			}
+		} else if fi, err := h.f.Stat(); err != nil {
+			return err
+		} else if fi.Size() != 0 {
+			return fs.ErrExist
 		}
-		leaf, err := syscall.BytePtrFromString(name)
-		if err != nil {
+		if err := unlinkEntry(dir, name, isDir); err != nil {
 			return err
 		}
-		const atRemoveDir = 0x200
-		_, _, errno := syscall.Syscall(syscall.SYS_UNLINKAT, dir.Fd(), uintptr(unsafe.Pointer(leaf)), atRemoveDir)
-		if errno != 0 {
-			return errno
+		if err := parent.Symlink(target, name); err != nil {
+			if isDir {
+				_ = parent.Mkdir(name, 0o755)
+			} else if f, e := parent.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); e == nil {
+				_ = f.Close()
+			}
+			return err
 		}
 		return nil
 	})
+	return err
 }
 
 // withEntry runs under the backend lock. The export must have no independent directory writer.
 func (h *confinedHandle) withEntry(op func(*os.Root, *os.File, string) error) error {
-	if h.desiredAccess&(accessDelete|accessGenericAll) == 0 {
+	return h.withEntryAccess(accessDelete|accessGenericAll, op)
+}
+
+func (h *confinedHandle) withEntryAccess(mask uint32, op func(*os.Root, *os.File, string) error) error {
+	if h.desiredAccess&mask == 0 {
 		return fs.ErrPermission
 	}
 	b := h.backend

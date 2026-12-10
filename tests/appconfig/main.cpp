@@ -67,6 +67,8 @@ void resetGlobals()
     AppConfig::syncWindowCreation = true;
     AppConfig::clipboardSync = false;
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::Light;
+    AppConfig::appearanceAccent = AppConfig::AppearanceAccent::Custom;
+    AppConfig::appearanceAccentCustom = QStringLiteral("#123456");
     AppConfig::audioBackend = AppConfig::AudioBackend::Scrcpy;
 }
 
@@ -117,6 +119,7 @@ void testDefaults()
     CHECK(AppConfig::pcDiskCleanup == AppConfig::PcDiskCleanup::Off);
     CHECK(!AppConfig::pcStorageReadOnly);
     CHECK(!AppConfig::filesystemReadOnly);
+    CHECK(AppConfig::filesystemNamespaceWrite);
     CHECK(AppConfig::keepPhysScreenOff == false);
     CHECK(AppConfig::syncWindowCreation);
     CHECK(qFuzzyCompare(AppConfig::videoBitRateMbps, 8.0));
@@ -125,6 +128,8 @@ void testDefaults()
     CHECK(AppConfig::appSortKey == AppConfig::AppSortKey::Name);
     // 外观默认跟随系统：系统是什么就跟着什么，别把用户锁死在某个固定色里。
     CHECK(AppConfig::appearanceTheme == AppConfig::AppearanceTheme::System);
+    CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::Default);
+    CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#0067C0"));
     // 声音没有总开关；链路选择默认 auto（按设备 Android 版本决定）。
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Auto);
     // 首次运行就要落盘：文件是配置项的唯一说明，用户得能看到能改。
@@ -136,6 +141,8 @@ void testDefaults()
     const QString text = QString::fromUtf8(saved.readAll());
     CHECK(text.contains(QStringLiteral("appearance:")));
     CHECK(text.contains(QStringLiteral("theme: system")));
+    CHECK(text.contains(QStringLiteral("accent: default")));
+    CHECK(text.contains(QStringLiteral("accentColor:")));
     CHECK(text.contains(QStringLiteral("audio:")));
     CHECK(text.contains(QStringLiteral("backend: auto")));
 }
@@ -173,6 +180,8 @@ void testRoundTrip()
     AppConfig::appSortKey = AppConfig::AppSortKey::SystemFirst;
     AppConfig::appSortDescending = true;
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::Dark;
+    AppConfig::appearanceAccent = AppConfig::AppearanceAccent::System;
+    AppConfig::appearanceAccentCustom = QStringLiteral("#12AB34");
     AppConfig::audioBackend = AppConfig::AudioBackend::Sndcpy;
     AppConfig::adbPath = QStringLiteral("D:/tools/platform-tools/adb.exe");
     AppConfig::save();
@@ -216,6 +225,8 @@ void testRoundTrip()
     CHECK(AppConfig::appSortKey == AppConfig::AppSortKey::SystemFirst);
     CHECK(AppConfig::appSortDescending == true);
     CHECK(AppConfig::appearanceTheme == AppConfig::AppearanceTheme::Dark);
+    CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::System);
+    CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#12AB34"));
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
     CHECK(AppConfig::adbPath == QStringLiteral("D:/tools/platform-tools/adb.exe"));
     for (const auto mode : {AppConfig::PcDiskCleanup::Off, AppConfig::PcDiskCleanup::EmptyDirectories,
@@ -290,6 +301,38 @@ void testAppearanceTheme()
     writeSettingsFile(QByteArray("video:\n  bitrateMbps: 9\n"));
     AppConfig::load();
     CHECK(AppConfig::appearanceTheme == AppConfig::AppearanceTheme::System);
+}
+
+// -----------------------------------------------------------------------------
+//  2d) 主题色：三个值都能读回，色值只认 #RRGGBB，写坏了退回默认蓝
+// -----------------------------------------------------------------------------
+void testAppearanceAccent()
+{
+    qInfo("[2d] 主题色偏好");
+
+    resetEnvironment();
+    writeSettingsFile(QByteArray("appearance:\n  accent: system\n  accentColor: \"#12ab34\"\n"));
+    AppConfig::load();
+    CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::System);
+    CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#12AB34"));
+
+    writeSettingsFile(QByteArray("appearance:\n  accent: CUSTOM\n  accentColor: \"#0F6CBD\"\n"));
+    AppConfig::load();
+    CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::Custom);
+    CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#0F6CBD"));
+
+    // 错别字 + 坏色值：都退回默认（默认蓝），别让无效颜色进主题。
+    writeSettingsFile(QByteArray("appearance:\n  accent: purple\n  accentColor: \"#zzzzzz\"\n"));
+    AppConfig::load();
+    CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::Default);
+    CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#0067C0"));
+
+    // 老配置没有这两个键：同样退回默认。
+    resetEnvironment();
+    writeSettingsFile(QByteArray("appearance:\n  theme: light\n"));
+    AppConfig::load();
+    CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::Default);
+    CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#0067C0"));
 }
 
 // -----------------------------------------------------------------------------
@@ -424,6 +467,7 @@ int main(int argc, char** argv)
     testDefaults();
     testRoundTrip();
     testAppearanceTheme();
+    testAppearanceAccent();
     testAudioBackend();
     testHandEditedFile();
     testMalformedValues();

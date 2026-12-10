@@ -7,10 +7,13 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QUuid>
 #include <utility>
+
+#include "adb/utils.h"
 
 namespace {
 QString shellQuote(QString text)
@@ -31,6 +34,16 @@ QString diagnostic(QProcess& process)
 {
     const auto error = QString::fromUtf8(process.readAllStandardError()).trimmed().right(1200);
     return error.isEmpty() ? process.errorString() : error;
+}
+
+/// 设备端 stderr 里的**噪音**行：go-fuse 收到内核发来的、它这一版没实现的 opcode
+/// 时只回 ENOSYS，这是正常的向后兼容行为（内核会退回到别的方式）。
+///
+/// 这类行经常是设备端输出的**最后一行**，如果直接当失败原因展示，用户看到的就是
+/// "模拟磁盘：… Unimplemented opcode opcode 2016"，会误以为是它把会话搞挂了。
+bool isBenignDeviceLine(const QString& line)
+{
+    return line.contains(QLatin1String("Unimplemented opcode"));
 }
 }
 
@@ -103,6 +116,15 @@ void PcDiskSession::run()
 
     QElapsedTimer timer;
     if (!maintenance) {
+        // 端口由这边挑：先读系统的保留段再避开它们，比让子进程自己 bind(0) 稳
+        // （Windows 的动态端口段里夹着 Hyper-V/WinNAT 的保留区间）。
+        // setProcessEnvironment() 必须在 start() 之前，Qt 是在启动那一刻取环境的。
+        const quint16 loopbackPort = Utils::pickLoopbackPort();
+        if (loopbackPort != 0) {
+            QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+            environment.insert(QStringLiteral("RS4A_LOOPBACK_PORT"), QString::number(loopbackPort));
+            host.setProcessEnvironment(environment);
+        }
         host.start(payload + "rs4a-diskhost.exe", {writable ? "--nodes-rw" : "--nodes", m_adb, serial, name});
         host.write(token + QJsonDocument(nodes).toJson(QJsonDocument::Compact) + '\n');
         timer.start();
@@ -178,18 +200,35 @@ void PcDiskSession::run()
                 }
                 ready = true;
                 emit mounted(QString::fromLatin1(fields.at(2)));
-            } else if (!line.isEmpty()) {
+            } else if (!line.isEmpty() && !isBenignDeviceLine(line)) {
                 lastMessage = QString::fromUtf8(line).right(1200);
             }
         }
         const QString stderrText = QString::fromUtf8(device.readAllStandardError()).trimmed();
-        if (!stderrText.isEmpty()) lastMessage = stderrText.right(1200);
+        if (!stderrText.isEmpty()) {
+            QStringList kept;
+            for (const QString& line : stderrText.split(QLatin1Char('\n'))) {
+                if (!isBenignDeviceLine(line)) kept << line;
+            }
+            if (!kept.isEmpty()) lastMessage = kept.join(QLatin1Char('\n')).right(1200);
+        }
         if (!maintenance) host.waitForFinished(1);
         if (maintenance && device.state() == QProcess::NotRunning && ready &&
             device.exitStatus() == QProcess::NormalExit && device.exitCode() == 0) return;
         if (device.state() == QProcess::NotRunning || (!maintenance && host.state() == QProcess::NotRunning)) {
+            // 说清"是谁退出的、怎么退出的"：以前只把最后一行输出当原因，
+            // 输出的若是无关噪音，就完全看不出会话为什么断。
+            const bool deviceEnded = device.state() == QProcess::NotRunning;
+            const QProcess& ended = deviceEnded ? device : host;
+            const QString note = QStringLiteral("%1已退出（%2）。")
+                                     .arg(deviceEnded ? QStringLiteral("模拟磁盘客户端")
+                                                      : QStringLiteral("电脑目录服务"),
+                                          ended.exitStatus() == QProcess::NormalExit
+                                              ? QStringLiteral("退出码 %1").arg(ended.exitCode())
+                                              : QStringLiteral("被强制结束"));
             m_failure = !residueMessage.isEmpty() ? residueMessage
-                        : lastMessage.isEmpty() ? QStringLiteral("设备或目录服务连接已结束。") : lastMessage;
+                        : lastMessage.isEmpty() ? note
+                                                : note + QStringLiteral("最后输出：") + lastMessage;
             return;
         }
         if (!ready && timer.elapsed() > 90000) {

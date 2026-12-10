@@ -1,4 +1,8 @@
 #include "mirrorpage.h"
+#include "pinyinsearch.h"
+#include <QShortcut>
+#include <QKeyEvent>
+#include <QScrollArea>
 #include "uistyle.h"
 
 #include "ElaDrawerArea.h"
@@ -18,6 +22,7 @@
 #include "audioplayer.h"
 #include "audiorouter.h"
 #include "notify.h"
+#include "taskbus.h"
 // 必须带上完整定义：SessionBus::connection() 返回的是裸指针，取它的 serial()
 // 需要看到 ScrcpyConnection 的完整类型（sessionbus.h / mirrorsession.h 都只前置声明）。
 #include "scrcpy/scrcpyconnection.h"
@@ -276,6 +281,26 @@ MirrorPage::MirrorPage(QWidget* parent)
     connect(ui->btSortApps, &ElaPushButton::clicked, this, &MirrorPage::showAppSortMenu);
 
     // 搜索只影响"显示哪些行"，不动 m_apps —— 所以不用重扫，输入即时生效。
+    ui->lineAppSearch->setPlaceholderText(QStringLiteral("搜索应用名或包名 (Ctrl+F)"));
+    auto* findApps = new QShortcut(QKeySequence::Find, this);
+    findApps->setContext(Qt::WidgetWithChildrenShortcut);
+    auto* refreshApps = new QShortcut(QKeySequence(QStringLiteral("Ctrl+R")), this);
+    refreshApps->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(refreshApps, &QShortcut::activated, this, [this]() {
+        if (ui->btRefreshApps->isEnabled()) ui->btRefreshApps->click();
+    });
+    connect(findApps, &QShortcut::activated, this, [this]() {
+        ui->lineAppSearch->setFocus(Qt::ShortcutFocusReason);
+        ui->lineAppSearch->selectAll();
+    });
+    connect(ui->lineAppSearch, &ElaLineEdit::returnPressed, this, [this]() {
+        for (auto* button : findChildren<ElaPushButton*>(QStringLiteral("AppLaunchButton"))) {
+            if (button->isVisible() && button->isEnabled()) {
+                button->setFocus(Qt::TabFocusReason);
+                break;
+            }
+        }
+    });
     connect(ui->lineAppSearch, &ElaLineEdit::textChanged, this, [this](const QString& text) {
         const QString filter = text.trimmed();
         if (filter == m_appFilter)
@@ -352,6 +377,7 @@ MirrorPage::MirrorPage(QWidget* parent)
         // 只警告、不动主链：没有图标的应用列表照样能用。
         log(LogLevel::Warn,
             QStringLiteral("应用图标不可用：%1（应用列表不受影响）").arg(reason));
+        TaskBus::instance()->finish(QStringLiteral("icons"), false, reason);
 
         // 断开导致的失败交给统一出口（8 秒去重，只会有一条提示）；
         // 其他原因（旧 jar、超时）不弹红条 —— 图标是锦上添花，不值得打断用户。
@@ -372,6 +398,10 @@ MirrorPage::MirrorPage(QWidget* parent)
                             .arg(fresh)
                             .arg(elapsedMs));
                 }
+                TaskBus::instance()->finish(QStringLiteral("icons"), true,
+                                            QStringLiteral("%1 个图标，%2 ms")
+                                                .arg(fresh)
+                                                .arg(elapsedMs));
             });
 
     // 主题切换时重建应用行：包名用的是弱化色，颜色取自 ElaTheme，不重建就跟不上主题。
@@ -419,6 +449,40 @@ MirrorPage::MirrorPage(QWidget* parent)
     onDeviceConnectedChanged(bus->deviceConnected());
 }
 
+bool MirrorPage::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::FocusIn) {
+        if (auto* button = qobject_cast<QWidget*>(watched)) {
+            for (QWidget* parent = button->parentWidget(); parent; parent = parent->parentWidget()) {
+                if (auto* scroll = qobject_cast<QScrollArea*>(parent)) {
+                    scroll->ensureWidgetVisible(button, 12, 12);
+                    break;
+                }
+            }
+        }
+    }
+    if (event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        auto* button = qobject_cast<QWidget*>(watched);
+        if (button && key->modifiers() == Qt::NoModifier &&
+            (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
+            QList<QWidget*> column;
+            for (auto* candidate : findChildren<ElaPushButton*>(button->objectName())) {
+                if (candidate->isVisible() && candidate->isEnabled()) column.append(candidate);
+            }
+            const int index = column.indexOf(button);
+            const int next = index + (key->key() == Qt::Key_Up ? -1 : 1);
+            if (index >= 0 && next >= 0 && next < column.size()) {
+                column[next]->setFocus(Qt::TabFocusReason);
+            } else if (index == 0 && key->key() == Qt::Key_Up) {
+                ui->lineAppSearch->setFocus(Qt::TabFocusReason);
+            }
+            return true;
+        }
+    }
+    return ElaScrollPage::eventFilter(watched, event);
+}
+
 MirrorPage::~MirrorPage()
 {
     delete ui;
@@ -445,7 +509,7 @@ void MirrorPage::initRefreshButton()
     ui->btRefreshApps->setFont(iconFont);
     ui->btRefreshApps->setText(QString(QChar(kGlyphRefresh)));
 
-    ui->btRefreshApps->setToolTip(QStringLiteral("刷新"));
+    ui->btRefreshApps->setToolTip(QStringLiteral("刷新 (Ctrl+R)"));
     ui->btRefreshApps->setAccessibleName(QStringLiteral("刷新"));
 
     // 方形图标，和 ElaPushButton 固定的 38px 行高对齐。
@@ -1327,10 +1391,12 @@ void MirrorPage::showEvent(QShowEvent* event)
     ElaScrollPage::showEvent(event);
 
     // 构造发生在主窗口初始化期间，那时通常还没有设备；所以推迟到第一次真正显示。
+    // 再用一个 0ms 定时器推到本轮事件循环之后：设备列表/当前选择是在启动流程里
+    // 填进去的，同步扫描会在"还没定设备"时白跑一次。
     if (!m_appsScanned)
     {
         m_appsScanned = true;
-        startAppScan();
+        QTimer::singleShot(0, this, [this]() { startAppScan(); });
     }
 }
 
@@ -1384,6 +1450,9 @@ void MirrorPage::startAppScan()
 
     // 第一步先定设备，规则同 appAdbSerial()：活动会话 > “连接到设备”页的当前选择。
     // 两者都没有时才去 `adb devices` 挑第一台（这时才是"还没定设备"）。
+    //
+    // 任务中心那条**等真扫起来再挂**（见 onAppsDevicesFinished）：没有设备时
+    // 根本不会有扫描，提前挂上会留下一个永远转圈的条目。
     const ScrcpyConnection* conn = SessionBus::instance()->connection();
     const QString activeSerial = (conn && conn->isActive()) ? conn->serial() : QString();
     const QString target =
@@ -1461,6 +1530,9 @@ void MirrorPage::onAppsDevicesFinished(bool ok, const QString& output, const QSt
     //
     // 顺带把 `dumpsys shortcut` 也发出去 —— 它与这条主链**没有依赖**（不碰 jar、
     // 不碰 scrcpy），并行跑省一轮往返。它失败只记警告，不拖累应用列表。
+    // 走到这里才算"真的开始扫了"：任务中心从这里挂上条目。
+    TaskBus::instance()->start(QStringLiteral("apps"), QStringLiteral("扫描应用列表"),
+                               QStringLiteral("读取 %1 上的桌面入口…").arg(m_appSerial));
     m_appShortcuts->start(QStringList{QStringLiteral("-s"),
                                       m_appSerial,
                                       QStringLiteral("shell"),
@@ -1626,6 +1698,8 @@ void MirrorPage::onAppsActivitiesFinished(bool ok,
             .arg(m_apps.size())
             .arg(listed)
             .arg(launchable.size()));
+    TaskBus::instance()->finish(QStringLiteral("apps"), true,
+                                QStringLiteral("%1 个桌面应用").arg(m_apps.size()));
 
     if (m_apps.isEmpty())
     {
@@ -1696,7 +1770,24 @@ void MirrorPage::onAppIntentFinished(bool ok, const QString& output, const QStri
 void MirrorPage::setAppsBusy(bool busy)
 {
     ui->btRefreshApps->setEnabled(!busy);
-    ui->btRefreshApps->setToolTip(busy ? QStringLiteral("扫描中…") : QStringLiteral("刷新"));
+    ui->btRefreshApps->setToolTip(busy ? QStringLiteral("扫描中…") : QStringLiteral("刷新 (Ctrl+R)"));
+
+    // 收口：所有提前返回的路径（没设备、找不到 jar、推送失败…）都会走到这里，
+    // 不在这里收掉的话任务中心会一直转圈。
+    if (!busy)
+    {
+        TaskBus* bus = TaskBus::instance();
+        for (const TaskBus::Task& task : bus->tasks())
+        {
+            if (task.id == QStringLiteral("apps") && task.state == TaskBus::State::Running)
+            {
+                bus->finish(QStringLiteral("apps"), false,
+                            m_apps.isEmpty() ? QStringLiteral("没有拿到应用列表")
+                                             : QStringLiteral("%1 个桌面应用").arg(m_apps.size()));
+                break;
+            }
+        }
+    }
 }
 
 void MirrorPage::clearAppRows()
@@ -1742,7 +1833,8 @@ void MirrorPage::rebuildAppRows()
     {
         if (m_appFilter.isEmpty()
             || app.name.contains(m_appFilter, Qt::CaseInsensitive)
-            || app.package.contains(m_appFilter, Qt::CaseInsensitive))
+            || app.package.contains(m_appFilter, Qt::CaseInsensitive)
+            || PinyinSearch::matches(app.name, m_appFilter))
         {
             visible.append(app);
         }
@@ -1776,6 +1868,11 @@ void MirrorPage::rebuildAppRows()
         ui->layApps->addWidget(hint);
     }
 
+    QWidget::setTabOrder(ui->btLaunchDesktop, m_drawerScreen);
+    QWidget::setTabOrder(m_drawerScreen, ui->btRefreshApps);
+    QWidget::setTabOrder(ui->btRefreshApps, ui->lineAppSearch);
+    QWidget::setTabOrder(ui->lineAppSearch, ui->btSortApps);
+    QWidget* tabPrevious = ui->btSortApps;
     for (const DeviceApp& app : visible)
     {        //  应用名                            [启动]   [...]
         //  包名（小字，弱化色）
@@ -1835,6 +1932,8 @@ void MirrorPage::rebuildAppRows()
         rowLayout->addWidget(names, 1);
 
         auto* btLaunch = new ElaPushButton(row);
+        btLaunch->setObjectName(QStringLiteral("AppLaunchButton"));
+        btLaunch->installEventFilter(this);
         btLaunch->setToolTip(QStringLiteral("启动 %1").arg(app.name));
         btLaunch->setAccessibleName(QStringLiteral("启动 %1").arg(app.name));
         if (iconFamily.isEmpty())
@@ -1861,6 +1960,8 @@ void MirrorPage::rebuildAppRows()
         Utils::setBtnHighlightedColor(btLaunch);
 
         auto* btMore = new ElaPushButton(row);
+        btMore->setObjectName(QStringLiteral("AppMoreButton"));
+        btMore->installEventFilter(this);
         // “...”是**开关**，不是一次性按钮：按下弹出子菜单并保持"按住"的样子，
         // 再点一下就收回去，菜单自己丢焦点（点到别处 / Esc）也收回去。
         btMore->setCheckable(true);
@@ -1914,6 +2015,9 @@ void MirrorPage::rebuildAppRows()
         rowLayout->addWidget(btMore);
 
         ui->layApps->addWidget(row);
+        QWidget::setTabOrder(tabPrevious, btLaunch);
+        QWidget::setTabOrder(btLaunch, btMore);
+        tabPrevious = btMore;
     }
 }
 
@@ -1957,6 +2061,8 @@ void MirrorPage::loadAppIcons()
     }
 
     log(QStringLiteral("读取应用图标（设备端渲染）…"));
+    TaskBus::instance()->start(QStringLiteral("icons"), QStringLiteral("读取应用图标"),
+                               QStringLiteral("设备端渲染，逐个回传…"));
     m_iconLoader->reload(serial);
 }
 

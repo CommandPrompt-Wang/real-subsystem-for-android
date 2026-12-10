@@ -74,6 +74,7 @@ inline PcDiskCleanup pcDiskCleanup = PcDiskCleanup::Off;
 
 /// 调试选项：以只读方式挂载手机文件系统。
 inline bool filesystemReadOnly = false;
+inline bool filesystemNamespaceWrite = true;
 
 /// ElaTheme 不监听系统主题，由 ThemeController 根据此偏好处理系统事件。
 enum class AppearanceTheme
@@ -84,6 +85,19 @@ enum class AppearanceTheme
 };
 
 inline AppearanceTheme appearanceTheme = AppearanceTheme::System;
+
+/// 主题色（强调色）偏好：默认用 Ela 自带的蓝，或跟随 Windows 强调色，或自选。
+enum class AppearanceAccent
+{
+    Default, ///< 应用默认蓝（Ela 主题色）
+    System,  ///< 跟随 Windows 强调色
+    Custom   ///< 用户自选颜色
+};
+
+inline AppearanceAccent appearanceAccent = AppearanceAccent::Default;
+
+/// 自定义主题色，#RRGGBB。仅 appearanceAccent == Custom 时生效。
+inline QString appearanceAccentCustom = QStringLiteral("#0067C0");
 
 /// Auto 按设备版本选择：Android 11+ 使用 scrcpy，Android 10 使用 sndcpy。
 /// Android 9 及以下不支持音频转发；Scrcpy 强制模式只能通过配置文件设置。

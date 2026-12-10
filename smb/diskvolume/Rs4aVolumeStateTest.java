@@ -4,6 +4,27 @@ import java.nio.file.Files;
 import java.util.Arrays;
 
 public final class Rs4aVolumeStateTest {
+    private static void checkStubVolumeLists() throws Exception {
+        String uuid = "00000000-0000-0000-0000-000000000001";
+        String other = "00000000-0000-0000-0000-000000000002";
+        java.util.List<String> volumes = Arrays.asList(
+                "private mounted null",
+                "stub:1 mounted " + uuid,
+                "stub:2 unmounted " + uuid,
+                "stub:3 mounted null",
+                "stub:4 mounted " + other);
+        if (!Arrays.asList("stub:1", "stub:2").equals(Rs4aVolume.stubVolumes(volumes, uuid, null)))
+            throw new AssertionError("Stub volumes were not collected");
+        if (!Rs4aVolume.stubVolumes(volumes, other, "stub:4").equals(Arrays.asList("stub:4")))
+            throw new AssertionError("Recorded stub volume was not collected");
+        try {
+            Rs4aVolume.stubVolumes(volumes, uuid, "stub:4");
+            throw new AssertionError("Recorded stub ID from another UUID was accepted");
+        } catch (java.io.IOException expected) {
+            if (!expected.getMessage().contains("Recorded stub ID")) throw expected;
+        }
+    }
+
     private static void checkRecovery(File directory) throws Exception {
         boolean isolated = false;
         for (String line : Files.readAllLines(new File("/proc/self/mountinfo").toPath(), StandardCharsets.UTF_8)) {
@@ -171,6 +192,11 @@ public final class Rs4aVolumeStateTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("--parse")) {
+            checkStubVolumeLists();
+            System.out.println("PARSE PASS");
+            return;
+        }
         File directory = new File(args[0]);
         if (args.length == 2 && args[1].equals("recovery")) {
             checkRecovery(directory);

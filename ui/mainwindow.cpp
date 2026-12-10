@@ -1,7 +1,14 @@
 #include "mainwindow.h"
+#include <QShortcut>
+#include <QAbstractScrollArea>
+#include <QScrollBar>
+#include "ElaDrawerArea.h"
 #include "uistyle.h"
 
 #include <QCloseEvent>
+#include <QDateTime>
+#include <QResizeEvent>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include "ElaContentDialog.h"
@@ -15,6 +22,8 @@
 #include "notify.h"
 #include "sessionbus.h"
 #include "settingspage.h"
+#include "taskbus.h"
+#include "taskcenter.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : ElaWindow(parent)
@@ -22,6 +31,7 @@ MainWindow::MainWindow(QWidget *parent)
     initWindow();
     initNavigation();
     initCloseDialog();
+    initTaskCenter();
 
     // 设备树变化（USB 插拔）→ 主动查一次状态；变化后顺手刷新设备列表。
     DeviceWatcher::instance()->start();
@@ -82,8 +92,92 @@ MainWindow::~MainWindow()
     }
 }
 
-void MainWindow::closeEvent(QCloseEvent* event)
+void MainWindow::initTaskCenter()
 {
+    m_taskCenter = new TaskCenter(this);
+    m_taskCenter->move(16, height() - m_taskCenter->height() - 16);
+    m_taskCenter->raise();
+
+    // 启动顺序：应用列表&图标 → 手机磁盘 → 电脑磁盘。
+    //
+    // 以前三件事几乎同时开始（各自被设备切换的信号点着），全都压在同一条 adb 上，
+    // 日志里互相穿插，任何一步超时都会连累另外两步。这里用一个 250ms 的轮询
+    // 逐级推进：当前这一级没有任务在跑就进入下一级。每级另有超时兜底 ——
+    // 设备不在、开关关着的时候压根不会产生任务，不能干等。
+    setProperty("startupStage", 0);
+    setProperty("startupStageAt", QDateTime::currentMSecsSinceEpoch());
+    m_startupPoll = new QTimer(this);
+    m_startupPoll->setInterval(250);
+    connect(m_startupPoll, &QTimer::timeout, this, &MainWindow::advanceStartup);
+    m_startupPoll->start();
+    advanceStartup();
+}
+
+void MainWindow::advanceStartup()
+{
+    const TaskBus* bus = TaskBus::instance();
+    static constexpr qint64 kWaitForScanMs = 3000;      // 等应用扫描"开始"
+    static constexpr qint64 kAppsTimeoutMs = 60000;     // 扫描 + 图标最多等这么久
+    static constexpr qint64 kPhoneDiskTimeoutMs = 90000;
+
+    auto stage = static_cast<StartupStage>(property("startupStage").toInt());
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 elapsed = now - property("startupStageAt").toLongLong();
+    const auto enter = [this, now](StartupStage next) {
+        setProperty("startupStage", static_cast<int>(next));
+        setProperty("startupStageAt", now);
+    };
+
+    const bool busy = bus->hasRunning();
+    switch (stage)
+    {
+    case StartupStage::Apps:
+        if (bus->isEmpty() && elapsed < kWaitForScanMs)
+        {
+            return; // 扫描还没开始（设备刚切过来），给它一点时间
+        }
+        if (busy && elapsed < kAppsTimeoutMs)
+        {
+            return;
+        }
+        enter(StartupStage::PhoneDisk);
+        if (m_filesystemMount)
+        {
+            m_filesystemMount->refresh();
+        }
+        return;
+    case StartupStage::PhoneDisk:
+        if (busy && elapsed < kPhoneDiskTimeoutMs)
+        {
+            return;
+        }
+        enter(StartupStage::PcDisk);
+        if (m_homePage)
+        {
+            m_homePage->allowAutoStorage();
+        }
+        return;
+    case StartupStage::PcDisk:
+        if (m_startupPoll)
+        {
+            m_startupPoll->stop();
+        }
+        return;
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    ElaWindow::resizeEvent(event);
+    if (m_taskCenter)
+    {
+        // 左下角留 16px 边距，压在导航栏上方。
+        m_taskCenter->move(16, height() - m_taskCenter->height() - 16);
+        m_taskCenter->raise();
+    }
+}
+
+void MainWindow::closeEvent(QCloseEvent* event){
     ElaWindow::closeEvent(event);
     if (event->isAccepted() && !m_shuttingDown)
     {
@@ -161,13 +255,15 @@ void MainWindow::initNavigation()
     // 投屏单独一页：连接与"把画面显示出来"是两件事，
     // 而且投屏可以开多路（每路一个窗口），不该挤在连接页里。
     // 设备上的桌面应用列表（MAIN/LAUNCHER）也在这一页的“应用”区。
-    addPageNode("投屏", new MirrorPage(this), ElaIconType::MobileScreen);
+    auto* mirrorPage = new MirrorPage(this);
+    addPageNode("投屏", mirrorPage, ElaIconType::MobileScreen);
 
     // 设置页的 key 要留一份：功能完整性抽屉里的“设置”链接靠它跳转。
     // Ela 的页面 key 是随机生成的，addPageNode 不返回；但它会写到页面控件的
     // ElaPageKey 动态属性上（ElaWindow::navigation(pageKey) 就认这个 key）。
     auto* settingsPage = new SettingsPage(this);
     auto* filesystemMount = new FilesystemMount(this);
+    m_filesystemMount = filesystemMount;
     connect(m_homePage, &HomePage::filesystemMountRequested,
             filesystemMount, &FilesystemMount::toggleMount);
     connect(filesystemMount, &FilesystemMount::buttonStateChanged,
@@ -185,7 +281,8 @@ void MainWindow::initNavigation()
     connect(filesystemMount, &FilesystemMount::mountFailed, this, [this](const QString& reason) {
         notifyWarning(this, QStringLiteral("文件系统挂载失败"), reason);
     });
-    filesystemMount->refresh();
+    // 这里**不再**立刻 refresh()：启动顺序是 应用列表&图标 → 手机磁盘 → 电脑磁盘，
+    // 由 advanceStartup() 在合适的时机推进一步（三件重活同时开会互相抢 adb）。
     connect(settingsPage, &SettingsPage::pcSmbCredentialsChanged,
             m_homePage, &HomePage::stopPcSmbForCredentialChanges);
     connect(settingsPage, &SettingsPage::pcStorageNodesChanged,
@@ -211,7 +308,54 @@ void MainWindow::initNavigation()
 
     // 日志独立成一页：主页只留一条当前状态，完整过程在这里。
     // 日志攒在 LogBus 单例里，所以本页没被打开过也不影响内容完整性。
-    addPageNode("运行状况", new LogPage(this), ElaIconType::FileLines);
+    auto* logPage = new LogPage(this);
+    addPageNode("运行状况", logPage, ElaIconType::FileLines);
+
+    const QStringList pageKeys{m_homePage->property("ElaPageKey").toString(),
+                               mirrorPage->property("ElaPageKey").toString(),
+                               m_settingsPageKey, logPage->property("ElaPageKey").toString()};
+    const QList<QWidget*> pages{m_homePage, mirrorPage, settingsPage, logPage};
+    for (QWidget* page : pages) page->setProperty("focusFirstDrawerOnShow", true);
+    const auto focusPage = [this, pages, pageKeys](const QString& key) {
+        const int index = pageKeys.indexOf(key);
+        if (index < 0) return;
+        QTimer::singleShot(0, this, [pages, index]() {
+            QWidget* page = pages[index];
+            if (!page->isVisible()) return;
+            QWidget* first = nullptr;
+            for (auto* child : page->findChildren<QWidget*>()) {
+                if (child->isVisible() && child->isEnabled() &&
+                    (child->focusPolicy() & Qt::TabFocus) && !child->focusProxy()) {
+                    if (qobject_cast<QAbstractScrollArea*>(child) ||
+                        qobject_cast<QScrollBar*>(child)) continue;
+                    const QPoint pos = child->mapTo(page, QPoint());
+                    const QPoint best = first ? first->mapTo(page, QPoint()) : QPoint();
+                    if (!first || pos.y() < best.y() ||
+                        (pos.y() == best.y() && pos.x() < best.x())) first = child;
+                }
+            }
+            if (first) first->setFocus(Qt::TabFocusReason);
+        });
+    };
+    setProperty("keyboardPageKey", pageKeys.first());
+    connect(this, &ElaWindow::navigationNodeClicked, this,
+            [this, pageKeys, focusPage](ElaNavigationType::NavigationNodeType, const QString& key) {
+                if (pageKeys.contains(key)) {
+                    setProperty("keyboardPageKey", key);
+                    focusPage(key);
+                }
+            });
+    const auto cyclePage = [this, pageKeys, focusPage](int direction) {
+        const int current = pageKeys.indexOf(property("keyboardPageKey").toString());
+        const int next = (qMax(0, current) + direction + pageKeys.size()) % pageKeys.size();
+        setProperty("keyboardPageKey", pageKeys[next]);
+        navigation(pageKeys[next]);
+        focusPage(pageKeys[next]);
+    };
+    auto* nextPage = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Tab")), this);
+    connect(nextPage, &QShortcut::activated, this, [cyclePage]() { cyclePage(1); });
+    auto* previousPage = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Tab")), this);
+    connect(previousPage, &QShortcut::activated, this, [cyclePage]() { cyclePage(-1); });
 
     // TODO: 后续按功能页面逐个挂载，例如
     //     addExpanderNode("开发者", key, ElaIconType::Code);

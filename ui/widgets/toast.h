@@ -3,6 +3,8 @@
 
 #include <QString>
 #include <QWidget>
+#include <QElapsedTimer>
+#include <QTimer>
 
 /**
  * 右下角浮出的提示条（自绘，不装子控件）。
@@ -52,10 +54,18 @@ public:
     /// anchor 传窗口内的任意控件即可，内部自己往上找顶层窗口
     /// （比要求调用方传窗口方便，也不必关心嵌了几层）。
     ///
-    /// displayMs 毫秒后自动淡出自毁，调用方不需要持有。同一窗口同时只留一条：
-    /// 来新的会把旧的那条立刻淡出，避免叠成一摞。
+    /// displayMs 毫秒后自动淡出自毁，调用方不需要持有。同一窗口内多条提示会**堆叠**：
+    /// 新的出现在已有提示上方（越新越靠上，最旧的贴着右下角），旧的到时自己淡出，
+    /// 下面的提示再滑回右下角，不再互相顶掉。
     static void show(QWidget* anchor, Kind kind, const QString& title, const QString& text,
                      int displayMs = 3000);
+
+    /// 堆叠重排用：平滑移到新位置（新提示入栈时不动，旧的退出后其余补位）。
+    void animateTo(const QPoint& rest, int durationMs);
+
+Q_SIGNALS:
+    /// 开始淡出时发一次：堆叠管理器据此把它从栈里摘掉并让其余提示补位。
+    void dismissed(Toast* toast);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -69,7 +79,7 @@ private:
     /// 一个还没摆好位置的窗口一旦被 show 出来，会先在错误的地方闪一下。
     /// 所以由静态 show() 在 `new Toast(...)` 返回之后调用本函数。
     /// （ElaMessageBar 是在构造函数末尾 show 的，能跑，但没这个结构干净。）
-    void popUp();
+    void popUp(const QPoint& rest);
 
     /// 按内容算出高度（纯字体度量，不依赖任何控件尺寸反馈）。
     int measureHeight() const;
@@ -84,6 +94,8 @@ private:
     QString m_text;
     Kind m_kind{Info};
     int m_displayMs{3000};
+    QElapsedTimer m_lifetime;
+    QTimer m_countdownTimer;
 };
 
 #endif // TOAST_H

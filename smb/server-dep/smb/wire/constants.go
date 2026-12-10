@@ -74,5 +74,6 @@ const (
 
 const (
 	FSCTLGetReparsePoint uint32 = 0x000900A8
+	FSCTLSetReparsePoint uint32 = 0x000900A4
 	IOReparseTagSymlink  uint32 = 0xA000000C
 )

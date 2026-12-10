@@ -8,6 +8,8 @@
 
 class ElaText;
 class TipCard;
+class QVBoxLayout;
+class QPropertyAnimation;
 
 /// 轻量 TeachingTip：锚定到目标控件的无边框气泡。
 ///
@@ -28,6 +30,13 @@ public:
     void setTitle(const QString& title);
     void setSubtitle(const QString& subtitle);
 
+    /// 用自定义内容替换默认的副标题（任务中心那种多行列表）。
+    /// 传进来的控件会被接进卡片的布局里，卡片的阴影/尾巴/动画照旧。
+    void setContentWidget(QWidget* content);
+
+    /// 内容变了以后重新量尺寸、重新摆位 —— 不重播打开动画。
+    void relayout();
+
     /// 挂到目标控件上：点击切换显示，点外部关闭。
     void attachTo(QWidget* target);
 
@@ -37,6 +46,9 @@ public:
     qreal progress() const;
     void setProgress(qreal progress);
 
+signals:
+    void visibilityChanged(bool visible);
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
@@ -45,6 +57,11 @@ private:
     void showTip();
     void hideTip();
     void rebuildShadow();
+    /// 全局坐标是否落在气泡自身或目标控件上。
+    bool hitTest(const QPoint& globalPos) const;
+    /// 量尺寸 + 摆位置（打开动画与"内容变了"共用）。
+    void positionCard();
+    QVBoxLayout* m_cardLayout{nullptr};
 
     TipCard* m_card{nullptr};
     ElaText* m_title{nullptr};
@@ -57,6 +74,7 @@ private:
     QPixmap m_shadowCache;
     QPoint m_tailTip;
     bool m_animating = false;
+    QPointer<QPropertyAnimation> m_growth;
     qreal m_progress = 1.0;
 
     // 窗口四周留给投影的透明边距。

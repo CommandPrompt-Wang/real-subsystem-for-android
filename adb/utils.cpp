@@ -4,6 +4,7 @@
 #include <QFont>
 #include <QFontMetrics>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QPainter>
 #include <QPixmap>
@@ -14,6 +15,12 @@
 #include <algorithm>
 #include <climits>
 #include <optional>
+#include <random>
+
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 
 #include "ElaPushButton.h"
 #include "ElaTheme.h"
@@ -24,6 +31,15 @@ namespace {
 
 constexpr qreal kHoverMix = 0.10;
 constexpr qreal kPressMix = 0.18;
+
+/// 端口保留段的处置办法。清单和"该怎么办"分开写：清单在几处复用，
+/// 只有需要给出动作时才带上这一段。
+QString portRemedyText()
+{
+    return QStringLiteral(
+        "管理员 PowerShell 里执行 net stop winnat，等几秒再 net start winnat 即可释放这些端口；"
+        "仍然失败就重启一次电脑。");
+}
 
 // 线性混色：t = 0 返回 color 本身，t = 1 返回 toward。
 //
@@ -238,19 +254,290 @@ QString Utils::resolveAdbExecutable(const QString& input)
 QString Utils::adbFailureHint(const QString& errorOutput)
 {
     const QString text = errorOutput.toLower();
-    const bool daemonDown = text.contains(QLatin1String("failed to start daemon"))
-                            || text.contains(QLatin1String("cannot connect to daemon"))
-                            || text.contains(QLatin1String("could not read ok from adb server"));
     const bool logDenied = text.contains(QLatin1String("cannot open"))
                            && text.contains(QLatin1String("adb.log"));
-    if (!daemonDown && !logDenied)
+
+    if (!adbDaemonUnavailable(errorOutput) && !logDenied)
     {
         return QString();
     }
 
-    return QStringLiteral(
-        "adb 守护进程启动失败：无法写入日志文件 adb.log。"
+    if (logDenied)
+    {
+        return QStringLiteral(
+            "adb 守护进程启动失败：无法写入日志文件 adb.log（目录无权限或被占用）。"
+            "建议：重启 adb 服务（设置 → 数据与诊断）；仍失败则更换 adb.exe（设置 → 指定 adb）。");
+    }
+    const QString generic = QStringLiteral(
+        "adb 守护进程无响应（可能已经卡死，或被另一个 adb 版本占着 5037 端口）。"
         "建议：重启 adb 服务（设置 → 数据与诊断）；仍失败则更换 adb.exe（设置 → 指定 adb）。");
+    const QString ports = excludedPortsHint();
+    return ports.isEmpty() ? generic
+                           : generic + QStringLiteral("\n\n") + ports + QLatin1Char('\n')
+                                 + adbPortRealityCheck();
+}
+
+int Utils::probeLoopbackBinds(int attempts)
+{
+#ifdef Q_OS_WIN
+    if (attempts <= 0)
+    {
+        attempts = 16;
+    }
+    // WSAStartup 是引用计数式的：每次都调、从不 WSACleanup 会让计数一路上涨。
+    // Qt 自己早就初始化过 winsock，这里只需要确保一次。
+    static const bool winsockReady = []() {
+        WSADATA data;
+        return ::WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    if (!winsockReady)
+    {
+        return 0;
+    }
+    int failures = 0;
+    for (int i = 0; i < attempts; ++i)
+    {
+        const SOCKET socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (socket == INVALID_SOCKET)
+        {
+            ++failures;
+            continue;
+        }
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = 0;
+        if (::bind(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
+        {
+            ++failures;
+        }
+        ::closesocket(socket);
+    }
+    return failures;
+#else
+    Q_UNUSED(attempts);
+    return 0;
+#endif
+}
+
+QString Utils::portExclusionHint(const QString& errorOutput)
+{
+    const QString text = errorOutput.toLower();
+    const bool denied = text.contains(QLatin1String("forbidden by its access permissions"))
+                        || text.contains(QStringLiteral("以一种访问权限不允许的方式"))
+                        || text.contains(QLatin1String("wsaeacces"))
+                        || text.contains(QStringLiteral("10013"));
+    if (!denied)
+    {
+        return QString();
+    }
+    const QString ports = excludedPortsHint();
+    if (ports.isEmpty())
+    {
+        return QStringLiteral("系统拒绝了这个进程的本地端口（WSAEACCES/10013），"
+                              "但本机没有查到系统保留端口段 —— 更可能是防火墙或安全软件拦的。");
+    }
+    return QStringLiteral("系统拒绝了这个进程的本地端口（WSAEACCES/10013）。\n") + ports
+           + QLatin1Char('\n') + portRemedyText();
+}
+
+QString Utils::formatPortRanges(const QList<QPair<quint16, quint16>>& ranges)
+{
+    QStringList items;
+    items.reserve(ranges.size());
+    for (const auto& range : ranges)
+    {
+        items << (range.first == range.second
+                      ? QString::number(range.first)
+                      : QStringLiteral("%1-%2").arg(range.first).arg(range.second));
+    }
+    // 一行 6 项：25 段也就 5 行，日志里读得下去。
+    constexpr int kPerLine = 6;
+    QStringList lines;
+    for (int i = 0; i < items.size(); i += kPerLine)
+    {
+        lines << items.mid(i, kPerLine).join(QStringLiteral(", "));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString Utils::excludedPortsHint()
+{
+    const auto ranges = excludedTcpPortRanges();
+    if (ranges.isEmpty())
+    {
+        return QString();
+    }
+    QString text = QStringLiteral(
+                       "这可能是 Hyper-V 的保留端口造成的，当前 Hyper-V 的保留端口是：\n%1")
+                       .arg(formatPortRanges(ranges));
+    constexpr int kProbeAttempts = 16;
+    const int failures = probeLoopbackBinds(kProbeAttempts);
+    if (failures >= kProbeAttempts / 4)
+    {
+        text += QStringLiteral("\n（刚才连着试了 %1 次本地绑定，其中 %2 次被系统拒绝）")
+                    .arg(kProbeAttempts)
+                    .arg(failures);
+    }
+    return text;
+}
+
+QString Utils::adbPortRealityCheck()
+{
+    // 这句必须跟着清单一起出现：清单是"我们自己的服务已经避开了"，
+    // 但 adb 用的是系统动态端口，我们替它改不了 —— 不说清楚，
+    // 用户会以为清单列出来就等于 adb 也没事了。
+    return QStringLiteral(
+               "rs4a 无法改变 adb 的端口分配行为（adb 每次连接都要向系统申请临时端口），"
+               "所以 adb 仍可能被这些保留段打到：遇到连不上时请重试一次；持续失败就按下面处理。\n%1")
+        .arg(portRemedyText());
+}
+
+QString Utils::loopbackPortHint()
+{
+    constexpr int kProbeAttempts = 16;
+    const int failures = probeLoopbackBinds(kProbeAttempts);
+    // 偶发一两次是正常的（端口段里本来就有零星的保留块），成片失败才值得报。
+    if (failures < kProbeAttempts / 4)
+    {
+        return QString();
+    }
+    const QString intro =
+        QStringLiteral("本机端口分配异常：连续 %1 次本地绑定里有 %2 次被系统拒绝（WSAEACCES/10013），"
+                       "adb 和电脑文件系统转发会因此随机失败。")
+            .arg(kProbeAttempts)
+            .arg(failures);
+    const QString ports = excludedPortsHint();
+    return ports.isEmpty() ? intro + QLatin1Char('\n') + portRemedyText()
+                           : intro + QLatin1Char('\n') + ports + QLatin1Char('\n') + portRemedyText();
+}
+
+QList<QPair<quint16, quint16>> Utils::parseExcludedPortRanges(const QString& output)
+{
+    QList<QPair<quint16, quint16>> ranges;
+    static const QRegularExpression row(QStringLiteral("^\\s*(\\d{1,5})\\s+(\\d{1,5})(?:\\s|$)"));
+    for (const QString& line : output.split(QLatin1Char('\n')))
+    {
+        const auto match = row.match(line);
+        if (!match.hasMatch())
+        {
+            continue;
+        }
+        bool startOk = false;
+        bool endOk = false;
+        const uint start = match.captured(1).toUInt(&startOk);
+        const uint end = match.captured(2).toUInt(&endOk);
+        if (startOk && endOk && start <= end && end <= 65535)
+        {
+            ranges.append(qMakePair(static_cast<quint16>(start), static_cast<quint16>(end)));
+        }
+    }
+    return ranges;
+}
+
+QList<QPair<quint16, quint16>> Utils::excludedTcpPortRanges()
+{
+#ifdef Q_OS_WIN
+    QProcess process;
+    process.start(QStringLiteral("netsh"),
+                  {QStringLiteral("int"), QStringLiteral("ipv4"), QStringLiteral("show"),
+                   QStringLiteral("excludedportrange"), QStringLiteral("protocol=tcp")});
+    if (!process.waitForFinished(4000))
+    {
+        process.kill();
+        return {};
+    }
+    // 没有保留段时 netsh 的退出码并不稳定，所以不看退出码，只看输出能不能解析出东西。
+    return parseExcludedPortRanges(QString::fromLocal8Bit(process.readAllStandardOutput()));
+#else
+    return {};
+#endif
+}
+
+QString Utils::excludedPortSummary()
+{
+    const auto ranges = excludedTcpPortRanges();
+    if (ranges.isEmpty())
+    {
+        return QString();
+    }
+    // 括号里给完整清单，而不是"从 80 到 64677"这种跨度 —— 要排查时能直接对照。
+    return QStringLiteral(
+               "检测到 %1 段系统保留端口（%2），rs4a 自己的服务（电脑目录服务、SMB 转发）"
+               "已经避开它们。\n%3")
+        .arg(ranges.size())
+        .arg(formatPortRanges(ranges))
+        .arg(adbPortRealityCheck());
+}
+
+quint16 Utils::pickLoopbackPort()
+{
+#ifdef Q_OS_WIN
+    // 保留段是服务启动时写进去的，短时间内不会变；一分钟内复用上一次的查询结果，
+    // 免得每次挂载都去起一个 netsh 进程。
+    static QList<QPair<quint16, quint16>> cachedRanges;
+    static QElapsedTimer cacheStamp;
+    if (!cacheStamp.isValid() || cacheStamp.elapsed() > 60000)
+    {
+        cachedRanges = excludedTcpPortRanges();
+        cacheStamp.start();
+    }
+
+    // 端口段正处在失败"爆发期"时，**更不能**交回系统分配：系统分配的游标会卡在
+    // 保留段里连续被拒（实测 bind(0) 连续 100 次全失败），而显式绑定一个保留段
+    // 之外的端口在同一时刻是 100% 成功的（实测 32000-34999 共 200 次全过）。
+    // 所以这里只按清单 + 真绑一次来判断，不看探测结果。
+
+    // 挑的窗口刻意避开两片区域：
+    //   · 49152 以上是 Windows 的动态端口段，Hyper-V/WinNAT 的保留段全在里面；
+    //   · 1024 以下要管理员权限。
+    // 24000–39999 这段几乎不会被系统或常见软件占用，撞上了还有真绑一次的验证兜着。
+    static std::mt19937 engine{std::random_device{}()};
+    std::uniform_int_distribution<int> pick(24000, 39999);
+    for (int attempt = 0; attempt < 24; ++attempt)
+    {
+        const quint16 port = static_cast<quint16>(pick(engine));
+        bool excluded = false;
+        for (const auto& range : cachedRanges)
+        {
+            if (port >= range.first && port <= range.second)
+            {
+                excluded = true;
+                break;
+            }
+        }
+        if (excluded)
+        {
+            continue;
+        }
+        // 真绑一次确认没被占：绑完立刻放开，子进程马上就会接手。
+        const SOCKET socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (socket == INVALID_SOCKET)
+        {
+            continue;
+        }
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(port);
+        const bool bound = ::bind(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+        ::closesocket(socket);
+        if (bound)
+        {
+            return port;
+        }
+    }
+#endif
+    return 0;
+}
+
+bool Utils::adbDaemonUnavailable(const QString& errorOutput)
+{
+    const QString text = errorOutput.toLower();
+    return text.contains(QLatin1String("failed to start daemon"))
+           || text.contains(QLatin1String("cannot connect to daemon"))
+           || text.contains(QLatin1String("could not read ok from adb server"))
+           || text.contains(QLatin1String("failed to check server version"));
 }
 
 // ---------------------------------------------------------------------------

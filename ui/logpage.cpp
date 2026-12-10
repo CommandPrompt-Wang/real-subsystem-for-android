@@ -351,6 +351,26 @@ void LogPage::initConnections()
 
     connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode) {
         applyTheme();
+        QScrollBar* bar = ui->editLog->verticalScrollBar();
+        const int scroll = bar->value();
+        const bool follow = scroll >= bar->maximum();
+        const QTextCursor selection = ui->editLog->textCursor();
+        const int anchor = selection.anchor();
+        const int position = selection.position();
+        ui->editLog->setUpdatesEnabled(false);
+        ui->editLog->clear();
+        const auto entries = LogBus::instance()->entries();
+        for (const auto& entry : entries)
+        {
+            ui->editLog->appendHtml(formatEntry(entry));
+        }
+        QTextCursor cursor = ui->editLog->textCursor();
+        const int last = ui->editLog->document()->characterCount() - 1;
+        cursor.setPosition(qMin(anchor, last));
+        cursor.setPosition(qMin(position, last), QTextCursor::KeepAnchor);
+        ui->editLog->setTextCursor(cursor);
+        bar->setValue(follow ? bar->maximum() : scroll);
+        ui->editLog->setUpdatesEnabled(true);
     });
 }
 

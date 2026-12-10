@@ -5,6 +5,9 @@ project(ela_smoke LANGUAGES CXX)
 #   cmake -S tests/smoke -B build/smoke -G Ninja -DCMAKE_PREFIX_PATH=F:/Qt/6.11.0/mingw_64
 #   cmake --build build/smoke
 #   ./build/smoke/ela_smoke.exe      # 正常退出并生成 smoke_light.png / smoke_dark.png / smoke.log
+#   ./build/smoke/ela_smoke.exe --toast-stack
+#       ← 只跑提示条的自动消失回归（含连弹堆叠、界面线程卡死、最小化窗口、
+#         ElaWindow 宿主四种场景，约 80s，结果写 toast_stack.log）
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,15 +40,38 @@ add_executable(ela_smoke main.cpp
     "${CMAKE_CURRENT_LIST_DIR}/../../app/appconfig.h"
     "${CMAKE_CURRENT_LIST_DIR}/../../app/logbus.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../app/logbus.h"
+    # 提示条的"到点自动消失"是纯动画 + 定时器逻辑，能离屏复现（--toast-stack）。
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets/toast.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets/toast.h"
+    # 任务中心：图标居中 / 三种状态（转圈·完成·失败）都要能离屏断言。
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets/taskcenter.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets/taskcenter.h"
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets/elateachingtip.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets/elateachingtip.h"
+    "${CMAKE_CURRENT_LIST_DIR}/../../app/taskbus.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../app/taskbus.h"
 )
 target_include_directories(ela_smoke PRIVATE
     "${ELA_STAGE_DIR}/ElaWidgetTools"
     "${CMAKE_CURRENT_LIST_DIR}/../.."
     "${CMAKE_CURRENT_LIST_DIR}/../../adb"
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui"
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets"
     "${CMAKE_CURRENT_LIST_DIR}/../../app")
 ela_widget_tools_link(ela_smoke)
 
+# adb/utils.cpp 里的本地端口体检会调 winsock 的 bind()；
+# elateachingtip.cpp 用 DwmSetWindowAttribute 关掉窗口圆角/描边。
+if(WIN32)
+    target_link_libraries(ela_smoke PRIVATE ws2_32 dwmapi)
+endif()
+
 enable_testing()
+qt_add_resources(ela_smoke pinyin_test_dictionary
+    PREFIX "/pinyin"
+    BASE "../../third_party/pinyin-data"
+    FILES ../../third_party/pinyin-data/pinyin.txt)
+add_test(NAME pinyin_search COMMAND ela_smoke --pinyin-search)
 add_test(NAME ela_smoke COMMAND ela_smoke)
 # 离屏渲染：headless 环境（CI / 远程会话）也能跑，不弹真实窗口。
 set_tests_properties(ela_smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

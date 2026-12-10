@@ -37,7 +37,7 @@ get_filename_component(_ELA_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(ELA_SUBMODULE_DIR "${_ELA_REPO_ROOT}/third_party/ElaWidgetTools" CACHE PATH
     "ElaWidgetTools 子模块路径（只读，任何情况下都不会被修改）")
 set(ELA_PATCH_FILE "${_ELA_REPO_ROOT}/patches/ela-qt611.patch" CACHE FILEPATH
-    "施加到暂存副本上的补丁（Qt 6.11 兼容 + ElaContentDialog 崩溃修复）")
+    "施加到暂存副本上的补丁（Qt 6.11 兼容 + ElaContentDialog 崩溃修复 + 抽屉分割线修复）")
 set(ELA_STAGE_DIR "${CMAKE_BINARY_DIR}/_ela/ElaWidgetTools-src" CACHE PATH
     "暂存并打补丁后的 ELA 源码（位于构建树内，可随时删除重建）")
 set(ELA_LIB_BUILD_DIR "${CMAKE_BINARY_DIR}/_ela/ElaWidgetTools-lib" CACHE PATH
@@ -201,6 +201,18 @@ function(_ela_stage)
         message(FATAL_ERROR
             "[ElaWidgetTools] patch had no effect: ElaContentDialog.cpp still uses nullptr as the timer context,"
             "which crashes the dialog after it is destroyed.\n  patch: ${ELA_PATCH_FILE}")
+    endif()
+
+    # 7) 抽屉分割线必须跳过隐藏子项。
+    #
+    #   上游按每个子项的 height() 累加来画分割线，而子项 hide() 之后布局不再给它几何、
+    #   height() 却留着旧值 —— 累加位置和真实布局错开，线就画到相邻内容里去了
+    #   （现场表现：一整块内容被一条线切成两半）。
+    file(READ "${ELA_STAGE_DIR}/ElaWidgetTools/Development/ElaDrawerContainer.cpp" _drawer_check)
+    if(NOT _drawer_check MATCHES "isVisible\\(\\)")
+        message(FATAL_ERROR
+            "[ElaWidgetTools] patch had no effect: ElaDrawerContainer.cpp still draws drawer dividers"
+            "for hidden children, which misplaces them into neighbouring rows.\n  patch: ${ELA_PATCH_FILE}")
     endif()
 
     file(WRITE "${_stamp_file}" "${_want}")

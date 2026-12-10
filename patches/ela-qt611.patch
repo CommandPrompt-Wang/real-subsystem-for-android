@@ -831,3 +831,39 @@ index 3c1b95c..06707a0 100644
  
  private:
      ElaText* _toolTipText{nullptr};
+
+diff --git a/ElaWidgetTools/Development/ElaDrawerContainer.cpp b/ElaWidgetTools/Development/ElaDrawerContainer.cpp
+--- a/ElaWidgetTools/Development/ElaDrawerContainer.cpp
++++ b/ElaWidgetTools/Development/ElaDrawerContainer.cpp
+@@ -103,10 +103,30 @@
+         QRect foregroundRect(1, 1 - 2 * _pBorderRadius, width() - 2, height() - 2 + 2 * _pBorderRadius);
+         painter.drawRoundedRect(foregroundRect, _pBorderRadius, _pBorderRadius);
+         // 分割线绘制
++        // [patch] 只累加**可见**子项：hide() 之后布局不再给子项几何，但 height()
++        // 还留着隐藏前的值；照它累加会把分割线画到别的行里去（现场表现是
++        // 一整块内容被一条线切成两半）。顺带保持"最后一个可见子项下面不画线"。
+         int drawerHeight = 0;
+-        for (int i = 0; i < _drawerWidgetList.count() - 1; i++)
++        for (int i = 0; i < _drawerWidgetList.count(); i++)
+         {
+             QWidget* drawerWidget = _drawerWidgetList[i];
++            if (!drawerWidget->isVisible())
++            {
++                continue;
++            }
++            bool hasVisibleNext = false;
++            for (int j = i + 1; j < _drawerWidgetList.count(); j++)
++            {
++                if (_drawerWidgetList[j]->isVisible())
++                {
++                    hasVisibleNext = true;
++                    break;
++                }
++            }
++            if (!hasVisibleNext)
++            {
++                break;
++            }
+             drawerHeight += drawerWidget->height();
+             painter.drawLine(0, drawerHeight, width(), drawerHeight);
+         }

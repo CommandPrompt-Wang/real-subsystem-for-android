@@ -11,6 +11,7 @@
 namespace {
 
 constexpr double historySeconds = 60;
+constexpr double logarithmicUnit = 1000; // 1 kbps below which the scale is nearly linear.
 
 double automaticScale(double peak)
 {
@@ -83,32 +84,47 @@ void BandwidthChart::paintEvent(QPaintEvent*)
         }
     }
     const double top = m_capacity > 0 ? m_capacity : automaticScale(peak);
-    const int labelWidth = std::max(metrics.horizontalAdvance(rateText(top)),
-                                    metrics.horizontalAdvance(rateText(top / 2)));
+    const auto fraction = [top](double value) {
+        return std::log1p(std::clamp(value, 0.0, top) / logarithmicUnit) /
+               std::log1p(top / logarithmicUnit);
+    };
+    const int labelWidth = metrics.horizontalAdvance(rateText(top));
     const QRectF plot = QRectF(rect()).adjusted(0, metrics.height() / 2.0,
                                                -labelWidth - UiStyle::TitleDescSpacing,
                                                -metrics.height() - UiStyle::TitleDescSpacing);
     if (plot.width() <= 0 || plot.height() <= 0) {
         return;
     }
-    for (int row = 0; row <= 2; ++row) {
-        const qreal y = plot.top() + row * plot.height() / 2;
+    QVector<double> ticks{top};
+    qreal previousY = plot.top();
+    for (double value = std::pow(10.0, std::floor(std::log10(top))); value >= logarithmicUnit; value /= 10) {
+        const qreal y = plot.bottom() - fraction(value) * plot.height();
+        if (y - previousY >= metrics.height() + 4 &&
+            plot.bottom() - y >= metrics.height() + 4) {
+            ticks.append(value);
+            previousY = y;
+        }
+    }
+    ticks.append(0);
+    for (double value : ticks) {
+        const qreal y = plot.bottom() - fraction(value) * plot.height();
         painter.setPen(grid);
         painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
         painter.setPen(axis);
         painter.drawText(QPointF(plot.right() + UiStyle::TitleDescSpacing,
                                  y + (metrics.ascent() - metrics.descent()) / 2.0),
-                         rateText(top * (1 - row / 2.0)));
+                         rateText(value));
     }
     const QRectF scale(plot.left(), plot.bottom() + UiStyle::TitleDescSpacing,
                        plot.width(), metrics.height());
     painter.drawText(scale, Qt::AlignLeft, QStringLiteral("60 秒前"));
     painter.drawText(scale, Qt::AlignRight, QStringLiteral("现在"));
+    painter.drawText(scale, Qt::AlignCenter, QStringLiteral("对数刻度"));
 
     QPainterPath trace;
     for (const auto& sample : m_samples) {
         const QPointF point(plot.right() - (latest - sample.x()) / historySeconds * plot.width(),
-                            plot.bottom() - std::min(sample.y() / top, 1.0) * plot.height());
+                            plot.bottom() - fraction(sample.y()) * plot.height());
         if (trace.isEmpty() && trace.elementCount() == 0) {
             trace.moveTo(point);
         } else {

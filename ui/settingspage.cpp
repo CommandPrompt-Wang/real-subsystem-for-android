@@ -20,6 +20,8 @@
 #include "scrcpy/scrcpyconnection.h"
 #include "appwindowmemory.h"
 #include "confirmdialog.h"
+#include "dangerpushbutton.h"
+#include "ElaColorDialog.h"
 #include "utils.h"
 #include "logbus.h"
 #include "notify.h"
@@ -161,6 +163,14 @@ ElaText* SettingsPage::detailText(const QString& text, QWidget* parent)
     UiStyle::ApplyDetailTextColor(label);
     m_detailLabels.append(label);
     return label;
+}
+
+DrawerRow::Row SettingsPage::addDrawerRow(ElaDrawerArea* drawer, const QString& title,
+                                          const QString& description)
+{
+    const auto row = DrawerRow::add(drawer, title, description);
+    m_detailLabels.append(row.detail);
+    return row;
 }
 
 SettingsPage::SettingsPage(QWidget* parent)
@@ -411,30 +421,17 @@ SettingsPage::SettingsPage(QWidget* parent)
     pcStorageDrawer->setDrawerHeader(pcStorageHeader);
     root->addWidget(pcStorageDrawer);
 
-    const auto addPcStorageRow = [this](const QString& title, const QString& description) {
-        auto* body = new QWidget;
-        auto* bodyLayout = new QVBoxLayout(body);
-        bodyLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::ListRowMarginV,
-                                        UiStyle::CardMargin, UiStyle::ListRowMarginV);
-        bodyLayout->setSpacing(UiStyle::TitleDescSpacing);
-        auto* row = new QHBoxLayout;
-        row->setSpacing(UiStyle::DrawerRowSpacing);
-        row->addWidget(new ElaText(title, UiStyle::FontItemTitle, body));
-        row->addStretch();
-        bodyLayout->addLayout(row);
-        if (!description.isEmpty()) {
-            auto* detail = detailText(description, body);
-            detail->setWordWrap(true);
-            bodyLayout->addWidget(detail);
-        }
-        return std::make_pair(body, row);
+    // 和别的抽屉行共用同一套排版（标题 + 预留的说明行），行高与基线才一致。
+    const auto addPcStorageRow = [this, pcStorageDrawer](const QString& title,
+                                                         const QString& description) {
+        const auto row = addDrawerRow(pcStorageDrawer, title, description);
+        return std::make_pair(row.widget, row.layout);
     };
     auto [autoBody, autoRow] = addPcStorageRow(QStringLiteral("自动挂载"), {});
     auto* autoMount = new ElaToggleSwitch(autoBody);
     autoMount->setIsToggled(AppConfig::pcStorageAutoMount);
     autoMount->setToolTip(QStringLiteral("设备上线时按当前模式启动 SMB 转发或挂载模拟磁盘"));
     autoRow->addWidget(autoMount);
-    pcStorageDrawer->addDrawer(autoBody);
     connect(autoMount, &ElaToggleSwitch::toggled, this, [this](bool enabled) {
         AppConfig::pcStorageAutoMount = enabled;
         AppConfig::save();
@@ -444,7 +441,6 @@ SettingsPage::SettingsPage(QWidget* parent)
     auto [editBody, editRow] = addPcStorageRow(QStringLiteral("编辑节点"), QStringLiteral("设置挂载路径"));
     auto* pcStorageEdit = new ElaPushButton(QStringLiteral("打开编辑窗口"), editBody);
     editRow->addWidget(pcStorageEdit);
-    pcStorageDrawer->addDrawer(editBody);
 
     auto [modeBody, modeRow] = addPcStorageRow(QStringLiteral("默认模式"),
         QStringLiteral("SMB 转发需要支持 SMB 的文件管理器，模拟磁盘需要 Root，可由系统文件管理器识别。"));
@@ -454,7 +450,6 @@ SettingsPage::SettingsPage(QWidget* parent)
     defaultDisk->setChecked(AppConfig::pcStorageDefaultDiskMode);
     modeRow->addWidget(defaultSmb);
     modeRow->addWidget(defaultDisk);
-    pcStorageDrawer->addDrawer(modeBody);
     connect(defaultDisk, &ElaRadioButton::toggled, this, [](bool checked) {
         AppConfig::pcStorageDefaultDiskMode = checked;
         AppConfig::save();
@@ -553,167 +548,142 @@ SettingsPage::SettingsPage(QWidget* parent)
     //   · CPU 渲染：GPU 驱动兼容性
     //   · 阻止软键盘弹出：注册 UHID 硬件键盘 + 服务端改 show_ime_with_hard_keyboard
     //   · 强制使用 sndcpy：sndcpy 默认只对 Android 10 生效，别的版本想用要显式开
+    // 条目多而且平时都不开，按用途分进几个抽屉；分区标题保留，作为各组之间的分界。
     m_sectionCompat = new ElaText(QStringLiteral("兼容性"), UiStyle::FontSectionTitle, m_content);
     UiStyle::ApplySemibold(m_sectionCompat);
     root->addWidget(m_sectionCompat);
-    addFilesystemToggle(QStringLiteral("为 SMB 2.1 提供只读访问支持"),
-                        QStringLiteral("针对电脑文件系统挂载。安全起见不提供明文读写，如需要请自行架设 SMB 2.1 服务器。"),
-                        AppConfig::pcSmb21ReadOnly, true);
 
-    auto* gpuCard = new ElaScrollPageArea(m_content);
-    gpuCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* gpuLayout = new QHBoxLayout(gpuCard);
-    gpuLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* gpuText = new QWidget(gpuCard);
-    gpuText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* gpuTextLayout = new QVBoxLayout(gpuText);
-    gpuTextLayout->setContentsMargins(0, 0, 0, 0);
-    gpuTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    gpuTextLayout->addWidget(new ElaText(QStringLiteral("CPU渲染"), UiStyle::FontItemTitle, gpuText));
-    auto* gpuDescription = detailText(QStringLiteral("排查兼容性问题"), gpuText);
-    gpuDescription->setWordWrap(false);
-    gpuDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    gpuTextLayout->addWidget(gpuDescription);
-    gpuLayout->addWidget(gpuText);
-    gpuLayout->addStretch();
-    m_swGpuRendering = new ElaToggleSwitch(gpuCard);
-    m_swGpuRendering->setIsToggled(!AppConfig::gpuRendering);
-    m_swGpuRendering->setToolTip(
-        QStringLiteral("默认关闭：使用 GPU 渲染。\n开启：使用 CPU 渲染排查兼容性问题，下次打开投屏窗口生效。"));
-    gpuLayout->addWidget(m_swGpuRendering);
-    root->addWidget(gpuCard);
+    const auto addSettingsDrawer = [this, root](const QString& title) {
+        auto* drawer = new ElaDrawerArea(m_content);
+        drawer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        drawer->setHeaderHeight(54);
+        auto* header = new QWidget;
+        auto* headerLayout = new QHBoxLayout(header);
+        headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin,
+                                         UiStyle::CardMargin, UiStyle::CardMargin);
+        headerLayout->addWidget(new ElaText(title, UiStyle::FontItemTitle, header));
+        headerLayout->addStretch();
+        drawer->setDrawerHeader(header);
+        root->addWidget(drawer);
+        return drawer;
+    };
 
-    auto* keyboardCard = new ElaScrollPageArea(m_content);
-    keyboardCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* keyboardLayout = new QHBoxLayout(keyboardCard);
-    keyboardLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* keyboardText = new QWidget(keyboardCard);
-    keyboardText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* keyboardTextLayout = new QVBoxLayout(keyboardText);
-    keyboardTextLayout->setContentsMargins(0, 0, 0, 0);
-    keyboardTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    keyboardTextLayout->addWidget(
-        new ElaText(QStringLiteral("阻止软键盘弹出"), UiStyle::FontItemTitle, keyboardText));
-    auto* keyboardDescription = detailText(QStringLiteral("避免遮挡界面"), keyboardText);
-    keyboardDescription->setWordWrap(false);
-    keyboardDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    keyboardTextLayout->addWidget(keyboardDescription);
-    keyboardLayout->addWidget(keyboardText);
-    keyboardLayout->addStretch();
-    m_swPreventSoftKeyboard = new ElaToggleSwitch(keyboardCard);
-    m_swPreventSoftKeyboard->setIsToggled(AppConfig::preventSoftKeyboard);
-    m_swPreventSoftKeyboard->setToolTip(
-        QStringLiteral("开启：投屏时向设备注册一个 UHID 硬件键盘（系统眼里就是一把真键盘，"
-                       "走设备自己的键位布局），桌面窗口有焦点时输入框不再弹出软键盘。\n"
-                       "窗口失焦（比如切到应用窗口）或退出投屏时会注销这把键盘，输入法恢复。\n"
-                       "关闭：继续使用系统 SDK 键盘注入，软键盘照常弹出。"));
-    keyboardLayout->addWidget(m_swPreventSoftKeyboard);
-    root->addWidget(keyboardCard);
+    // 电脑文件系统：SMB 2.1 只读 + 提权终端能不能看到映射盘符
+    auto* compatFilesystem = addSettingsDrawer(QStringLiteral("电脑文件系统"));
+    {
+        const auto row = addDrawerRow(
+            compatFilesystem, QStringLiteral("为 SMB 2.1 提供只读访问支持"),
+            QStringLiteral("针对电脑文件系统挂载。安全起见不提供明文读写，如需要请自行架设 SMB 2.1 服务器。"));
+        auto* smb21 = new ElaToggleSwitch(row.widget);
+        smb21->setIsToggled(AppConfig::pcSmb21ReadOnly);
+        row.layout->addWidget(smb21);
+        connect(smb21, &ElaToggleSwitch::toggled, this, [this](bool checked) {
+            AppConfig::pcSmb21ReadOnly = checked;
+            AppConfig::save();
+            emit pcStorageNodesChanged();
+        });
+    }
+    {
+        // EnableLinkedConnections 决定"UAC 提升的进程能不能共用当前用户映射的网络驱动器"。
+        // Windows 只在登录时读它，所以改完必须注销或重启 —— 文案里要写清楚。
+        const auto row = addDrawerRow(compatFilesystem,
+                                      QStringLiteral("切换 EnableLinkedConnections 状态"),
+                                      linkedConnectionsText());
+        m_linkedConnectionsDescription = row.detail;
+        m_btLinkedConnections = new ElaPushButton(QStringLiteral("切换"), row.widget);
+        row.layout->addWidget(m_btLinkedConnections);
+        connect(m_btLinkedConnections, &ElaPushButton::clicked, this,
+                &SettingsPage::toggleLinkedConnections);
+    }
+    connect(&m_linkedConnections, &LinkedConnections::finished, this,
+            [this](bool success, bool declined, const QString& error) {
+                m_btLinkedConnections->setEnabled(true);
+                m_btLinkedConnections->setText(QStringLiteral("切换"));
+                updateLinkedConnectionsState();
+                if (success) {
+                    notifySuccess(this, QStringLiteral("EnableLinkedConnections 已切换"),
+                                  QStringLiteral("注销或重启后生效。"));
+                } else if (declined) {
+                    notifyWarning(this, QStringLiteral("已取消管理员授权"),
+                                  QStringLiteral("系统设置没有改变。"));
+                } else {
+                    notifyError(this, QStringLiteral("无法切换 EnableLinkedConnections"), error);
+                }
+            });
 
-    auto* createWindowCard = new ElaScrollPageArea(m_content);
-    createWindowCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* createWindowLayout = new QHBoxLayout(createWindowCard);
-    createWindowLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* createWindowText = new QWidget(createWindowCard);
-    createWindowText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* createWindowTextLayout = new QVBoxLayout(createWindowText);
-    createWindowTextLayout->setContentsMargins(0, 0, 0, 0);
-    createWindowTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    createWindowTextLayout->addWidget(
-        new ElaText(QStringLiteral("尝试响应窗口创建功能"), UiStyle::FontItemTitle, createWindowText));
-    auto* createWindowDescription =
-        detailText(QStringLiteral("响应微信小程序、Edge 新窗口的创建，若存在问题可关闭。关闭后会在同一窗口打开。"),
-                   createWindowText);
-    createWindowDescription->setWordWrap(true);
-    createWindowDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    createWindowTextLayout->addWidget(createWindowDescription);
-    createWindowLayout->addWidget(createWindowText);
-    createWindowLayout->addStretch();
-    m_swSyncWindowCreation = new ElaToggleSwitch(createWindowCard);
-    m_swSyncWindowCreation->setIsToggled(AppConfig::syncWindowCreation);
-    m_swSyncWindowCreation->setToolTip(
-        QStringLiteral("开启：应用自己新开窗口时，桌面上补一路对应的投屏窗口。\n"
-                       "关闭：新窗口仍在原来那个投屏窗口里显示。"));
-    createWindowLayout->addWidget(m_swSyncWindowCreation);
-    root->addWidget(createWindowCard);
+    // 投屏与窗口：渲染路径 + 应用自建窗口的补窗行为
+    auto* compatMirror = addSettingsDrawer(QStringLiteral("投屏与窗口"));
+    {
+        const auto row = addDrawerRow(compatMirror, QStringLiteral("CPU渲染"),
+                                      QStringLiteral("排查兼容性问题"));
+        m_swGpuRendering = new ElaToggleSwitch(row.widget);
+        m_swGpuRendering->setIsToggled(!AppConfig::gpuRendering);
+        m_swGpuRendering->setToolTip(
+            QStringLiteral("默认关闭：使用 GPU 渲染。\n开启：使用 CPU 渲染排查兼容性问题，下次打开投屏窗口生效。"));
+        row.layout->addWidget(m_swGpuRendering);
+    }
+    {
+        const auto row = addDrawerRow(
+            compatMirror, QStringLiteral("尝试响应窗口创建功能"),
+            QStringLiteral("响应微信小程序、Edge 新窗口的创建，若存在问题可关闭。关闭后会在同一窗口打开。"));
+        m_swSyncWindowCreation = new ElaToggleSwitch(row.widget);
+        m_swSyncWindowCreation->setIsToggled(AppConfig::syncWindowCreation);
+        m_swSyncWindowCreation->setToolTip(
+            QStringLiteral("开启：应用自己新开窗口时，桌面上补一路对应的投屏窗口。\n"
+                           "关闭：新窗口仍在原来那个投屏窗口里显示。"));
+        row.layout->addWidget(m_swSyncWindowCreation);
+    }
 
-    auto* imeCard = new ElaScrollPageArea(m_content);
-    imeCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* imeLayout = new QHBoxLayout(imeCard);
-    imeLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* imeText = new QWidget(imeCard);
-    auto* imeTextLayout = new QVBoxLayout(imeText);
-    imeTextLayout->setContentsMargins(0, 0, 0, 0);
-    imeTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    imeTextLayout->addWidget(
-        new ElaText(QStringLiteral("传递本机输入法"), UiStyle::FontItemTitle, imeText));
-    imeTextLayout->addWidget(detailText(QStringLiteral("关闭后只能打英文"), imeText));
-    imeLayout->addWidget(imeText);
-    imeLayout->addStretch();
-    auto* forwardLocalIme = new ElaToggleSwitch(imeCard);
-    forwardLocalIme->setIsToggled(AppConfig::forwardLocalIme);
-    imeLayout->addWidget(forwardLocalIme);
-    root->addWidget(imeCard);
+    // 输入与键盘：软键盘抑制 + 本机输入法转发
+    auto* compatInput = addSettingsDrawer(QStringLiteral("输入与键盘"));
+    {
+        const auto row = addDrawerRow(compatInput, QStringLiteral("阻止软键盘弹出"),
+                                      QStringLiteral("避免遮挡界面"));
+        m_swPreventSoftKeyboard = new ElaToggleSwitch(row.widget);
+        m_swPreventSoftKeyboard->setIsToggled(AppConfig::preventSoftKeyboard);
+        m_swPreventSoftKeyboard->setToolTip(
+            QStringLiteral("开启：投屏时向设备注册一个 UHID 硬件键盘（系统眼里就是一把真键盘，"
+                           "走设备自己的键位布局），桌面窗口有焦点时输入框不再弹出软键盘。\n"
+                           "窗口失焦（比如切到应用窗口）或退出投屏时会注销这把键盘，输入法恢复。\n"
+                           "关闭：继续使用系统 SDK 键盘注入，软键盘照常弹出。"));
+        row.layout->addWidget(m_swPreventSoftKeyboard);
+    }
+    {
+        const auto row = addDrawerRow(compatInput, QStringLiteral("传递本机输入法"),
+                                      QStringLiteral("关闭后只能打英文"));
+        auto* forwardLocalIme = new ElaToggleSwitch(row.widget);
+        forwardLocalIme->setIsToggled(AppConfig::forwardLocalIme);
+        row.layout->addWidget(forwardLocalIme);
+        connect(forwardLocalIme, &ElaToggleSwitch::toggled, this, [](bool checked) {
+            AppConfig::forwardLocalIme = checked;
+            AppConfig::save();
+            SessionBus::instance()->notifyForwardLocalImeChanged();
+        });
+    }
 
-    connect(forwardLocalIme, &ElaToggleSwitch::toggled, this, [](bool checked) {
-        AppConfig::forwardLocalIme = checked;
-        AppConfig::save();
-        SessionBus::instance()->notifyForwardLocalImeChanged();
-    });
-
-    auto* forceSndcpyCard = new ElaScrollPageArea(m_content);
-    forceSndcpyCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* forceSndcpyLayout = new QHBoxLayout(forceSndcpyCard);
-    forceSndcpyLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* forceSndcpyText = new QWidget(forceSndcpyCard);
-    forceSndcpyText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* forceSndcpyTextLayout = new QVBoxLayout(forceSndcpyText);
-    forceSndcpyTextLayout->setContentsMargins(0, 0, 0, 0);
-    forceSndcpyTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    forceSndcpyTextLayout->addWidget(
-        new ElaText(QStringLiteral("强制使用sndcpy"), UiStyle::FontItemTitle, forceSndcpyText));
-    auto* forceSndcpyDescription =
-        detailText(QStringLiteral("sndcpy默认只对Android 10生效"), forceSndcpyText);
-    forceSndcpyDescription->setWordWrap(false);
-    forceSndcpyDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    forceSndcpyTextLayout->addWidget(forceSndcpyDescription);
-    forceSndcpyLayout->addWidget(forceSndcpyText);
-    forceSndcpyLayout->addStretch();
-    m_swForceSndcpy = new ElaToggleSwitch(forceSndcpyCard);
-    m_swForceSndcpy->setIsToggled(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
-    m_swForceSndcpy->setToolTip(
-        QStringLiteral("开启：Android 11+ 也用 sndcpy 转发声音（需要设备上授权“录制/投放”）。\n"
-                       "关闭：按 Android 版本自动选择 —— 11+ 用 scrcpy 自带音频，10 用 sndcpy。\n"
-                       "下次启动投屏生效。"));
-    forceSndcpyLayout->addWidget(m_swForceSndcpy);
-    root->addWidget(forceSndcpyCard);
-
-    auto* forceMixCard = new ElaScrollPageArea(m_content);
-    forceMixCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* forceMixLayout = new QHBoxLayout(forceMixCard);
-    forceMixLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* forceMixText = new QWidget(forceMixCard);
-    forceMixText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto* forceMixTextLayout = new QVBoxLayout(forceMixText);
-    forceMixTextLayout->setContentsMargins(0, 0, 0, 0);
-    forceMixTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    forceMixTextLayout->addWidget(
-        new ElaText(QStringLiteral("强制混合所有音频输出"), UiStyle::FontItemTitle, forceMixText));
-    auto* forceMixDescription =
-        detailText(QStringLiteral("调试用：不按应用过滤，采集所有应用的声音"), forceMixText);
-    forceMixDescription->setWordWrap(false);
-    forceMixDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    forceMixTextLayout->addWidget(forceMixDescription);
-    forceMixLayout->addWidget(forceMixText);
-    forceMixLayout->addStretch();
-    m_swForceMixAudio = new ElaToggleSwitch(forceMixCard);
-    m_swForceMixAudio->setIsToggled(AppConfig::forceMixAudio);
-    m_swForceMixAudio->setToolTip(
-        QStringLiteral("开启：任何窗口都抓取设备全部音频（等同 Android 13 以下的回退行为）。\n"
-                       "关闭：应用窗口只抓它自己的应用，桌面窗口抓全部。"));
-    forceMixLayout->addWidget(m_swForceMixAudio);
-    root->addWidget(forceMixCard);
-
+    // 声音：采集后端与采集范围
+    auto* compatAudio = addSettingsDrawer(QStringLiteral("声音"));
+    {
+        const auto row = addDrawerRow(compatAudio, QStringLiteral("强制使用sndcpy"),
+                                      QStringLiteral("sndcpy默认只对Android 10生效"));
+        m_swForceSndcpy = new ElaToggleSwitch(row.widget);
+        m_swForceSndcpy->setIsToggled(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
+        m_swForceSndcpy->setToolTip(
+            QStringLiteral("开启：Android 11+ 也用 sndcpy 转发声音（需要设备上授权“录制/投放”）。\n"
+                           "关闭：按 Android 版本自动选择 —— 11+ 用 scrcpy 自带音频，10 用 sndcpy。\n"
+                           "下次启动投屏生效。"));
+        row.layout->addWidget(m_swForceSndcpy);
+    }
+    {
+        const auto row = addDrawerRow(compatAudio, QStringLiteral("强制混合所有音频输出"),
+                                      QStringLiteral("调试用：不按应用过滤，采集所有应用的声音"));
+        m_swForceMixAudio = new ElaToggleSwitch(row.widget);
+        m_swForceMixAudio->setIsToggled(AppConfig::forceMixAudio);
+        m_swForceMixAudio->setToolTip(
+            QStringLiteral("开启：任何窗口都抓取设备全部音频（等同 Android 13 以下的回退行为）。\n"
+                           "关闭：应用窗口只抓它自己的应用，桌面窗口抓全部。"));
+        row.layout->addWidget(m_swForceMixAudio);
+    }
     // ---- 外观 ---------------------------------------------------------------
     //
     // 三选一：跟随系统（默认）/ 深色 / 浅色。
@@ -748,7 +718,84 @@ SettingsPage::SettingsPage(QWidget* parent)
     appearanceBodyLayout->addWidget(m_radioThemeLight);
 
     m_drawerAppearance->addDrawer(appearanceBody);
+
+    // 主题色单独占一个抽屉子项：Ela 会在相邻子项之间画分割线，正好是需求里那条线。
+    auto* accentBody = new QWidget;
+    auto* accentBodyLayout = new QVBoxLayout(accentBody);
+    accentBodyLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin,
+                                         UiStyle::CardMargin, UiStyle::CardMargin);
+    accentBodyLayout->setSpacing(12);
+    accentBodyLayout->addWidget(
+        new ElaText(QStringLiteral("主题色"), UiStyle::FontItemTitle, accentBody));
+
+    m_radioAccentDefault = new ElaRadioButton(QStringLiteral("默认"), accentBody);
+    m_radioAccentSystem = new ElaRadioButton(QStringLiteral("跟随系统"), accentBody);
+    m_radioAccentCustom = new ElaRadioButton(QStringLiteral("自定义"), accentBody);
+    accentBodyLayout->addWidget(m_radioAccentDefault);
+    accentBodyLayout->addWidget(m_radioAccentSystem);
+    {
+        auto* customRow = new QHBoxLayout;
+        customRow->setContentsMargins(0, 0, 0, 0);
+        customRow->addWidget(m_radioAccentCustom);
+        customRow->addStretch();
+        m_btAccentChoose = new ElaPushButton(QStringLiteral("选择..."), accentBody);
+        m_btAccentChoose->setFixedWidth(96);
+        customRow->addWidget(m_btAccentChoose);
+        accentBodyLayout->addLayout(customRow);
+    }
+    m_drawerAppearance->addDrawer(accentBody);
     root->addWidget(m_drawerAppearance);
+
+    // 三个主题色单选共用一个父控件 → 自动互斥。
+    const auto syncAccentRadios = [this] {
+        const QSignalBlocker blockDefault(m_radioAccentDefault);
+        const QSignalBlocker blockSystem(m_radioAccentSystem);
+        const QSignalBlocker blockCustom(m_radioAccentCustom);
+        m_radioAccentDefault->setChecked(AppConfig::appearanceAccent
+                                         == AppConfig::AppearanceAccent::Default);
+        m_radioAccentSystem->setChecked(AppConfig::appearanceAccent
+                                        == AppConfig::AppearanceAccent::System);
+        m_radioAccentCustom->setChecked(AppConfig::appearanceAccent
+                                        == AppConfig::AppearanceAccent::Custom);
+    };
+    syncAccentRadios();
+    connect(m_radioAccentDefault, &ElaRadioButton::toggled, this, [](bool checked) {
+        if (checked)
+        {
+            ThemeController::instance()->setAccentPreference(AppConfig::AppearanceAccent::Default);
+        }
+    });
+    connect(m_radioAccentSystem, &ElaRadioButton::toggled, this, [](bool checked) {
+        if (checked)
+        {
+            ThemeController::instance()->setAccentPreference(AppConfig::AppearanceAccent::System);
+        }
+    });
+    connect(m_radioAccentCustom, &ElaRadioButton::toggled, this, [](bool checked) {
+        if (checked)
+        {
+            // 只切到"自定义"：先用上次保存的颜色，要换颜色点右边的「选择...」。
+            ThemeController::instance()->setAccentPreference(AppConfig::AppearanceAccent::Custom);
+        }
+    });
+    connect(m_btAccentChoose, &ElaPushButton::clicked, this, [this, syncAccentRadios] {
+        ElaColorDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("选择主题色"));
+        dialog.setCurrentColor(QColor::fromString(AppConfig::appearanceAccentCustom));
+        connect(&dialog, &ElaColorDialog::colorSelected, this,
+                [syncAccentRadios](const QColor& color) {
+            if (!color.isValid())
+            {
+                return;
+            }
+            ThemeController::instance()->setAccentPreference(
+                AppConfig::AppearanceAccent::Custom, color.name(QColor::HexRgb));
+            syncAccentRadios();
+        });
+        dialog.exec();
+    });
+    connect(ThemeController::instance(), &ThemeController::accentPreferenceChanged, this,
+            [syncAccentRadios](AppConfig::AppearanceAccent) { syncAccentRadios(); });
 
     // 单选 → 偏好。toggled 会连未选中那个也发一次，只认 checked。
     connect(m_radioThemeSystem, &ElaRadioButton::toggled, this, [](bool checked) {
@@ -786,12 +833,45 @@ SettingsPage::SettingsPage(QWidget* parent)
     m_sectionData = new ElaText(QStringLiteral("数据与诊断"), UiStyle::FontSectionTitle, m_content);
     UiStyle::ApplySemibold(m_sectionData);
     root->addWidget(m_sectionData);
-    addFilesystemToggle(QStringLiteral("只读的电脑文件系统"),
-                        QStringLiteral("防止通过模拟磁盘修改电脑文件"),
-                        AppConfig::pcStorageReadOnly, true);
-    m_swFilesystemReadOnly = addFilesystemToggle(QStringLiteral("只读的手机文件系统"),
-                                                 QStringLiteral("防止意外更改"),
-                                                 AppConfig::filesystemReadOnly);
+    // 写入限制：三个开关管的是同一件事（能不能改电脑/手机上的文件、能不能动链接），
+    // 所以收进一个抽屉，别在页面上分三张卡。
+    auto* fsAccessDrawer = addSettingsDrawer(QStringLiteral("文件系统写入"));
+    {
+        const auto row = addDrawerRow(fsAccessDrawer, QStringLiteral("只读的电脑文件系统"),
+                                      QStringLiteral("防止通过模拟磁盘修改电脑文件"));
+        auto* readOnlyPc = new ElaToggleSwitch(row.widget);
+        readOnlyPc->setIsToggled(AppConfig::pcStorageReadOnly);
+        row.layout->addWidget(readOnlyPc);
+        connect(readOnlyPc, &ElaToggleSwitch::toggled, this, [this](bool checked) {
+            AppConfig::pcStorageReadOnly = checked;
+            AppConfig::save();
+            emit pcStorageNodesChanged();
+        });
+    }
+    {
+        const auto row = addDrawerRow(fsAccessDrawer, QStringLiteral("只读的手机文件系统"),
+                                      QStringLiteral("防止意外更改"));
+        m_swFilesystemReadOnly = new ElaToggleSwitch(row.widget);
+        m_swFilesystemReadOnly->setIsToggled(AppConfig::filesystemReadOnly);
+        row.layout->addWidget(m_swFilesystemReadOnly);
+        connect(m_swFilesystemReadOnly, &ElaToggleSwitch::toggled, this, [this](bool checked) {
+            AppConfig::filesystemReadOnly = checked;
+            AppConfig::save();
+            emit filesystemPreferencesChanged();
+        });
+    }
+    {
+        const auto row = addDrawerRow(fsAccessDrawer, QStringLiteral("开启命名空间写入"),
+                                      QStringLiteral("允许创建、删除、改名和修改链接。关闭后只能修改已有文件内容"));
+        m_swFilesystemNamespaceWrite = new ElaToggleSwitch(row.widget);
+        m_swFilesystemNamespaceWrite->setIsToggled(AppConfig::filesystemNamespaceWrite);
+        row.layout->addWidget(m_swFilesystemNamespaceWrite);
+        connect(m_swFilesystemNamespaceWrite, &ElaToggleSwitch::toggled, this, [this](bool checked) {
+            AppConfig::filesystemNamespaceWrite = checked;
+            AppConfig::save();
+            emit filesystemPreferencesChanged();
+        });
+    }
 
     m_drawerDebug = new ElaDrawerArea(m_content);
     m_drawerDebug->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -980,18 +1060,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     m_btClearWindowMemory = new ElaPushButton(QStringLiteral("清除"), memoryBody);
     memoryLayout->addWidget(m_btClearWindowMemory);
     m_btClearAllWindowMemory =
-        new ElaPushButton(QStringLiteral("全部清除"), memoryBody);
-    const auto updateClearAllButton = [this]() {
-        const QColor red = eTheme->getThemeMode() == ElaThemeType::Dark
-            ? QColor(0xFF, 0x99, 0xA4)
-            : QColor(0xC4, 0x2B, 0x1C);
-        Utils::setBtnCustomColor(m_btClearAllWindowMemory, red);
-    };
-    updateClearAllButton();
-    connect(eTheme, &ElaTheme::themeModeChanged, this,
-            [updateClearAllButton](ElaThemeType::ThemeMode) {
-                updateClearAllButton();
-            });
+        new DangerPushButton(QStringLiteral("全部清除"), memoryBody);
     memoryLayout->addWidget(m_btClearAllWindowMemory);
     m_drawerWindowMemory->addDrawer(memoryBody);
     root->addWidget(m_drawerWindowMemory);
@@ -1052,62 +1121,23 @@ SettingsPage::SettingsPage(QWidget* parent)
     adbHeaderLayout->addStretch();
     m_drawerAdbServer->setDrawerHeader(adbHeader);
 
-    auto* adbBody = new QWidget;
-    auto* adbBodyLayout = new QVBoxLayout(adbBody);
-    adbBodyLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    adbBodyLayout->setSpacing(8);
+    {
+        const auto row = addDrawerRow(m_drawerAdbServer, QStringLiteral("请求重启 adb 服务"),
+                                      QStringLiteral("先执行 adb kill-server，再执行 adb start-server"));
+        m_btRequestAdbRestart = new ElaPushButton(QStringLiteral("执行"), row.widget);
+        m_btRequestAdbRestart->setFixedWidth(64);
+        row.layout->addWidget(m_btRequestAdbRestart);
+    }
 
-    auto* restartRow = new QWidget(adbBody);
-    auto* restartLayout = new QHBoxLayout(restartRow);
-    restartLayout->setContentsMargins(0, 0, 0, 0);
-    auto* restartText = new QWidget(restartRow);
-    auto* restartTextLayout = new QVBoxLayout(restartText);
-    restartTextLayout->setContentsMargins(0, 0, 0, 0);
-    restartTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    restartTextLayout->addWidget(
-        new ElaText(QStringLiteral("请求重启 adb 服务"), UiStyle::FontItemTitle, restartText));
-    restartTextLayout->addWidget(
-        detailText(QStringLiteral("先执行 adb kill-server，再执行 adb start-server"), restartText));
-    restartLayout->addWidget(restartText, 1);
-    m_btRequestAdbRestart = new ElaPushButton(QStringLiteral("执行"), restartRow);
-    m_btRequestAdbRestart->setFixedWidth(64);
-    restartLayout->addWidget(m_btRequestAdbRestart);
-    adbBodyLayout->addWidget(restartRow);
+    {
+        const auto row = addDrawerRow(
+            m_drawerAdbServer, QStringLiteral("杀死所有 adb 服务并重启"),
+            QStringLiteral("执行 taskkill /F /T /IM adb.exe 后重新拉起 start-server"));
+        m_btKillAdbServer = new DangerPushButton(QStringLiteral("执行"), row.widget);
+        m_btKillAdbServer->setFixedWidth(64);
+        row.layout->addWidget(m_btKillAdbServer);
+    }
 
-    auto* killRow = new QWidget(adbBody);
-    auto* killLayout = new QHBoxLayout(killRow);
-    killLayout->setContentsMargins(0, 0, 0, 0);
-    auto* killText = new QWidget(killRow);
-    auto* killTextLayout = new QVBoxLayout(killText);
-    killTextLayout->setContentsMargins(0, 0, 0, 0);
-    killTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    killTextLayout->addWidget(
-        new ElaText(QStringLiteral("杀死所有 adb 服务并重启"), UiStyle::FontItemTitle, killText));
-    killTextLayout->addWidget(
-        detailText(QStringLiteral("执行 taskkill /F /IM adb.exe 后重新拉起 start-server"), killText));
-    killLayout->addWidget(killText, 1);
-    m_btKillAdbServer = new ElaPushButton(QStringLiteral("执行"), killRow);
-    m_btKillAdbServer->setFixedWidth(64);
-    Utils::setBtnCustomColor(
-        m_btKillAdbServer,
-        eTheme->getThemeMode() == ElaThemeType::Dark
-            ? QColor(0xFF, 0x99, 0xA4)
-            : QColor(0xC4, 0x2B, 0x1C));
-    connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode mode) {
-        if (!m_btKillAdbServer)
-        {
-            return;
-        }
-        Utils::setBtnCustomColor(
-            m_btKillAdbServer,
-            mode == ElaThemeType::Dark
-                ? QColor(0xFF, 0x99, 0xA4)
-                : QColor(0xC4, 0x2B, 0x1C));
-    });
-    killLayout->addWidget(m_btKillAdbServer);
-    adbBodyLayout->addWidget(killRow);
-
-    m_drawerAdbServer->addDrawer(adbBody);
     root->addWidget(m_drawerAdbServer);
     root->addWidget(m_drawerDebug);
 
@@ -1246,6 +1276,37 @@ SettingsPage::SettingsPage(QWidget* parent)
     connect(m_btTestAdb, &ElaPushButton::clicked, this, &SettingsPage::testAdbPath);
 }
 
+void SettingsPage::updateLinkedConnectionsState()
+{
+    if (!m_linkedConnectionsDescription) return;
+    m_linkedConnectionsDescription->setText(linkedConnectionsText());
+}
+
+QString SettingsPage::linkedConnectionsText() const
+{
+    return QStringLiteral("当前状态：%1。开启后，在 UAC 提升的命令行也可以访问挂载的磁盘，"
+                          "但会大大降低安全性。切换状态重启/注销后生效。")
+        .arg(LinkedConnections::isEnabled() ? QStringLiteral("已开启") : QStringLiteral("已关闭"));
+}
+
+void SettingsPage::toggleLinkedConnections()
+{
+    if (m_linkedConnections.isBusy()) return;
+    const bool enable = !LinkedConnections::isEnabled();
+    if (!confirmAction(this, QStringLiteral("切换 EnableLinkedConnections 状态"),
+                       enable ? QStringLiteral("开启后，任何 UAC 提升的进程都能读到当前用户映射的网络驱动器，安全性明显降低。\n"
+                                               "继续将请求管理员权限修改系统设置，注销或重启后生效。")
+                              : QStringLiteral("关闭后，UAC 提升的进程将看不到当前用户映射的网络驱动器。\n"
+                                               "继续将请求管理员权限修改系统设置，注销或重启后生效。"),
+                       QStringLiteral("继续"))) {
+        return;
+    }
+
+    m_btLinkedConnections->setEnabled(false);
+    m_btLinkedConnections->setText(QStringLiteral("等待授权…"));
+    m_linkedConnections.requestSetEnabled(enable);
+}
+
 QString SettingsPage::commitAdbPath()
 {
     // 空输入 = 回到默认（PATH 里的 adb.exe），而不是存一个空串。
@@ -1282,8 +1343,10 @@ void SettingsPage::syncFilesystemPreferences()
 {
     const QSignalBlocker blockAutoMount(m_swFilesystemAutoMount);
     const QSignalBlocker blockReadOnly(m_swFilesystemReadOnly);
+    const QSignalBlocker blockNamespace(m_swFilesystemNamespaceWrite);
     m_swFilesystemAutoMount->setIsToggled(AppConfig::filesystemAutoMount);
     m_swFilesystemReadOnly->setIsToggled(AppConfig::filesystemReadOnly);
+    m_swFilesystemNamespaceWrite->setIsToggled(AppConfig::filesystemNamespaceWrite);
 }
 
 void SettingsPage::updateSectionTitleColors()
@@ -1403,6 +1466,7 @@ void SettingsPage::showAdbRestartConfirm(bool kill)
         m_adbTaskkill->setProgram(QStringLiteral("taskkill"));
         m_adbTaskkill->setArguments({
             QStringLiteral("/F"),
+            QStringLiteral("/T"),
             QStringLiteral("/IM"),
             QStringLiteral("adb.exe")
         });

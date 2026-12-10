@@ -2,6 +2,8 @@
 #define SETTINGSPAGE_H
 
 #include "ElaScrollPage.h"
+#include "linkedconnections.h"
+#include "widgets/drawerrow.h"
 
 #include <QVector>
 
@@ -14,6 +16,7 @@ class ElaPushButton;
 class ElaLineEdit;
 class ElaRadioButton;
 class ElaText;
+class QHBoxLayout;
 class AdbCommand;
 class QProcess;
 
@@ -35,6 +38,10 @@ private:
     /// 条目说明文字：统一 12px + 灰色（与投屏页包名同色），并登记以便主题切换时重刷。
     ElaText* detailText(const QString& text, QWidget* parent = nullptr);
 
+    /// 抽屉里的一行（见 widgets/drawerrow.h）。说明那行一律预留，各行基线才对得上。
+    DrawerRow::Row addDrawerRow(ElaDrawerArea* drawer, const QString& title,
+                                const QString& description = QString());
+
     QWidget* m_content{nullptr};
     QVector<ElaText*> m_detailLabels;
     ElaDoubleSpinBox* m_numBitRate{nullptr};
@@ -53,9 +60,19 @@ private:
     ElaToggleSwitch* m_swClipboardSync{nullptr};
     ElaToggleSwitch* m_swFilesystemAutoMount{nullptr};
     ElaToggleSwitch* m_swFilesystemReadOnly{nullptr};
+    ElaToggleSwitch* m_swFilesystemNamespaceWrite{nullptr};
     /// “强制使用 sndcpy”：勾上 = audioBackend::Sndcpy，否则 Auto。
     ElaToggleSwitch* m_swForceSndcpy{nullptr};
     ElaToggleSwitch* m_swForceMixAudio{nullptr};
+
+    /// EnableLinkedConnections：提权终端能不能访问当前用户映射的网络驱动器。
+    /// 注册表读写在 LinkedConnections 里，这里只管按钮和状态文案。
+    LinkedConnections m_linkedConnections;
+    ElaText* m_linkedConnectionsDescription{nullptr};
+    ElaPushButton* m_btLinkedConnections{nullptr};
+    void updateLinkedConnectionsState();
+    QString linkedConnectionsText() const;
+    void toggleLinkedConnections();
     ElaComboBox* m_comboWindowMemorySerial{nullptr};
     ElaPushButton* m_btClearWindowMemory{nullptr};
     ElaPushButton* m_btClearAllWindowMemory{nullptr};
@@ -82,6 +99,10 @@ private:
     ElaRadioButton* m_radioThemeSystem{nullptr};
     ElaRadioButton* m_radioThemeDark{nullptr};
     ElaRadioButton* m_radioThemeLight{nullptr};
+    ElaRadioButton* m_radioAccentDefault{nullptr};
+    ElaRadioButton* m_radioAccentSystem{nullptr};
+    ElaRadioButton* m_radioAccentCustom{nullptr};
+    ElaPushButton* m_btAccentChoose{nullptr};
 
     /// 三个分区标题（投屏与设备 / 外观 / 数据与诊断）。
     ///
@@ -90,8 +111,7 @@ private:
     ElaText* m_sectionPicture{nullptr};
     ElaText* m_sectionScreen{nullptr};
     ElaText* m_sectionCompat{nullptr};
-    ElaText* m_sectionAppearance{nullptr};
-    ElaText* m_sectionData{nullptr};
+    ElaText* m_sectionAppearance{nullptr};    ElaText* m_sectionData{nullptr};
     void updateSectionTitleColors();
 
     /// 试跑 `adb version` 用的进程。和 m_adbTaskkill 分开：两者可能同时存在，

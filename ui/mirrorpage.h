@@ -68,6 +68,7 @@ public:
     ~MirrorPage() override;
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     /// 第一次显示时才扫“应用”—— 构造发生在主窗口初始化期间，那时多半还没有设备。
     void showEvent(QShowEvent* event) override;
 

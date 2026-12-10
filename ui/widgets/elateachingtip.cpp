@@ -220,6 +220,7 @@ ElaTeachingTip::ElaTeachingTip(QWidget* parent)
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
+    setFocusPolicy(Qt::StrongFocus);
     hide();
 
     m_card = new TipCard(this);
@@ -238,6 +239,7 @@ ElaTeachingTip::ElaTeachingTip(QWidget* parent)
     cardLayout->setContentsMargins(12, kTail + 8, 12, 12);
     cardLayout->addWidget(m_title);
     cardLayout->addWidget(m_subtitle);
+    m_cardLayout = cardLayout;
 
     connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode) {
         m_card->update();
@@ -255,6 +257,69 @@ void ElaTeachingTip::setSubtitle(const QString& subtitle)
     m_subtitle->setText(subtitle);
 }
 
+void ElaTeachingTip::setContentWidget(QWidget* content)
+{
+    if (!content || !m_cardLayout)
+    {
+        return;
+    }
+    m_subtitle->hide();
+    m_cardLayout->removeWidget(m_subtitle);
+    m_cardLayout->addWidget(content);
+    content->show();
+}
+
+void ElaTeachingTip::positionCard()
+{
+    m_card->show();
+    m_cardLayout->invalidate();
+    m_card->setBelow(true);
+    m_card->setTailWindowX(0);
+    m_card->adjustSize();
+    const QSize cardSize = m_card->sizeHint();
+
+    const QRect targetGlobal(m_target->mapToGlobal(QPoint(0, 0)), m_target->size());
+    QScreen* screen = m_target->screen();
+    const QRect avail = screen ? screen->availableGeometry()
+                               : QGuiApplication::primaryScreen()->availableGeometry();
+
+    m_below = targetGlobal.bottom() + kTail + 8 + cardSize.height() + kShadowMargin <= avail.bottom();
+    m_card->setBelow(m_below);
+
+    int cardX = targetGlobal.center().x() - cardSize.width() / 2;
+    cardX = qBound(avail.left() + 4, cardX, avail.right() - cardSize.width() - 4);
+
+    const int cardY = m_below ? targetGlobal.bottom() + 8
+                              : targetGlobal.top() - 8 - cardSize.height();
+
+    const QSize windowSize(cardSize.width() + 2 * kShadowMargin,
+                           cardSize.height() + 2 * kShadowMargin);
+    const QPoint windowTopLeft(cardX - kShadowMargin,
+                               (m_below ? cardY - kTail - kShadowMargin : cardY - kShadowMargin));
+    const QRect finalRect(windowTopLeft, windowSize);
+
+    const int tailWindowX = kShadowMargin + (targetGlobal.center().x() - cardX);
+    m_card->setTailWindowX(tailWindowX);
+    m_card->setGeometry(QRect(QPoint(kShadowMargin, kShadowMargin), cardSize));
+
+    m_tailTip = QPoint(tailWindowX, m_below ? kShadowMargin : kShadowMargin + cardSize.height());
+
+    setGeometry(finalRect);
+}
+
+void ElaTeachingTip::relayout()
+{
+    if (!isVisible() || m_animating)
+    {
+        return;
+    }
+    m_card->show();
+    positionCard();
+    m_shadowCache = QPixmap();
+    rebuildShadow();
+    update();
+}
+
 /// 目标控件上的点击过滤器：只负责 toggle。
 /// 单独一个对象是为了和挂在 QApplication 上的“点外部关闭”过滤器区分开，
 /// 否则同一个 eventFilter 会被调用两次，toggle 两次互相抵消。
@@ -270,9 +335,32 @@ public:
 protected:
     bool eventFilter(QObject*, QEvent* event) override
     {
-        if (event->type() == QEvent::MouseButtonPress)
+        if (event->type() == QEvent::KeyPress)
         {
+            auto* key = static_cast<QKeyEvent*>(event);
+            if (key->key() == Qt::Key_Space || key->key() == Qt::Key_Return ||
+                key->key() == Qt::Key_Enter)
+            {
+                if (!key->isAutoRepeat()) m_tip->toggleTip();
+                return true;
+            }
+        }
+        if (event->type() == QEvent::MouseButtonPress ||
+            event->type() == QEvent::MouseButtonDblClick)
+        {
+            if (static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton)
+            {
+                return false;
+            }
             m_tip->toggleTip();
+            event->accept();
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonRelease &&
+            static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton)
+        {
+            event->accept();
+            return true;
         }
         return false;
     }
@@ -293,6 +381,8 @@ void ElaTeachingTip::attachTo(QWidget* target)
         m_targetFilter->deleteLater();
     }
     m_target = target;
+    target->setFocusPolicy(Qt::StrongFocus);
+    target->setProperty("teachingTipTarget", true);
     m_targetFilter = new TargetClickFilter(this);
     target->installEventFilter(m_targetFilter);
 }
@@ -317,14 +407,33 @@ bool ElaTeachingTip::eventFilter(QObject* watched, QEvent* event)
     {
         return QWidget::eventFilter(watched, event);
     }
-    if (event->type() == QEvent::MouseButtonPress)
+    if (event->type() == QEvent::MouseButtonPress ||
+        event->type() == QEvent::MouseButtonDblClick)
     {
+        // QWindow 的原生分发阶段不负责关闭；等事件到达 QWidget 后再判断，
+        // 避免同一次点击在原生窗口和按钮两层各改变一次可见性。
         auto* widget = qobject_cast<QWidget*>(watched);
-        const bool onTip = widget && isAncestorOf(widget);
-        const bool onTarget = widget && (widget == m_target || m_target->isAncestorOf(widget));
-        if (!onTip && !onTarget)
+        const QPoint global = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+        // 透明阴影窗口可能盖住锚点，点击不会到达目标控件的过滤器。
+        if (widget == this && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton && m_target &&
+            QRect(m_target->mapToGlobal(QPoint()), m_target->size()).contains(global))
+        {
+            toggleTip();
+            event->accept();
+            return true;
+        }
+        if (!widget || widget == m_target || (m_target && m_target->isAncestorOf(widget)))
+        {
+            return QWidget::eventFilter(watched, event);
+        }
+        if (!hitTest(global))
         {
             hideTip();
+            if (widget == this)
+            {
+                event->accept();
+                return true;
+            }
         }
     }
     else if (event->type() == QEvent::KeyPress)
@@ -332,6 +441,12 @@ bool ElaTeachingTip::eventFilter(QObject* watched, QEvent* event)
         if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
         {
             hideTip();
+            if (m_target)
+            {
+                m_target->window()->activateWindow();
+                m_target->setFocus(Qt::BacktabFocusReason);
+            }
+            return true;
         }
     }
     return QWidget::eventFilter(watched, event);
@@ -409,39 +524,15 @@ void ElaTeachingTip::showTip()
         return;
     }
 
-    m_card->setBelow(true);
-    m_card->setTailWindowX(0);
-    m_card->adjustSize();
-    const QSize cardSize = m_card->sizeHint();
-
-    const QRect targetGlobal(m_target->mapToGlobal(QPoint(0, 0)), m_target->size());
-    QScreen* screen = m_target->screen();
-    const QRect avail = screen ? screen->availableGeometry()
-                               : QGuiApplication::primaryScreen()->availableGeometry();
-
-    m_below = targetGlobal.bottom() + kTail + 8 + cardSize.height() + kShadowMargin <= avail.bottom();
-    m_card->setBelow(m_below);
-
-    int cardX = targetGlobal.center().x() - cardSize.width() / 2;
-    cardX = qBound(avail.left() + 4, cardX, avail.right() - cardSize.width() - 4);
-
-    const int cardY = m_below ? targetGlobal.bottom() + 8
-                              : targetGlobal.top() - 8 - cardSize.height();
-
-    const QSize windowSize(cardSize.width() + 2 * kShadowMargin,
-                           cardSize.height() + 2 * kShadowMargin);
-    const QPoint windowTopLeft(cardX - kShadowMargin,
-                               (m_below ? cardY - kTail - kShadowMargin : cardY - kShadowMargin));
-    const QRect finalRect(windowTopLeft, windowSize);
-
-    const int tailWindowX = kShadowMargin + (targetGlobal.center().x() - cardX);
-    m_card->setTailWindowX(tailWindowX);
-    m_card->setGeometry(QRect(QPoint(kShadowMargin, kShadowMargin), cardSize));
-
-    m_tailTip = QPoint(tailWindowX, m_below ? kShadowMargin : kShadowMargin + cardSize.height());
-
-    setGeometry(finalRect);
-    show();
+    if (m_growth)
+    {
+        m_growth->stop();
+        m_growth->deleteLater();
+        m_growth = nullptr;
+    }
+    m_animating = false;
+    m_snapshot = QPixmap();
+    positionCard();
 #ifdef Q_OS_WIN
     {
         HWND hwnd = reinterpret_cast<HWND>(winId());
@@ -462,31 +553,81 @@ void ElaTeachingTip::showTip()
     m_card->hide();
     m_animating = true;
     m_progress = 0.0;
+    show();
     update();
 
     auto* growth = new QPropertyAnimation(this, "progress", this);
+    m_growth = growth;
     growth->setDuration(300);
     QEasingCurve curve(QEasingCurve::BezierSpline);
     curve.addCubicBezierSegment(QPointF(0.1, 0.9), QPointF(0.2, 1.0), QPointF(1.0, 1.0));
     growth->setEasingCurve(curve);
     growth->setStartValue(0.0);
     growth->setEndValue(1.0);
-    connect(growth, &QPropertyAnimation::finished, this, [this]() {
+    connect(growth, &QPropertyAnimation::finished, this, [this, growth]() {
+        if (m_growth != growth || !isVisible())
+        {
+            return;
+        }
+        m_growth = nullptr;
         m_animating = false;
         m_snapshot = QPixmap();
         m_card->show();
+        QWidget* focus = this;
+        const auto children = m_card->findChildren<QWidget*>();
+        for (QWidget* child : children)
+        {
+            if (child->isVisible() && child->isEnabled() &&
+                (child->focusPolicy() & Qt::TabFocus))
+            {
+                focus = child;
+                break;
+            }
+        }
+        activateWindow();
+        focus->setFocus(Qt::TabFocusReason);
         update();
     });
     growth->start(QAbstractAnimation::DeleteWhenStopped);
 
     QApplication::instance()->installEventFilter(this);
     raise();
+    emit visibilityChanged(true);
+}
+
+bool ElaTeachingTip::hitTest(const QPoint& globalPos) const
+{
+    if (!isVisible())
+    {
+        return false;
+    }
+    // 阴影只是装饰，不属于内容命中区；卡片和尾巴使用实际绘制形状。
+    if (m_card->shapePath().contains(m_card->mapFromGlobal(globalPos)))
+    {
+        return true;
+    }
+    if (m_target && !m_target->isHidden())
+    {
+        const QRect targetRect(m_target->mapToGlobal(QPoint(0, 0)), m_target->size());
+        if (targetRect.contains(globalPos))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void ElaTeachingTip::hideTip()
 {
+    if (m_growth)
+    {
+        m_growth->stop();
+        m_growth->deleteLater();
+        m_growth = nullptr;
+    }
     m_animating = false;
     m_snapshot = QPixmap();
     QApplication::instance()->removeEventFilter(this);
     hide();
+    emit visibilityChanged(false);
 }

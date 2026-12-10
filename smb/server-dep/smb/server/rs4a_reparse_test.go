@@ -12,6 +12,21 @@ import (
 	"github.com/sonroyaalmerol/go-smb-server/smb/wire"
 )
 
+func TestParseSymlinkReparseBufferRoundTrip(t *testing.T) {
+	want := vfs.ReparsePoint{Target: `..\数据\a.txt`, Relative: true}
+	data, err := buildSymlinkReparseBuffer(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseSymlinkReparseBuffer(data)
+	if err != nil || got != want {
+		t.Fatalf("got %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := parseSymlinkReparseBuffer(data[:len(data)-2]); err == nil {
+		t.Fatal("truncated buffer accepted")
+	}
+}
+
 func TestBuildSymlinkReparseBuffer(t *testing.T) {
 	data, err := buildSymlinkReparseBuffer(vfs.ReparsePoint{Target: `..\storage\self\primary`, Relative: true})
 	if err != nil {

@@ -50,15 +50,20 @@ qt_add_executable(rs4a
     scrcpy/yuvconvert.h scrcpy/yuvconvert.cpp
     ui/logpage.h ui/logpage.cpp ui/logpage.ui
     app/logbus.h app/logbus.cpp
+    app/taskbus.h app/taskbus.cpp
     app/bandwidth.h app/bandwidth.cpp
     adb/usblinkspeed.h adb/usblinkspeed.cpp
     ui/widgets/bandwidthchart.h ui/widgets/bandwidthchart.cpp
     app/sessionbus.h app/sessionbus.cpp
     app/pcsmbcredentials.h app/pcsmbcredentials.cpp
+    app/linkedconnections.h app/linkedconnections.cpp
     app/pcdisksession.h app/pcdisksession.cpp
     app/filesystemmount.h app/filesystemmount.cpp
     ui/widgets/notify.h ui/widgets/notify.cpp
+    ui/widgets/drawerrow.h ui/widgets/drawerrow.cpp
     ui/widgets/toast.h ui/widgets/toast.cpp
+    ui/widgets/dangerpushbutton.h ui/widgets/dangerpushbutton.cpp
+    ui/widgets/taskcenter.h ui/widgets/taskcenter.cpp
     ui/widgets/confirmdialog.h ui/widgets/confirmdialog.cpp
     adb/utils.h adb/utils.cpp
     adb/processcleanup.h
@@ -150,7 +155,8 @@ target_link_libraries(rs4a
 )
 if(WIN32)
     # dnsapi：Windows 系统 DNS-SD（mDNS 发现）。见 mdnsbrowser.cpp。
-    target_link_libraries(rs4a PRIVATE dwmapi dnsapi cfgmgr32 advapi32 shell32 ole32 propsys shlwapi uuid)
+    # ws2_32：adb/utils.cpp 里的本地端口体检（winsock bind 探测）。
+    target_link_libraries(rs4a PRIVATE dwmapi dnsapi cfgmgr32 advapi32 shell32 ole32 propsys shlwapi uuid ws2_32)
 endif()
 
 # =============================================================================
@@ -367,6 +373,19 @@ ela_widget_tools_link(rs4a)
 include(GNUInstallDirs)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SmbDeployment.cmake)
 
+# =============================================================================
+#  通知 helper（rs4a-notify）
+#    WinRT Toast 的 group/tag 能力在 llvm-mingw 里没有投影，编译成一个独立小 exe，
+#    主程序用管道喂它。产物落在 exe 旁的 notify/ 下。
+# =============================================================================
+add_subdirectory(notify)
+
+qt_add_resources(rs4a pinyin_dictionary
+    PREFIX "/pinyin"
+    BASE "third_party/pinyin-data"
+    FILES third_party/pinyin-data/pinyin.txt)
+install(FILES third_party/pinyin-data/LICENSE DESTINATION licenses/pinyin-data)
+
 install(TARGETS rs4a
     BUNDLE  DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -461,6 +480,18 @@ endif()
 option(MDNS_BUILD_TEST "构建 mDNS 设备聚合测试" ON)
 if(MDNS_BUILD_TEST)
     add_subdirectory(tests/mdnsdiscovery)
+endif()
+
+# =============================================================================
+#  通知 helper 的 JSON 协议解析测试（可选，默认开）
+#    纯标准 C++：helper 的入参是自家协议（一层扁平对象、值全是字符串），
+#    解析器手写，这里钉住转义 / \u → UTF-8 / 代理对 / 坏输入必须报错。
+#    只想构建主程序时：-DNOTIFY_BUILD_TEST=OFF
+#    也可脱离本工程单独构建：cmake -S tests/notify_json -B build/notify_json
+# =============================================================================
+option(NOTIFY_BUILD_TEST "构建通知 helper 的 JSON 协议解析测试" ON)
+if(NOTIFY_BUILD_TEST)
+    add_subdirectory(tests/notify_json)
 endif()
 
 # =============================================================================

@@ -3,6 +3,8 @@
 #include <QColor>
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
+#include <QHash>
+#include <QList>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPropertyAnimation>
@@ -47,6 +49,10 @@ constexpr int kShadowWidth = 6;
 /// 所以时长也跟着放大 —— 220ms 走完 424px 会像"弹"进去而不是"浮"进去。
 constexpr int kSlideInMs = 300;
 constexpr int kFadeOutMs = 180;
+
+/// 堆叠间距；旧提示退出后其余提示补位的动画时长。
+constexpr int kStackGap = 12;
+constexpr int kReflowMs = 200;
 
 
 /// 给正文留的换行宽度。
@@ -108,6 +114,57 @@ Palette paletteFor(Toast::Kind kind)
     return {QColor(0xEA, 0xF2, 0xFC), QColor(0x6B, 0xA8, 0xDF), QColor(0x2A, 0x5F, 0x8F)}; // 天空蓝
 }
 
+/// 同一窗口的提示栈，按"从旧到新"排列：front = 最旧 = 最下面（贴右下角）。
+///
+/// 用窗口指针做 key：提示都是窗口的子控件，窗口销毁时整条栈一起删掉。
+QHash<QWidget*, QList<Toast*>>& toastStacks()
+{
+    static QHash<QWidget*, QList<Toast*>> stacks;
+    return stacks;
+}
+
+/// 新提示的落点：放在现有堆叠的上方；栈空时就是右下角。
+QPoint nextRestPosition(QWidget* window, const QSize& size)
+{
+    int y = window->height() - kMargin - size.height();
+    const auto it = toastStacks().constFind(window);
+    if (it != toastStacks().constEnd() && !it->isEmpty())
+    {
+        y = it->last()->y() - kStackGap - size.height();
+    }
+    return QPoint(window->width() - kMargin - size.width(), y);
+}
+
+void pushToast(QWidget* window, Toast* toast)
+{
+    auto it = toastStacks().find(window);
+    if (it == toastStacks().end())
+    {
+        it = toastStacks().insert(window, {});
+        QObject::connect(window, &QObject::destroyed, window, [](QObject* object) {
+            toastStacks().remove(static_cast<QWidget*>(object));
+        });
+    }
+    it->append(toast);
+}
+
+/// 摘掉一条并让其余提示贴着右下角重排（最旧的退出后，上面的滑下来补位）。
+void removeToast(QWidget* window, Toast* toast)
+{
+    auto it = toastStacks().find(window);
+    if (it == toastStacks().end() || !it->removeOne(toast))
+    {
+        return;
+    }
+    int bottom = window->height() - kMargin;
+    for (Toast* item : *it)
+    {
+        const int y = bottom - item->height();
+        item->animateTo(QPoint(window->width() - kMargin - item->width(), y), kReflowMs);
+        bottom = y - kStackGap;
+    }
+}
+
 } // namespace
 
 Toast::Toast(QWidget* parent, Kind kind, QString title, QString text, int displayMs)
@@ -140,19 +197,19 @@ void Toast::show(QWidget* anchor, Kind kind, const QString& title, const QString
         return;
     }
 
-    // 旧的先让位，否则两条会叠在同一个角上。
-    if (auto* previous = win->findChild<Toast*>())
-    {
-        previous->slideOut();
-    }
-
     // 挂到窗口上，坐标就能直接用窗口坐标系。
     auto* toast = new Toast(win, kind, title, text, displayMs);
+    // 落点要先算：此时栈里还没有它，算出来的位置在现有堆叠的上方。
+    const QPoint rest = nextRestPosition(win, toast->size());
+    pushToast(win, toast);
+    connect(toast, &Toast::dismissed, toast, [win](Toast* closed) {
+        removeToast(win, closed);
+    });
     // 构造函数已经把尺寸定好了，这里才摆位、显示、起动画。
-    toast->popUp();
+    toast->popUp(rest);
 }
 
-void Toast::popUp()
+void Toast::popUp(const QPoint& rest)
 {
     // 定位基准用**可见窗口**的尺寸，这是 Ela 翻车的地方
     // （它用某个容器的高度，比可见窗口大，于是提示条有 40px 落在屏幕外）。
@@ -162,7 +219,15 @@ void Toast::popUp()
         deleteLater();
         return;
     }
-    const QPoint rest(win->width() - kMargin - width(), win->height() - kMargin - height());
+
+    // 消失计时**在这里就挂上**，不等动画。滑入只是装饰：只要它还兼着"什么时候
+    // 该关"的职责，动画一旦不推进（窗口被最小化 / 藏着、界面线程被长任务占住、
+    // 位置动画被补位的 animateTo 顶掉）提示条就会一直挂在屏幕上。
+    QTimer::singleShot(kSlideInMs + m_displayMs, this, &Toast::slideOut);
+    m_lifetime.start();
+    m_countdownTimer.setInterval(33);
+    connect(&m_countdownTimer, &QTimer::timeout, this, [this]() { update(); });
+    m_countdownTimer.start();
 
     slideIn(rest);
 }
@@ -230,6 +295,14 @@ void Toast::paintEvent(QPaintEvent* event)
                      content.height() - 16.0);
     painter.drawRoundedRect(bar, kAccentBarWidth / 2.0, kAccentBarWidth / 2.0);
 
+    if (m_lifetime.isValid() && m_displayMs > 0)
+    {
+        const qreal remaining = qBound<qreal>(0.0,
+            1.0 - qMax<qint64>(0, m_lifetime.elapsed() - kSlideInMs) / qreal(m_displayMs), 1.0);
+        painter.drawRoundedRect(QRectF(content.left() + kRadius, content.bottom() - 3,
+            (content.width() - 2 * kRadius) * remaining, 2), 1, 1);
+    }
+
     // 文字
     const int x = qRound(content.left() + kPaddingLeft + kAccentBarWidth + kAccentGap);
     const int wrapWidth = textWidth();
@@ -258,6 +331,20 @@ void Toast::paintEvent(QPaintEvent* event)
     }
 }
 
+void Toast::animateTo(const QPoint& rest, int durationMs)
+{
+    if (pos() == rest)
+    {
+        return;
+    }
+    auto* move = new QPropertyAnimation(this, "pos", this);
+    move->setDuration(durationMs);
+    move->setStartValue(pos());
+    move->setEndValue(rest);
+    move->setEasingCurve(QEasingCurve::OutCubic);
+    move->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
 void Toast::slideIn(const QPoint& rest)
 {
     // 起点贴在**窗口右边缘之外**（不是终点下方）：整条先在可见区外，
@@ -279,11 +366,6 @@ void Toast::slideIn(const QPoint& rest)
     slide->setStartValue(QPoint(fromX, rest.y()));
     slide->setEndValue(rest);
     slide->setEasingCurve(QEasingCurve::OutCubic);
-    // 计时从**滑入结束**开始算，而不是从构造那一刻 —— 否则动画还没走完
-    // 停留时间就先被啃掉一截，长动画 + 短停留会看着像闪一下。
-    connect(slide, &QPropertyAnimation::finished, this, [this]() {
-        QTimer::singleShot(m_displayMs, this, &Toast::slideOut);
-    });
     slide->start(QAbstractAnimation::DeleteWhenStopped);
 
     auto* fade = new QPropertyAnimation(opacity, "opacity", this);
@@ -296,12 +378,15 @@ void Toast::slideIn(const QPoint& rest)
 
 void Toast::slideOut()
 {
+    m_countdownTimer.stop();
     // 可能已经被安排过淡出，别重复处理。
     if (property("toastClosing").toBool())
     {
         return;
     }
     setProperty("toastClosing", true);
+    // 先告诉堆叠管理器把它摘掉：其余提示要立刻开始补位。
+    Q_EMIT dismissed(this);
 
     auto* opacity = qobject_cast<QGraphicsOpacityEffect*>(graphicsEffect());
     if (!opacity)
@@ -315,6 +400,8 @@ void Toast::slideOut()
     fade->setStartValue(opacity->opacity());
     fade->setEndValue(0.0);
     fade->setEasingCurve(QEasingCurve::InCubic);
-    connect(fade, &QPropertyAnimation::finished, this, &QObject::deleteLater);
     fade->start(QAbstractAnimation::DeleteWhenStopped);
+
+    // 同样的道理：销毁也按固定时长排，不等 fade 的 finished —— 动画只是装饰。
+    QTimer::singleShot(kFadeOutMs, this, &QObject::deleteLater);
 }

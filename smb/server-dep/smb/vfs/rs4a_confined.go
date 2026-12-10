@@ -60,17 +60,20 @@ func (b *ConfinedBackend) Open(_ context.Context, opts OpenOptions) (Handle, err
 	if err != nil {
 		return nil, err
 	}
-	if opts.OpenReparsePoint && opts.Disposition == DispositionOpen && !opts.CreateDir {
+	if opts.OpenReparsePoint && opts.Disposition != DispositionOpen && !b.AllowNamespaceWrites {
+		return nil, errors.ErrUnsupported
+	}
+	if opts.OpenReparsePoint && opts.Disposition == DispositionOpen {
 		info, _, err := b.links.reparseEntry(name)
 		if err != nil {
 			return nil, err
 		}
-		if info.IsReparsePoint {
-			const writeAccess = accessWriteData | accessAppendData | accessWriteAttributes | accessDelete | accessGenericWrite | accessGenericAll
-			if opts.DesiredAccess&writeAccess != 0 {
+		if info.IsReparsePoint && (info.IsDir || !opts.CreateDir) {
+			const writeAccess = accessWriteData | accessAppendData | accessWriteAttributes | accessGenericWrite | accessGenericAll
+			if opts.DesiredAccess&writeAccess != 0 || opts.DesiredAccess&accessDelete != 0 && !b.AllowNamespaceWrites {
 				return nil, fs.ErrPermission
 			}
-			return &reparseHandle{info: info}, nil
+			return b.newLinkHandle(name, info, opts), nil
 		}
 	}
 	resolved, err := b.links.resolve(name)

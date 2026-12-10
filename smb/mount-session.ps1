@@ -7,6 +7,7 @@ param(
     [string]$ExportRootBase64,
     [switch]$Root,
     [switch]$ReadOnly,
+    [switch]$NamespaceWrite,
     [switch]$NumericAlias
 )
 
@@ -108,7 +109,7 @@ try {
     Invoke-Phone @('shell', "chmod 700 '$remote/server' && touch '$remote/lease' '$remote/server.pid' '$remote/server.log'") | Out-Null
     if (Stop-Requested) { return }
     $password = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-    $mode = if ($ReadOnly) { '-read-only' } else { '' }
+    $mode = if ($ReadOnly) { '-read-only' } elseif ($NamespaceWrite) { '-confined-write -namespace-write' } else { '' }
     $shell = if ($Root) { 'su -c' } else { 'sh -c' }
     $serverCommand = "echo `$(id -u) `$`$ > $remote/server.pid && export RS4A_PROBE_PASSWORD=$password && exec $remote/server -addr 127.0.0.1:0 $rootArgument $mode $shareArgument -debug -lease-file $remote/lease"
     $launch = "$shell '$serverCommand' </dev/null > '$remote/server.log' 2>&1 &"

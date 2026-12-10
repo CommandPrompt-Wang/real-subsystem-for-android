@@ -1,4 +1,6 @@
 #include "expandabledevicerow.h"
+#include <QKeyEvent>
+#include <QLayout>
 
 #include "uistyle.h"
 
@@ -28,6 +30,7 @@ constexpr int kReplayDurationMs = 90;
 ExpandableDeviceRow::ExpandableDeviceRow(QWidget* parent)
     : QWidget(parent)
 {
+    setFocusPolicy(Qt::StrongFocus);
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
@@ -157,6 +160,54 @@ void ExpandableDeviceRow::startIndicatorAnimation(qreal from, qreal to, int dura
     m_indicatorAnimation->start();
 }
 
+void ExpandableDeviceRow::keyPressEvent(QKeyEvent* event)
+{
+    if (event->modifiers() == Qt::NoModifier && event->key() == Qt::Key_Space)
+    {
+        if (!event->isAutoRepeat()) handleHeaderClicked();
+        event->accept();
+        return;
+    }
+    if (event->modifiers() == Qt::NoModifier &&
+        (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down ||
+         event->key() == Qt::Key_Left || event->key() == Qt::Key_Right))
+    {
+        QList<ExpandableDeviceRow*> rows;
+        if (auto* layout = parentWidget()->layout())
+        {
+            for (int i = 0; i < layout->count(); ++i)
+            {
+                if (auto* row = qobject_cast<ExpandableDeviceRow*>(layout->itemAt(i)->widget()))
+                    rows.append(row);
+            }
+        }
+        const int step = (event->key() == Qt::Key_Up || event->key() == Qt::Key_Left) ? -1 : 1;
+        for (int index = rows.indexOf(this) + step; index >= 0 && index < rows.size(); index += step)
+        {
+            if (rows[index]->isVisible() && rows[index]->isEnabled())
+            {
+                rows[index]->setFocus(Qt::TabFocusReason);
+                break;
+            }
+        }
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void ExpandableDeviceRow::focusInEvent(QFocusEvent* event)
+{
+    QWidget::focusInEvent(event);
+    update();
+}
+
+void ExpandableDeviceRow::focusOutEvent(QFocusEvent* event)
+{
+    QWidget::focusOutEvent(event);
+    update();
+}
+
 void ExpandableDeviceRow::handleHeaderClicked()
 {
     if (m_expanded)
@@ -212,6 +263,12 @@ void ExpandableDeviceRow::paintEvent(QPaintEvent* event)
     path.addRoundedRect(backgroundRect, 4, 4);
 
     const ElaThemeType::ThemeMode themeMode = eTheme->getThemeMode();
+    if (hasFocus())
+    {
+        painter.setPen(QPen(ElaThemeColor(themeMode, PrimaryNormal), 2));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(path);
+    }
     if (m_expanded)
     {
         // 背景跟着蓝条一起淡入；重播时保持满色。

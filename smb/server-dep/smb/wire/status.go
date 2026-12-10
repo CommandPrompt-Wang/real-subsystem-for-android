@@ -28,6 +28,7 @@ const (
 	StatusFileIsADirectory       uint32 = 0xC00000BA
 	StatusNotSupported           uint32 = 0xC00000BB
 	StatusNotAReparsePoint       uint32 = 0xC0000275
+	StatusIoReparseTagMismatch   uint32 = 0xC0000279
 	StatusNotADirectory          uint32 = 0xC0000103
 	StatusDirectoryNotEmpty      uint32 = 0xC0000101
 	StatusLogonFailure           uint32 = 0xC000006D

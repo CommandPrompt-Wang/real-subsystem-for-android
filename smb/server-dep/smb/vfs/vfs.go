@@ -87,6 +87,11 @@ type ReparsePointHandle interface {
 	GetReparsePoint() (ReparsePoint, bool)
 }
 
+// ReparsePointSetter turns a freshly created empty file or directory into a symbolic link.
+type ReparsePointSetter interface {
+	SetReparsePoint(ctx context.Context, point ReparsePoint) error
+}
+
 type Backend interface {
 	Open(ctx context.Context, opts OpenOptions) (Handle, error)
 }

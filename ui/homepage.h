@@ -11,6 +11,7 @@
 #include <QVector>
 
 #include "ElaScrollPage.h"
+#include "widgets/drawerrow.h"
 #include "devicecaps.h"
 #include "mdnsdiscovery.h"
 #include "scrcpy/scrcpyconnection.h"
@@ -19,6 +20,7 @@
 class QWidget;
 class QVBoxLayout;
 class ElaText;
+class QHBoxLayout;
 class ElaTeachingTip;
 class QPushButton;
 class ElaDrawerArea;
@@ -67,6 +69,11 @@ public:
     void syncFilesystemPreferences();
     void stopPcDiskForNodeChanges();
     void stopPcSmbForCredentialChanges();
+    /// 打开"自动挂载电脑磁盘"的闸门。
+    ///
+    /// 启动顺序是 应用列表&图标 → 手机磁盘 → 电脑磁盘：这两步都由主窗口串联，
+    /// 轮到电脑磁盘时才把闸门打开，避免三件重活同时抢 adb。
+    void allowAutoStorage();
 
 signals:
     /// “功能完整性”里点了“设置”链接：请求主窗口跳到设置页。
@@ -99,18 +106,40 @@ private:
     void initStatus();
     void initConnections();
 
+    /// adb 守护进程无响应时问用户是否重启（一次卡死只问一次；成功后重置）。
+    void maybePromptAdbRestart(const QString& errorMessage);
+
+    /// 结束所有 adb 进程并重新 start-server；完成后自动刷新设备列表。
+    void restartAdbServer();
+
     /// “功能完整性”抽屉：设备能力实测（见 devicecaps.h）。
     void initCapabilityDrawer();
     void initPcStorageDrawer();
     void updatePcStorageDrawer();
+    /// 模拟磁盘挂载迟迟未就绪时探测一次：锁屏 / 其他原因，并顺带认领 /storage 下的卷路径。
+    void probePcDiskWaitState();
+    /// 卸载（清理）迟迟没结束时探测一次：息屏/未解锁时右下角提醒等待解锁。
+    void probePcDiskStopState();
     void stopPcStorageForward();
     void startPcStorageForward();
+    /// 「强制清理残留卷」的实际执行体（按钮与失败提示共用，不再弹确认框）。
+    bool startPcDiskForceCleanup();
+    /// 失败原因是残留卷时提示用户检查并强制清理；返回 true 表示已经提示过。
+    bool promptPcDiskForceCleanup(const QString& error);
     void mountPcDirectory(bool automatic = false);
-    void maybeAutoStartPcStorage();
-    void scheduleCapabilityProbe(const QString& serial);
+    void maybeAutoStartPcStorage();    void scheduleCapabilityProbe(const QString& serial);
     void onCapabilityProbeFinished(bool ok, const QString& output, const QString& errorMessage);
     void applyCapabilityInfo(const DeviceCaps::Info& info);
     void refreshCapabilityColors();
+
+    /// 条目下方的小字说明：12px + 灰色，与设置页一致。
+    /// 颜色是写死的样式表（不跟主题自动变），所以登记下来由 refreshDetailColors() 重刷。
+    ElaText* detailText(const QString& text, QWidget* parent);
+    void refreshDetailColors();
+
+    /// 抽屉里的一行（见 widgets/drawerrow.h）。说明那行一律预留，各行基线才对得上。
+    DrawerRow::Row addDrawerRow(ElaDrawerArea* drawer, const QString& title,
+                                const QString& description = QString());
 
     /// “使用无线连接”抽屉：系统 DNS-SD 发现 + 行内配对/连接。
     void initMdnsDrawer();
@@ -279,6 +308,11 @@ private:
     QString m_devicesAwaitingMdns;
     QHash<QString, QString> m_adbMdnsEndpoints;
 
+    /// adb 服务重启：taskkill 结束所有 adb.exe，再 start-server。
+    QProcess* m_adbRestartProcess{nullptr};
+    /// 本次「守护进程无响应」是否已经问过用户（避免后台刷新反复弹窗）。
+    bool m_adbRestartPrompted{false};
+
     /// “连接成功 → 刷新列表 → 切到该设备”这个链路里，待选中项的传递。
     ///
     /// 不能直接同步做完：刷新是异步的，切选中必须等列表重填之后。
@@ -339,10 +373,24 @@ private:
     ElaPushButton* m_btPcStorage{nullptr};
     ElaPushButton* m_btPcDiskReset{nullptr};
     ElaPushButton* m_btPcDiskForceCleanup{nullptr};
+    /// 「模拟磁盘」这一块里包两个磁盘按钮的容器：整块显示/隐藏，块内不画分割线。
+    QWidget* m_pcDiskActions{nullptr};
     QWidget* m_pcDiskCleanupSection{nullptr};
     ElaCheckBox* m_pcDiskCleanup{nullptr};
     ElaText* m_pcStorageStatus{nullptr};
     ElaText* m_pcStorageSmbDescription{nullptr};
+    /// 模拟磁盘「等待系统挂载」的黄色警告：独立的一个抽屉子项，显示时自带上方分割线。
+    QWidget* m_pcDiskWaitRow{nullptr};
+    ElaText* m_pcDiskWaitWarning{nullptr};
+    QTimer* m_pcDiskWaitTimer{nullptr};
+    AdbCommand* m_pcDiskWaitProbe{nullptr};
+    /// 卸载（清理）迟迟不结束时，等几秒探测一次设备是否息屏/未解锁。
+    QTimer* m_pcDiskStopTimer{nullptr};
+    AdbCommand* m_pcDiskStopProbe{nullptr};
+    enum class PcDiskWaitReason { None, Locked, Unknown };
+    PcDiskWaitReason m_pcDiskWaitReason{PcDiskWaitReason::None};
+    /// serial → 上一次挂载到 /storage 下的卷标识。等解锁时用它显示真实路径。
+    QHash<QString, QString> m_pcDiskUuids;
     AdbCommand* m_pcStorageCommand{nullptr};
     QProcess* m_pcStorageRelay{nullptr};
     QProcess* m_pcSmbHost{nullptr};
@@ -365,9 +413,12 @@ private:
     QString m_pcStorageAttemptedSerial;
     bool m_pcStorageClosing{false};
     bool m_pcStoragePushed{false};
+    /// 启动顺序闸门：主窗口跑到"电脑磁盘"这一步才打开（见 allowAutoStorage()）。
+    bool m_autoStorageAllowed{false};
     ElaToggleSwitch* m_swFilesystemEnabled{nullptr};
     ElaToggleSwitch* m_swFilesystemRoot{nullptr};
     ElaToggleSwitch* m_swFilesystemReadOnly{nullptr};
+    ElaToggleSwitch* m_swFilesystemNamespaceWrite{nullptr};
     ElaLineEdit* m_editFilesystemPath{nullptr};
 
     /// “功能完整性”抽屉。
@@ -378,6 +429,7 @@ private:
     ElaText* m_capsSdk{nullptr};
     QWidget* m_capsRowsHost{nullptr};
     QVector<ElaText*> m_capAbilityLabels;
+    QVector<ElaText*> m_detailLabels;
     QVector<DeviceCaps::Row> m_capsRowsData;
     DeviceCaps::Info m_capsInfo;
     QString m_capsInfoSerial;

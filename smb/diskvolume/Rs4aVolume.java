@@ -178,6 +178,36 @@ public final class Rs4aVolume {
         return findStubVolume(volumes, uuid, expectedId);
     }
 
+    /**
+     * 列出 state 里这个 UUID 的全部 stub 卷。force clean 需要它：一次中断就可能留下
+     * 多个同 UUID 的卷，而 findStubVolume() 遇到重复会直接报错，不能让清理被卡死。
+     */
+    static List<String> stubVolumes(String uuid, String expectedId) throws Exception {
+        Process list = new ProcessBuilder("sm", "list-volumes", "all").redirectErrorStream(true).start();
+        List<String> volumes = new ArrayList<>();
+        try (BufferedReader lines = reader(list.getInputStream())) {
+            String line;
+            while ((line = lines.readLine()) != null) volumes.add(line);
+        }
+        if (list.waitFor() != 0) throw new IOException("Cannot list volumes");
+        return stubVolumes(volumes, uuid, expectedId);
+    }
+
+    static List<String> stubVolumes(List<String> volumes, String uuid, String expectedId) throws IOException {
+        List<String> ids = new ArrayList<>();
+        for (String line : volumes) {
+            String[] fields = line.trim().split("\\s+");
+            if (fields.length != 3) continue;
+            if (fields[0].equals(expectedId) && !fields[2].equals(uuid))
+                throw new IOException("Recorded stub ID belongs to another or incomplete volume");
+            if (!fields[2].equals(uuid)) continue;
+            if (!fields[0].startsWith("stub:"))
+                throw new IOException("Volume UUID belongs to another volume");
+            ids.add(fields[0]);
+        }
+        return ids;
+    }
+
     static String findStubVolume(List<String> volumes, String uuid, String expectedId) throws IOException {
         String result = null;
         for (String line : volumes) {
@@ -277,6 +307,27 @@ public final class Rs4aVolume {
         if (!readOnly) throw new IOException("Simulated disk write guard is not read-only");
         Rs4aVolumeState.verify(new File(path), "directory", "0");
         return true;
+    }
+
+    /**
+     * 挂载栈里任意一层是否存在本程序的只读屏障。stub 卷盖在屏障上时栈顶是
+     * fuse.Windows，isGuardMount() 看不到底下那层 —— 但 rs4a-guard-&lt;uuid&gt;
+     * 仍在，能证明这个路径归本程序所有。
+     */
+    static boolean hasGuardMountAt(String path, String uuid) throws IOException {
+        try (BufferedReader mounts = new BufferedReader(new FileReader("/proc/self/mountinfo"))) {
+            String line;
+            while ((line = mounts.readLine()) != null) {
+                String[] fields = line.split(" ", 6);
+                if (fields.length < 6 || !fields[4].equals(path)) continue;
+                int separator = line.indexOf(" - ");
+                if (separator < 0) throw new IOException("Invalid mount information");
+                String[] filesystem = line.substring(separator + 3).split(" ");
+                if (filesystem.length >= 2 && filesystem[0].equals("tmpfs")
+                        && filesystem[1].equals("rs4a-guard-" + uuid)) return true;
+            }
+        }
+        return false;
     }
 
     static void ensureGuard(File mount, String uuid) throws Exception {

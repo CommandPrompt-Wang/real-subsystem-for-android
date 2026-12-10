@@ -252,16 +252,19 @@ final class Rs4aVolumeState implements AutoCloseable {
         if (active == null && recordedId != null) throw new IOException("Incomplete volume recovery state");
         checkNoExistingClient();
         File mount = new File("/storage", uuid);
-        String id = Rs4aVolume.findStubVolume(uuid, recordedId);
-        if (id != null && recordedId == null) {
-            if (!Rs4aVolume.isGuardMount(mount.getPath(), uuid))
-                throw new IOException("Cannot verify ownership of unrecorded stub volume");
-            Rs4aVolume.destroyVolume(id);
-            if (Rs4aVolume.findStubVolume(uuid, null) != null)
-                throw new IOException("Stale volume is still active");
-            if (active == null && new ProcessBuilder("sm", "forget", uuid).start().waitFor() != 0)
-                throw new IOException("Cannot forget stale volume");
-        }
+        // 已持有 volume.lock：同一 UUID 的 stub 卷不可能还有活着的会话，都是残留。
+        // 一次中断就可能留下多个（findStubVolume 遇重复直接报错），所以这里自己
+        // 列出来逐个销毁，别让「多个卷共享同一 UUID」把强制清理卡死。
+        List<String> stale = Rs4aVolume.stubVolumes(uuid, recordedId);
+        if (recordedId == null && !stale.isEmpty()
+                && !Rs4aVolume.hasGuardMountAt(mount.getPath(), uuid))
+            throw new IOException("Cannot verify ownership of unrecorded stub volume");
+        for (String id : stale) Rs4aVolume.destroyVolume(id);
+        if (!Rs4aVolume.stubVolumes(uuid, recordedId).isEmpty())
+            throw new IOException("Stale volume is still active");
+        if (active == null && recordedId == null && !stale.isEmpty()
+                && new ProcessBuilder("sm", "forget", uuid).start().waitFor() != 0)
+            throw new IOException("Cannot forget stale volume");
         recover(uuid);
     }
 

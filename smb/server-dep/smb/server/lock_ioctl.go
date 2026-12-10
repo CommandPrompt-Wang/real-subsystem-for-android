@@ -44,6 +44,30 @@ func buildSymlinkReparseBuffer(point vfs.ReparsePoint) ([]byte, error) {
 	return out, nil
 }
 
+// parseSymlinkReparseBuffer decodes a SYMLINK_REPARSE_DATA_BUFFER sent by a client.
+func parseSymlinkReparseBuffer(b []byte) (vfs.ReparsePoint, error) {
+	if len(b) < 20 || binary.LittleEndian.Uint32(b[0:4]) != wire.IOReparseTagSymlink {
+		return vfs.ReparsePoint{}, errors.New("not a symbolic link reparse buffer")
+	}
+	if int(binary.LittleEndian.Uint16(b[4:6]))+8 != len(b) {
+		return vfs.ReparsePoint{}, errors.New("bad reparse data length")
+	}
+	offset := int(binary.LittleEndian.Uint16(b[8:10]))
+	length := int(binary.LittleEndian.Uint16(b[10:12]))
+	start := 20 + offset
+	if length%2 != 0 || start+length > len(b) {
+		return vfs.ReparsePoint{}, errors.New("bad substitute name")
+	}
+	units := make([]uint16, length/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(b[start+2*i:])
+	}
+	return vfs.ReparsePoint{
+		Target:   string(utf16.Decode(units)),
+		Relative: binary.LittleEndian.Uint32(b[16:20])&1 != 0,
+	}, nil
+}
+
 type lockRange struct {
 	start, end uint64
 	exclusive  bool
@@ -187,6 +211,27 @@ func (c *conn) handleIoctl(ctx context.Context, msg []byte, tr *tree) uint32 {
 			return c.errBody(wire.StatusBufferTooSmall)
 		}
 		c.out = wire.IoctlResponseAppend(c.out, req.CtlCode, req.FileId, nil, resp, req.Flags)
+		return wire.StatusSuccess
+	case wire.FSCTLSetReparsePoint:
+		if tr == nil {
+			return c.errBody(wire.StatusInvalidDeviceRequest)
+		}
+		oh, ok := tr.opens[req.FileId]
+		if !ok {
+			return c.errBody(wire.StatusInvalidHandle)
+		}
+		setter, ok := oh.h.(vfs.ReparsePointSetter)
+		if !ok {
+			return c.errBody(wire.StatusAccessDenied)
+		}
+		point, err := parseSymlinkReparseBuffer(req.Input)
+		if err != nil {
+			return c.errBody(wire.StatusIoReparseTagMismatch)
+		}
+		if err := setter.SetReparsePoint(ctx, point); err != nil {
+			return c.errBody(osErrToStatus(err))
+		}
+		c.out = wire.IoctlResponseAppend(c.out, req.CtlCode, req.FileId, nil, nil, req.Flags)
 		return wire.StatusSuccess
 	case wire.FSCTLPipeWait:
 		c.out = wire.IoctlResponseAppend(c.out, req.CtlCode, req.FileId, nil, nil, req.Flags)

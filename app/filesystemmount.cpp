@@ -5,6 +5,7 @@
 #include "logbus.h"
 #include "sessionbus.h"
 #include "adb/utils.h"
+#include "taskbus.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -85,7 +86,7 @@ void FilesystemMount::refresh()
                            (m_intent == MountIntent::Automatic && m_autoMount);
     m_wantedSerial = !m_shuttingDown && AppConfig::mountFilesystem && requested ? online : QString();
     m_wantedOptions = {AppConfig::filesystemPath, AppConfig::filesystemRoot,
-                       AppConfig::filesystemReadOnly};
+                       AppConfig::filesystemReadOnly, AppConfig::filesystemNamespaceWrite};
     if (m_wantedSerial.isEmpty()) {
         m_attemptedSerial.clear();
     }
@@ -157,7 +158,16 @@ void FilesystemMount::requestStop()
 void FilesystemMount::reportMountFailure(const QString& reason)
 {
     LogBus::instance()->append(LogLevel::Warn, QStringLiteral("手机文件系统：%1").arg(reason));
+    // 转发的端口绑不上时（Windows 把动态端口段里的保留区间分配出来了），
+    // 只写"没有监听"会让人以为是程序写错了 —— 把本机端口问题一起说明。
+    const QString portHint = Utils::portExclusionHint(reason);
+    if (!portHint.isEmpty())
+    {
+        LogBus::instance()->append(LogLevel::Warn, portHint);
+    }
     emit mountFailed(reason.section(QStringLiteral(" SMB: "), 0, 0).simplified());
+    TaskBus::instance()->finish(QStringLiteral("phone-disk"), false,
+                                reason.section(QStringLiteral(" SMB: "), 0, 0).simplified());
 }
 
 void FilesystemMount::startIfNeeded()
@@ -207,6 +217,8 @@ void FilesystemMount::startIfNeeded()
     };
     if (m_wantedOptions.readOnly) {
         args.append(QStringLiteral("-ReadOnly"));
+    } else if (m_wantedOptions.namespaceWrite) {
+        args.append(QStringLiteral("-NamespaceWrite"));
     }
     if (m_wantedOptions.root) {
         args.append(QStringLiteral("-Root"));
@@ -236,6 +248,8 @@ void FilesystemMount::startIfNeeded()
     m_activeOptions = m_wantedOptions;
     m_workerHandle = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
     LogBus::instance()->append(QStringLiteral("正在挂载手机文件系统…"));
+    TaskBus::instance()->start(QStringLiteral("phone-disk"), QStringLiteral("挂载手机文件系统"),
+                               QStringLiteral("把手机存储挂成电脑上的盘符…"));
     m_poll.start();
 #endif
 }
@@ -271,6 +285,8 @@ void FilesystemMount::pollWorker()
         m_drive = state.mid(6).trimmed();
         LogBus::instance()->append(LogLevel::Success,
             QStringLiteral("手机文件系统已挂载为 %1").arg(m_drive));
+        TaskBus::instance()->finish(QStringLiteral("phone-disk"), true,
+                                    QStringLiteral("已挂载为 %1").arg(m_drive));
         updateButton();
         emit mountSucceeded(m_drive, m_activeOptions.root);
     }

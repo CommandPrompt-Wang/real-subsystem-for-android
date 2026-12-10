@@ -200,6 +200,56 @@ public:
     /// 不用口语化的长句。
     static QString adbFailureHint(const QString& errorOutput);
 
+    /// 探测本机"绑定一个本地端口"会不会被系统拒绝，返回失败次数（0 = 正常）。
+    ///
+    /// 这台机器上真的会失败：Windows 的动态端口段里夹着 Hyper-V / WinNAT 的保留
+    /// 区间（`netsh int ipv4 show excludedportrange`），内核偶尔会把保留区间里的
+    /// 端口分配出来，于是 bind 返回 WSAEACCES(10013) —— 表现就是 adb 守护进程
+    /// 起不来、电脑文件系统转发的端口绑不上，而且时好时坏。
+    static int probeLoopbackBinds(int attempts = 16);
+
+    /// 端口被系统拒绝（WSAEACCES / 10013）的说明；错误文本里没有该特征就返回空。
+    static QString portExclusionHint(const QString& errorOutput);
+
+    /// 探测之后给出的说明：本机端口分配确实不正常才有内容，适合写进日志。
+    static QString loopbackPortHint();
+
+    /// "rs4a 无法改变 adb 的端口分配行为……请重试" 的说明（含处置办法）。
+    ///
+    /// 清单只说明"我们自己的服务已经避开"，但 adb 用的是系统动态端口 —— 这一句
+    /// 负责把边界讲清楚，免得用户以为清单列出来就等于 adb 也没事了。
+    static QString adbPortRealityCheck();
+
+    /// 把保留段排成便于阅读的多行文本：单个端口写端口号，成段写 `起-止`，每行 6 项。
+    static QString formatPortRanges(const QList<QPair<quint16, quint16>>& ranges);
+
+    /// "这可能是 Hyper-V 的保留端口造成的，当前 Hyper-V 的保留端口是：…" 的完整说明。
+    ///
+    /// 只在真查到保留段时才有内容 —— 没有保留段的机器上这条提示没有意义。
+    static QString excludedPortsHint();
+
+    /// 解析 `netsh int ipv4 show excludedportrange protocol=tcp` 的输出，得到 [起, 止] 区间表。
+    ///
+    /// 输出是"表头 + 每行 起始 结束 [*]"，`*` 表示管理员显式排除的段。
+    /// 只认行首的两个数字，所以中英文/markdown 表头都不影响。
+    static QList<QPair<quint16, quint16>> parseExcludedPortRanges(const QString& output);
+
+    /// 以当前（非管理员）权限查询系统保留的 TCP 端口区间；查不到返回空表。
+    ///
+    /// 走 `netsh` 而不是什么私有 API：这条命令**不需要 UAC**（实测非提权会话可用），
+    /// 而 Hyper-V/WinNAT 的保留段只在这里看得到。
+    static QList<QPair<quint16, quint16>> excludedTcpPortRanges();
+
+    /// 挑一个当下真能绑上的本地端口，避开系统保留区间。
+    ///
+    /// 用途：Go 侧的服务（rs4a-diskhost / rs4a-pc-smb）自己 `bind(0)` 会撞上保留段，
+    /// 由这里先选好再通过环境变量 RS4A_LOOPBACK_PORT 传过去。返回 0 表示没挑到，
+    /// 调用方就退回到"让系统分配 + 重试"那条路。
+    static quint16 pickLoopbackPort();
+
+    /// 本机保留端口区间的摘要（适合写进日志）；没有保留段返回空。
+    static QString excludedPortSummary();
+
     // ------------------------------------------------------------------------
     //  桌面应用列表（两条 adb 命令的解析）
     // ------------------------------------------------------------------------
@@ -346,6 +396,9 @@ public:
     ///     true/false → `--ez`，整数 → `--ei`/`--el`，其余 → `--es`。这是启发式，
     ///     猜错最多让某个快捷项落到默认页面，不会崩。
     static QHash<QString, QList<AppShortcut>> parseShortcuts(const QString& output);
+
+    /// 判断一条 adb 输出是不是**守护进程不可用**（起不来 / 无响应 / 版本不一致）。
+    static bool adbDaemonUnavailable(const QString& errorOutput);
 
     /// 判断一条 `am start` 的输出是不是**失败**；失败时返回可直接给用户看的原因，成功返回空串。
     ///

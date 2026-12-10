@@ -30,10 +30,12 @@ private:
         QString path;
         bool root = false;
         bool readOnly = false;
+        bool namespaceWrite = true;
 
         bool operator==(const Options& other) const
         {
-            return path == other.path && root == other.root && readOnly == other.readOnly;
+            return path == other.path && root == other.root && readOnly == other.readOnly &&
+                   namespaceWrite == other.namespaceWrite;
         }
 
         bool operator!=(const Options& other) const { return !(*this == other); }

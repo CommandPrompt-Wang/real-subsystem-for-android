@@ -4,16 +4,21 @@
 //  做法：读主题色、用 ElaWindow 搭一个真实应用壳、离屏渲染成 PNG，全程无需人工交互。
 // =============================================================================
 #include <QApplication>
+#include "pinyinsearch.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QGraphicsOpacityEffect>
 #include <QImage>
+#include <QMouseEvent>
 #include <QProcess>
+#include <QPropertyAnimation>
 #include <QThread>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <QHBoxLayout>
 
 #include "ElaApplication.h"
@@ -34,6 +39,10 @@
 #include "utils.h"
 #include "appconfig.h"
 #include "logbus.h"
+#include "ui/widgets/toast.h"
+#include "ui/widgets/taskcenter.h"
+#include "elateachingtip.h"
+#include "taskbus.h"
 
 
 /// 让动画跑完再抓图：Ela 的展开/收起都是 300ms 的 QPropertyAnimation，
@@ -153,6 +162,402 @@ static QWidget *buildPage()
     return page;
 }
 
+/// 提示条是否到点自行消失 —— 回归测试。
+///
+/// 用户报的现象：界面上连着弹两条提示（"设备可用" + "文件系统挂载失败"），
+/// 等了几分钟都没消失。这里用离屏窗口把同一串调用重放一遍：命中就说明是
+/// 提示条自己的计时/动画问题，而不是界面线程被别的东西卡住。
+static int runToastStackCase(const char *name, const QList<int> &offsetsMs, QTextStream &out)
+{
+    auto *window = new QWidget;
+    window->setObjectName(QStringLiteral("ToastTestWindow"));
+    window->resize(900, 620);
+    window->show();
+    pumpFor(300);
+
+    QElapsedTimer clock;
+    clock.start();
+    int spawned = 0;
+    int peak = 0;
+    QStringList samples;
+
+    while (clock.elapsed() < 9000) {
+        if (spawned < offsetsMs.size() && clock.elapsed() >= offsetsMs.at(spawned)) {
+            Toast::show(window, spawned == 0 ? Toast::Success : Toast::Warning,
+                        QStringLiteral("提示 #%1").arg(spawned + 1),
+                        QStringLiteral("测试设备：fake · 设备在线，可以继续做后续操作"));
+            ++spawned;
+        }
+        pumpFor(20);
+        const int alive = window->findChildren<Toast *>().size();
+        peak = qMax(peak, alive);
+        if (clock.elapsed() / 1000 != (clock.elapsed() - 20) / 1000) {
+            samples << QStringLiteral("%1s:%2").arg(clock.elapsed() / 1000).arg(alive);
+        }
+    }
+
+    const QList<Toast *> remaining = window->findChildren<Toast *>();
+    out << "  [" << name << "] 弹出的条数=" << spawned << " 峰值=" << peak
+        << " 存活采样=" << samples.join(QLatin1Char(' ')) << Qt::endl;
+    for (Toast *toast : remaining) {
+        const QGraphicsOpacityEffect *opacity =
+            qobject_cast<QGraphicsOpacityEffect *>(toast->graphicsEffect());
+        out << "    残留: closing=" << toast->property("toastClosing").toBool()
+            << " visible=" << toast->isVisible()
+            << " pos=" << toast->pos().x() << "," << toast->pos().y()
+            << " 透明度=" << (opacity ? opacity->opacity() : -1.0) << Qt::endl;
+    }
+    window->hide();
+    delete window;
+    return remaining.isEmpty() ? 0 : 1;
+}
+
+/// 界面线程被同步 adb 调用卡住之后再恢复 —— 用户现场就长这样：
+/// adb 卡在超时里连续返回，事件循环长时间停摆，提示条的动画和定时器都推进不了。
+/// 恢复之后提示条必须自己走完淡出，而不是永远挂在屏幕上。
+static int runToastStallCase(const char *name, int stallMs, bool minimized, QTextStream &out)
+{
+    auto *window = new QWidget;
+    window->resize(900, 620);
+    window->show();
+    if (minimized) {
+        window->setWindowState(Qt::WindowMinimized);
+    }
+    pumpFor(300);
+
+    Toast::show(window, Toast::Success, QStringLiteral("设备可用"),
+                QStringLiteral("测试设备：fake · 2510ERA8BC"));
+    Toast::show(window, Toast::Warning, QStringLiteral("文件系统挂载失败"),
+                QStringLiteral("Android cleanup unavailable: ADB shell failed (exit 1)."));
+    pumpFor(120);
+
+    if (stallMs > 0) {
+        QThread::msleep(stallMs); // 等价于同步 waitForFinished 把界面线程卡死
+    }
+
+    const int beforeResume = window->findChildren<Toast *>().size();
+    pumpFor(6000);
+
+    const QList<Toast *> remaining = window->findChildren<Toast *>();
+    out << "  [" << name << "] 恢复前=" << beforeResume << " 恢复后 6s 残留="
+        << remaining.size() << Qt::endl;
+    for (Toast *toast : remaining) {
+        const QGraphicsOpacityEffect *opacity =
+            qobject_cast<QGraphicsOpacityEffect *>(toast->graphicsEffect());
+        out << "    残留: closing=" << toast->property("toastClosing").toBool()
+            << " visible=" << toast->isVisible()
+            << " pos=" << toast->pos().x() << "," << toast->pos().y()
+            << " 透明度=" << (opacity ? opacity->opacity() : -1.0) << Qt::endl;
+    }
+    window->hide();
+    delete window;
+    return remaining.isEmpty() ? 0 : 1;
+}
+
+/// 宿主换成 ElaWindow —— 主程序里的提示条就挂在这种窗口上。
+/// 如果只在普通 QWidget 上验证，就漏掉了 Ela 对子控件的处理（阴影助手、
+/// 标题栏、页面切换等）。
+static int runToastElaWindowCase(QTextStream &out)
+{
+    auto *window = new ElaWindow;
+    window->setUserInfoCardVisible(false);
+    window->resize(1200, 760);
+    window->show();
+    pumpFor(600);
+
+    Toast::show(window, Toast::Success, QStringLiteral("设备可用"),
+                QStringLiteral("测试设备：fake · 2510ERA8BC"));
+    Toast::show(window, Toast::Warning, QStringLiteral("文件系统挂载失败"),
+                QStringLiteral("Android cleanup unavailable: ADB shell failed (exit 1)."));
+
+    QStringList samples;
+    for (int i = 0; i < 10; ++i) {
+        pumpFor(1000);
+        samples << QString::number(window->findChildren<Toast *>().size());
+    }
+
+    const QList<Toast *> remaining = window->findChildren<Toast *>();
+    out << "  [ElaWindow 宿主] 每秒存活=" << samples.join(QLatin1Char(' ')) << Qt::endl;
+    for (Toast *toast : remaining) {
+        const QGraphicsOpacityEffect *opacity =
+            qobject_cast<QGraphicsOpacityEffect *>(toast->graphicsEffect());
+        out << "    残留: closing=" << toast->property("toastClosing").toBool()
+            << " visible=" << toast->isVisible()
+            << " pos=" << toast->pos().x() << "," << toast->pos().y()
+            << " 透明度=" << (opacity ? opacity->opacity() : -1.0) << Qt::endl;
+    }
+    window->hide();
+    delete window;
+    return remaining.isEmpty() ? 0 : 1;
+}
+
+/// 抽屉分割线只画在**可见**子项之间 —— 回归测试。
+///
+/// Ela 的 ElaDrawerContainer::paintEvent() 累加的是每个子项的 height()。
+/// 子项一旦被 hide()，布局就不再给它几何，但 height() 会留着隐藏前的值，
+/// 于是累加出来的位置和真实布局对不上：分割线被画到别的行里去（现场表现
+/// 就是"自动清理挂载点"和它下面那行说明之间凭空多出一条线）。
+static int runDrawerDividerCase(QTextStream &out)
+{
+    constexpr int kHeaderHeight = 54;
+    QWidget host;
+    host.resize(420, 460);
+    auto *layout = new QVBoxLayout(&host);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto *drawer = new ElaDrawerArea(&host);
+    drawer->setHeaderHeight(kHeaderHeight);
+    auto *header = new QWidget;
+    auto *headerLayout = new QHBoxLayout(header);
+    headerLayout->addWidget(new ElaText(QStringLiteral("分割线测试"), 15, header));
+    drawer->setDrawerHeader(header);
+    layout->addWidget(drawer);
+
+    const auto makeItem = [](int height) {
+        auto *item = new QWidget;
+        item->setFixedHeight(height);
+        return item;
+    };
+    drawer->addDrawer(makeItem(100)); // 1
+    drawer->addDrawer(makeItem(80));  // 2
+    QWidget *hiddenItem = makeItem(80);
+    drawer->addDrawer(hiddenItem);    // 3 —— 露过一次之后隐藏
+    drawer->addDrawer(makeItem(120)); // 4
+
+    host.show();
+    pumpFor(100);
+    drawer->expand();
+    pumpFor(700);
+    hiddenItem->hide();
+    pumpFor(300);
+
+    const QImage image = drawer->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    QList<int> lines;
+    int runStart = -1;
+    const auto flushRun = [&lines, &runStart](int endRow) {
+        if (runStart < 0) {
+            return;
+        }
+        // 一条 1px 的线可能落在半像素上，被抗锯齿画成相邻两三行：按连续块合并，
+        // 取块中心当这条线的位置。
+        lines << qRound((runStart + endRow) / 2.0);
+        runStart = -1;
+    };
+    for (int y = kHeaderHeight + 1; y < image.height() - 2; ++y) {
+        bool uniform = true;
+        const QRgb first = image.pixel(40, y);
+        for (int x = 40; x < image.width() - 40; x += 4) {
+            if (image.pixel(x, y) != first) {
+                uniform = false;
+                break;
+            }
+        }
+        // 分割线是浅灰的一条，既不是底色（近白）也不是内容
+        if (uniform && qGray(first) < 235) {
+            if (runStart < 0) {
+                runStart = y;
+            }
+        } else {
+            flushRun(y - 1);
+        }
+    }
+    flushRun(image.height() - 3);
+
+    // 可见子项：100 + 80 + 120，分隔线只应出现在容器顶端 +100 和 +180
+    // （抓的是整块抽屉，所以还要加上表头高度）。
+    const QList<int> expected{kHeaderHeight + 100, kHeaderHeight + 180};
+    QStringList detected;
+    for (int y : lines) {
+        detected << QString::number(y);
+    }
+    out << "  抽屉分割线 y=" << detected.join(QLatin1Char(',')) << "（期望 " << expected.at(0)
+        << "," << expected.at(1) << "）" << Qt::endl;
+    bool ok = lines.size() == expected.size();
+    for (int i = 0; ok && i < lines.size(); ++i) {
+        ok = qAbs(lines.at(i) - expected.at(i)) <= 1;
+    }
+    if (!ok) {
+        out << "    不符合期望：隐藏子项把分割线画歪了" << Qt::endl;
+        return 1;
+    }
+    return 0;
+}
+
+/// 任务中心按钮：图标必须**居中**，三种状态各有各的字形。
+///
+/// 这条回归是冲着踩过的坑来的：QIcon::pixmap(20,20) 在高 DPI 下返回的是 1.75 倍
+/// 物理位图，直接拿 width()/2 算偏移，图标就会明显偏向一角。
+static int runTaskCenterCase(QTextStream &out)
+{
+    QWidget host;
+    host.resize(200, 120);
+    auto *center = new TaskCenter(&host);
+    center->move(20, 20);
+    host.show();
+    pumpFor(200);
+
+    const auto iconBounds = [center](const QImage &image) {
+        QRect bounds;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QRgb pixel = image.pixel(x, y);
+                // 背景是透明/极浅的悬停底，图标本身有明显对比度。
+                if (qAlpha(pixel) > 0 && qGray(pixel) < 200) {
+                    bounds = bounds.isNull() ? QRect(x, y, 1, 1) : bounds.united(QRect(x, y, 1, 1));
+                }
+            }
+        }
+        return bounds;
+    };
+
+    int failures = 0;
+    const auto checkCentered = [&](const char *label, const QImage &image) {
+        const QRect bounds = iconBounds(image);
+        const qreal dpr = image.devicePixelRatio();
+        const qreal cx = (bounds.center().x() + 0.5) / dpr;
+        const qreal cy = (bounds.center().y() + 0.5) / dpr;
+        const qreal dx = cx - center->width() / 2.0;
+        const qreal dy = cy - center->height() / 2.0;
+        out << "  [" << label << "] 图标包围盒=" << bounds.width() / dpr << "x"
+            << bounds.height() / dpr << " 偏移=(" << dx << "," << dy << ")" << Qt::endl;
+        if (bounds.isNull() || qAbs(dx) > 1.0 || qAbs(dy) > 1.0) {
+            out << "    不符合期望：图标没有居中" << Qt::endl;
+            ++failures;
+        }
+    };
+
+    TaskBus::instance()->clearFinished();
+    pumpFor(100);
+    checkCentered("空闲（无色环）", center->grab().toImage());
+
+    TaskBus::instance()->start(QStringLiteral("t1"), QStringLiteral("扫描应用列表"));
+    pumpFor(200);
+    checkCentered("进行中（转圈）", center->grab().toImage());
+
+    TaskBus::instance()->finish(QStringLiteral("t1"), true);
+    pumpFor(200);
+    checkCentered("完成", center->grab().toImage());
+
+    TaskBus::instance()->start(QStringLiteral("t2"), QStringLiteral("挂载模拟磁盘"));
+    TaskBus::instance()->finish(QStringLiteral("t2"), false, QStringLiteral("设备离线"));
+    pumpFor(200);
+    checkCentered("失败", center->grab().toImage());
+
+    // 面板：点开 / 再点关。这里用 API 直接驱动，等价于点按钮
+    // （按钮上的点击由 ElaTeachingTip 自己的过滤器转成 toggle）。
+    TaskBus::instance()->start(QStringLiteral("t3"), QStringLiteral("挂载手机文件系统"));
+    pumpFor(100);
+    center->openPanel();
+    pumpFor(500);
+    if (!center->isPanelOpen()) {
+        out << "    不符合期望：点开后没有打开面板" << Qt::endl;
+        ++failures;
+    }
+    TaskBus::instance()->start(QStringLiteral("t4"), QStringLiteral("更新中的任务"));
+    pumpFor(200);
+    if (auto *tip = center->findChild<ElaTeachingTip *>()) {
+        const auto rows = tip->findChildren<QWidget *>(QStringLiteral("TaskCenterRow"));
+        if (rows.size() != TaskBus::instance()->tasks().size()) {
+            ++failures;
+        }
+        for (auto *row : rows) {
+            if (!row->isVisible() || row->height() < 32) {
+                out << "    不符合期望：任务条目隐藏或高度不足" << Qt::endl;
+                ++failures;
+            }
+        }
+        const QImage panel = tip->grab().toImage();
+        out << "  [面板] 尺寸=" << panel.width() << "x" << panel.height() << Qt::endl;
+        for (auto *label : tip->findChildren<ElaText *>()) {
+            out << "    ElaText \"" << label->text() << "\" geom=" << label->geometry().x() << ","
+                << label->geometry().y() << " " << label->width() << "x" << label->height()
+                << " visible=" << label->isVisible() << Qt::endl;
+        }
+        if (panel.isNull() || panel.width() <= 200 || panel.height() <= 40) {
+            out << "    不符合期望：面板没有内容" << Qt::endl;
+            ++failures;
+        }
+        panel.save(QStringLiteral("taskcenter_panel.png"));
+    }
+    // 回归：真实点击。同一个物理点击会先以 QWindow 为接收者过一遍应用级过滤器，
+    // 再分发到控件上；只看 watched 的父子关系会把 QWindow 那一趟一律当成"点外面"，
+    // 于是点面板内部、点按钮本身都会先关一次再被 toggle 打开，表现为闪烁。
+    if (auto *tip = center->findChild<ElaTeachingTip *>()) {
+        const auto sendPress = [](QObject *receiver, const QPoint &globalPos) {
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(2, 2), QPointF(globalPos),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(receiver, &press);
+        };
+
+        const QPoint panelCenter = tip->mapToGlobal(QPoint(tip->width() / 2, tip->height() / 2));
+        sendPress(tip->windowHandle(), panelCenter);
+        pumpFor(100);
+        if (!center->isPanelOpen()) {
+            out << "    不符合期望：点面板内部把面板关掉了" << Qt::endl;
+            ++failures;
+        }
+
+        const QPoint targetCenter =
+            center->mapToGlobal(QPoint(center->width() / 2, center->height() / 2));
+        sendPress(center->windowHandle(), targetCenter);
+        pumpFor(100);
+        if (!center->isPanelOpen()) {
+            out << "    不符合期望：点按钮时 QWindow 那一趟把面板先关掉了" << Qt::endl;
+            ++failures;
+        }
+        sendPress(center, targetCenter);
+        pumpFor(200);
+        if (center->isPanelOpen()) {
+            out << "    不符合期望：点按钮没有收起面板" << Qt::endl;
+            ++failures;
+        }
+
+        center->openPanel();
+        pumpFor(400);
+        sendPress(&host, panelCenter + QPoint(0, 1000));
+        pumpFor(200);
+        if (center->isPanelOpen()) {
+            out << "    不符合期望：点面板外部没有关掉面板" << Qt::endl;
+            ++failures;
+        }
+        center->openPanel();
+        pumpFor(400);
+        sendPress(tip, tip->mapToGlobal(QPoint(1, 1)));
+        if (center->isPanelOpen()) {
+            out << "    不符合期望：透明阴影区域被当作内容" << Qt::endl;
+            ++failures;
+        }
+    }
+
+    center->closePanel();
+    pumpFor(400);
+    if (center->isPanelOpen()) {
+        out << "    不符合期望：再点一次没有收起" << Qt::endl;
+        ++failures;
+    }
+
+    center->openPanel();
+    pumpFor(60);
+    center->closePanel();
+    if (auto *tip = center->findChild<ElaTeachingTip *>()) {
+        for (auto *animation : tip->findChildren<QPropertyAnimation *>()) {
+            if (animation->state() == QAbstractAnimation::Running) {
+                out << "    不符合期望：关闭后弹出动画仍在运行" << Qt::endl;
+                ++failures;
+            }
+        }
+    }
+    center->openPanel();
+    pumpFor(400);
+    if (!center->isPanelOpen()) {
+        ++failures;
+    }
+    center->closePanel();
+    TaskBus::instance()->clearFinished();
+    host.hide();
+    return failures;
+}
 int main(int argc, char **argv)
 {
     if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--fake-adb-hang")) {
@@ -160,7 +565,40 @@ int main(int argc, char **argv)
         return 0;
     }
     QApplication app(argc, argv);
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--pinyin-search")) {
+        const auto matches = PinyinSearch::matches;
+        return matches(QStringLiteral("微信"), QStringLiteral("weixin")) &&
+               matches(QStringLiteral("微信"), QStringLiteral("wei")) &&
+               matches(QStringLiteral("微信"), QStringLiteral("wx")) &&
+               matches(QStringLiteral("重庆"), QStringLiteral("chongq")) &&
+               matches(QStringLiteral("微信"), QStringLiteral("WX")) &&
+               !matches(QStringLiteral("微信"), QStringLiteral("weiz")) &&
+               !matches(QStringLiteral("微信"), QStringLiteral("")) ? 0 : 1;
+    }
     eApp->init();
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--toast-stack")) {
+        QFile file(QDir::currentPath() + QStringLiteral("/toast_stack.log"));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+            return 1;
+        }
+        QTextStream out(&file);
+        int failures = 0;
+        failures += runToastStackCase("单条", {0}, out);
+        failures += runToastStackCase("两条间隔 1s", {0, 1000}, out);
+        failures += runToastStackCase("两条紧挨着", {0, 60}, out);
+        failures += runToastStackCase("三条紧挨着", {0, 60, 120}, out);
+        failures += runToastStallCase("界面线程卡 3s", 3000, false, out);
+        failures += runToastStallCase("界面线程卡 20s", 20000, false, out);
+        failures += runToastStallCase("窗口最小化", 0, true, out);
+        failures += runToastElaWindowCase(out);
+        failures += runDrawerDividerCase(out);
+        failures += runTaskCenterCase(out);
+        out << "RESULT=" << (failures == 0 ? QStringLiteral("OK") : QStringLiteral("FAIL"))
+            << Qt::endl;
+        out.flush();
+        return failures == 0 ? 0 : 1;
+    }
 
     QFile logFile(QDir::currentPath() + QStringLiteral("/smoke.log"));
     if (!logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
@@ -290,6 +728,125 @@ int main(int argc, char **argv)
     }
     check(Utils::adbFailureHint(QStringLiteral("error: no such device '1.2.3.4:1'")).isEmpty(),
           QStringLiteral("无关错误不给建议"));
+    check(!Utils::adbDaemonUnavailable(QStringLiteral("error: no such device '1.2.3.4:1'")),
+          QStringLiteral("无关错误不算守护进程不可用"));
+
+    // 守护进程活着但握手失败（卡死）：不能再甩"无法写入 adb.log"那口锅。
+    {
+        const QString stuck = QStringLiteral(
+            "* daemon not running; starting now at tcp:5037\n"
+            "could not read ok from ADB Server\n"
+            "* failed to start daemon\n"
+            "adb.exe: failed to check server version: cannot connect to daemon");
+        check(Utils::adbDaemonUnavailable(stuck),
+              QStringLiteral("握手失败判为守护进程不可用"));
+        const QString advice = Utils::adbFailureHint(stuck);
+        check(advice.contains(QStringLiteral("无响应")),
+              QStringLiteral("无响应场景给出对应提示"));
+        check(!advice.contains(QStringLiteral("adb.log")),
+              QStringLiteral("无响应提示不再冒充日志文件错误"));
+        // 这台机器有保留段时，提示里要带上清单和"adb 的行为我们改不了"这句。
+        if (!Utils::excludedTcpPortRanges().isEmpty()) {
+            check(advice.contains(QStringLiteral("这可能是 Hyper-V 的保留端口造成的")),
+                  QStringLiteral("adb 提示里挂上保留端口清单"));
+            check(advice.contains(QStringLiteral("rs4a 无法改变 adb 的端口分配行为")),
+                  QStringLiteral("adb 提示里说明改不了 adb 的行为"));
+            check(advice.contains(QStringLiteral("重试")), QStringLiteral("adb 提示里给出重试建议"));
+        }
+    }
+
+    // 端口被系统拒绝（WSAEACCES/10013）：要认出这类文本并给出本机端口段的说明。
+    {
+        const QString denied = QStringLiteral(
+            "电脑目录服务启动失败。2026/12/10 15:52:37 listen tcp4 127.0.0.1:0: bind: "
+            "An attempt was made to access a socket in a way forbidden by its access permissions.");
+        const QString hint = Utils::portExclusionHint(denied);
+        check(!hint.isEmpty(), QStringLiteral("端口被拒时给出本机端口段说明"));
+        check(hint.contains(QStringLiteral("WSAEACCES")), QStringLiteral("说明里点出 WSAEACCES"));
+        // 这台机器上查得到保留段时，提示里要带上"当前保留端口是：…"的清单。
+        if (!Utils::excludedTcpPortRanges().isEmpty()) {
+            check(hint.contains(QStringLiteral("这可能是 Hyper-V 的保留端口造成的")),
+                  QStringLiteral("提示里说明可能是 Hyper-V 保留端口"));
+            check(hint.contains(QStringLiteral("winnat")), QStringLiteral("给出 winnat 处置命令"));
+            const auto ranges = Utils::excludedTcpPortRanges();
+            check(hint.contains(QString::number(ranges.first().first)),
+                  QStringLiteral("清单里列出第一段保留端口"));
+        }
+        check(Utils::portExclusionHint(QStringLiteral("connect failed: closed")).isEmpty(),
+              QStringLiteral("普通连接错误不套端口说明"));
+        // 探测本身必须能跑通（返回值只用于判断比例，不做正数断言）。
+        const int failures = Utils::probeLoopbackBinds(4);
+        check(failures >= 0 && failures <= 4, QStringLiteral("本地端口探测返回合法次数"));
+    }
+
+    // 系统保留端口段：解析 netsh 的真实输出（含表头、分隔线、带 * 的管理员段）。
+    {
+        const QString sample = QStringLiteral(
+            "\nProtocol tcp Port Exclusion Ranges\n\n"
+            "Start Port    End Port      \n"
+            "----------    --------      \n"
+            "        80          80      \n"
+            "      5357        5357      \n"
+            "     13508       13508      \n"
+            "     50000       50059     *\n"
+            "     50065       50164      \n");
+        const auto ranges = Utils::parseExcludedPortRanges(sample);
+        check(ranges.size() == 5, QStringLiteral("解析出 5 段保留端口（实为 %1）").arg(ranges.size()));
+        check(!ranges.isEmpty() && ranges.first() == qMakePair<quint16, quint16>(80, 80),
+              QStringLiteral("第一段是 80-80"));
+        check(ranges.size() >= 2
+                  && ranges.at(1) == qMakePair<quint16, quint16>(5357, 5357),
+              QStringLiteral("不带 * 的行也能解析"));
+        check(ranges.size() >= 5
+                  && ranges.last() == qMakePair<quint16, quint16>(50065, 50164),
+              QStringLiteral("最后一段是 50065-50164"));
+        check(Utils::parseExcludedPortRanges(QStringLiteral("no numbers here")).isEmpty(),
+              QStringLiteral("没有数字的输出解析为空"));
+
+        // 区间排版：单个端口写端口号，成段写 起-止，一行最多 6 项。
+        const QString formatted = Utils::formatPortRanges(
+            {qMakePair<quint16, quint16>(80, 80), qMakePair<quint16, quint16>(5000, 5099),
+             qMakePair<quint16, quint16>(6000, 6000)});
+        check(formatted == QStringLiteral("80, 5000-5099, 6000"),
+              QStringLiteral("保留段排版正确（实为 %1）").arg(formatted));
+        const QString wrapped = Utils::formatPortRanges(
+            {qMakePair<quint16, quint16>(1, 1), qMakePair<quint16, quint16>(2, 2),
+             qMakePair<quint16, quint16>(3, 3), qMakePair<quint16, quint16>(4, 4),
+             qMakePair<quint16, quint16>(5, 5), qMakePair<quint16, quint16>(6, 6),
+             qMakePair<quint16, quint16>(7, 7)});
+        check(wrapped == QStringLiteral("1, 2, 3, 4, 5, 6\n7"),
+              QStringLiteral("每 6 项换一行（实为 %1）").arg(QString(wrapped).replace('\n', '|')));
+
+        // 真机查询：能拿到就给个合法区间表，拿不到（无 Hyper-V 的机器）也允许为空。
+        const auto actual = Utils::excludedTcpPortRanges();
+        bool sane = true;
+        for (const auto& range : actual) {
+            sane = sane && range.first <= range.second;
+        }
+        check(sane, QStringLiteral("系统保留段每段都是合法区间"));
+
+        // 启动时那条摘要：括号里要给完整清单，并且说明"adb 的行为我们改不了"。
+        if (!actual.isEmpty()) {
+            const QString summary = Utils::excludedPortSummary();
+            check(summary.contains(QString::number(actual.first().first)),
+                  QStringLiteral("摘要括号里列出第一段端口"));
+            check(summary.contains(QString::number(actual.last().second)),
+                  QStringLiteral("摘要括号里列出最后一段端口"));
+            check(summary.contains(QStringLiteral("rs4a 无法改变 adb 的端口分配行为")),
+                  QStringLiteral("摘要里说明改不了 adb 的行为"));
+            check(summary.contains(QStringLiteral("重试")), QStringLiteral("摘要里给出重试建议"));
+        }
+
+        // 挑端口：必须挑到，而且不在保留段里 —— 显式绑定保留段之外的端口在
+        // "爆发期"也是成功的（实测 200 次全过），所以这里不该回退成 0。
+        const quint16 picked = Utils::pickLoopbackPort();
+        bool inExcluded = false;
+        for (const auto& range : actual) {
+            if (picked != 0 && picked >= range.first && picked <= range.second) inExcluded = true;
+        }
+        check(picked > 1024 && !inExcluded,
+              QStringLiteral("挑到的端口 %1 在 1024 以上且不落在保留段里").arg(picked));
+    }
 
     // ---- 虚拟屏上的根任务快照 ----
     //
@@ -497,3 +1054,5 @@ int main(int argc, char **argv)
     logFile.close();
     return failures == 0 ? 0 : 1;
 }
+
+

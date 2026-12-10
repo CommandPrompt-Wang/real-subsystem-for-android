@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QHash>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStringList>
@@ -37,7 +38,7 @@ constexpr int kTabWidth = 4;
 
 /// 配置文件的版本号。加新键时 +1 —— 老文件没有这个键（读到 0）会被补写一次，
 /// 让新加的项出现在文件里，用户才看得到、改得到。
-constexpr int kSchemaVersion = 5;
+constexpr int kSchemaVersion = 6;
 
 /// 找 key 与 value 之间的冒号：引号外、而且是**第一个**。
 /// 键里允许出现冒号（用引号包起来即可），所以不能简单用 indexOf。
@@ -403,6 +404,62 @@ AppConfig::AppearanceTheme appearanceValue(const QHash<QString, QString>& values
     return it == values.constEnd() ? fallback : appearanceFromText(it.value(), fallback);
 }
 
+/// 主题色的文本形式：default / system / custom。
+QString accentText(AppConfig::AppearanceAccent accent)
+{
+    switch (accent)
+    {
+    case AppConfig::AppearanceAccent::System:
+        return QStringLiteral("system");
+    case AppConfig::AppearanceAccent::Custom:
+        return QStringLiteral("custom");
+    case AppConfig::AppearanceAccent::Default:
+        break;
+    }
+    return QStringLiteral("default");
+}
+
+AppConfig::AppearanceAccent accentFromText(const QString& text,
+                                           AppConfig::AppearanceAccent fallback)
+{
+    const QString value = text.trimmed().toLower();
+    if (value == QLatin1String("default"))
+    {
+        return AppConfig::AppearanceAccent::Default;
+    }
+    if (value == QLatin1String("system"))
+    {
+        return AppConfig::AppearanceAccent::System;
+    }
+    if (value == QLatin1String("custom"))
+    {
+        return AppConfig::AppearanceAccent::Custom;
+    }
+    return fallback;
+}
+
+AppConfig::AppearanceAccent accentValue(const QHash<QString, QString>& values,
+                                        const QString& key,
+                                        AppConfig::AppearanceAccent fallback)
+{
+    const auto it = values.constFind(key);
+    return it == values.constEnd() ? fallback : accentFromText(it.value(), fallback);
+}
+
+/// 自定义主题色只认 #RRGGBB；写坏了退回默认蓝，别让界面拿到无效颜色。
+QString accentColorValue(const QHash<QString, QString>& values, const QString& key,
+                         const QString& fallback)
+{
+    const auto it = values.constFind(key);
+    if (it == values.constEnd())
+    {
+        return fallback;
+    }
+    static const QRegularExpression pattern(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+    const QString value = it.value().trimmed();
+    return pattern.match(value).hasMatch() ? value.toUpper() : fallback;
+}
+
 /// 音频链路的文本形式：auto / scrcpy / sndcpy。
 QString audioBackendText(AppConfig::AudioBackend backend)
 {
@@ -471,6 +528,10 @@ QString serializeSettings()
     out << QStringLiteral("appearance:");
     out << QStringLiteral("  # system = 跟随系统深浅色 / dark = 固定深色 / light = 固定浅色");
     out << QStringLiteral("  theme: ") + appearanceText(AppConfig::appearanceTheme);
+    out << QStringLiteral("  # 主题色：default = 应用默认蓝 / system = 跟随 Windows 强调色 / custom = 自定义");
+    out << QStringLiteral("  accent: ") + accentText(AppConfig::appearanceAccent);
+    out << QStringLiteral("  # 自定义主题色（#RRGGBB，仅 accent = custom 时生效）");
+    out << QStringLiteral("  accentColor: ") + quoteIfNeeded(AppConfig::appearanceAccentCustom);
     out << QString();
     out << QStringLiteral("audio:");
     out << QStringLiteral("  # 音频链路：auto = 按 Android 版本自动（11+ 用 scrcpy，10 用 sndcpy）");
@@ -528,6 +589,8 @@ QString serializeSettings()
     out << QStringLiteral("  root: ") + boolText(AppConfig::filesystemRoot);
     out << QStringLiteral("  # 调试：防止意外更改");
     out << QStringLiteral("  readOnly: ") + boolText(AppConfig::filesystemReadOnly);
+    out << QStringLiteral("  # 允许创建、删除、改名和修改链接；关闭后只能修改已有文件内容");
+    out << QStringLiteral("  namespaceWrite: ") + boolText(AppConfig::filesystemNamespaceWrite);
     out << QStringLiteral("  pcDiskMode: ") + boolText(AppConfig::pcStorageDefaultDiskMode);
     out << QStringLiteral("  pcSmb21ReadOnly: ") + boolText(AppConfig::pcSmb21ReadOnly);
     out << QStringLiteral("  pcSmbAuthMode: ") + AppConfig::pcSmbAuthMode;
@@ -554,6 +617,8 @@ void applyDefaults()
 {
     AppConfig::adbPath = QStringLiteral("adb.exe");
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::System;
+    AppConfig::appearanceAccent = AppConfig::AppearanceAccent::Default;
+    AppConfig::appearanceAccentCustom = QStringLiteral("#0067C0");
     AppConfig::audioBackend = AppConfig::AudioBackend::Auto;
     AppConfig::gpuRendering = true;
     AppConfig::videoBitRateMbps = 8.0;
@@ -582,6 +647,7 @@ void applyDefaults()
     AppConfig::filesystemPath = QStringLiteral("/sdcard");
     AppConfig::filesystemRoot = false;
     AppConfig::filesystemReadOnly = false;
+    AppConfig::filesystemNamespaceWrite = true;
     AppConfig::appSortKey = AppConfig::AppSortKey::Name;
     AppConfig::appSortDescending = false;
 }
@@ -593,6 +659,12 @@ void applyValues(const QHash<QString, QString>& values)
     AppConfig::appearanceTheme =
         appearanceValue(values, QStringLiteral("appearance/theme"),
                         AppConfig::AppearanceTheme::System);
+    AppConfig::appearanceAccent =
+        accentValue(values, QStringLiteral("appearance/accent"),
+                    AppConfig::AppearanceAccent::Default);
+    AppConfig::appearanceAccentCustom =
+        accentColorValue(values, QStringLiteral("appearance/accentColor"),
+                         QStringLiteral("#0067C0"));
     AppConfig::audioBackend =
         audioBackendValue(values, QStringLiteral("audio/backend"),
                           AppConfig::AudioBackend::Auto);
@@ -635,6 +707,8 @@ void applyValues(const QHash<QString, QString>& values)
         boolValue(values, QStringLiteral("filesystem/root"), false);
     AppConfig::filesystemReadOnly =
         boolValue(values, QStringLiteral("filesystem/readOnly"), false);
+    AppConfig::filesystemNamespaceWrite =
+        boolValue(values, QStringLiteral("filesystem/namespaceWrite"), true);
     AppConfig::pcStorageDefaultDiskMode = boolValue(values, QStringLiteral("filesystem/pcDiskMode"), false);
     const QString smbAuthMode = values.value(QStringLiteral("filesystem/pcSmbAuthMode"));
     if (smbAuthMode == "windows" || smbAuthMode == "fixed") AppConfig::pcSmbAuthMode = smbAuthMode;

@@ -7,6 +7,9 @@
 
 #include "appconfig.h" // AppConfig::AppearanceTheme
 
+class QTimer;
+class QAbstractNativeEventFilter;
+
 /**
  * 外观的**唯一**入口：跟随系统 / 固定深色 / 固定浅色。
  *
@@ -50,6 +53,11 @@ public:
     /// 设置页三选一：保存偏好 + 立即应用 + 发 preferenceChanged。
     void setPreference(AppConfig::AppearanceTheme theme);
 
+    /// 主题色（强调色）三选一。customColor 只在 accent == Custom 时使用（#RRGGBB），
+    /// 传空表示沿用已保存的自定义色。
+    void setAccentPreference(AppConfig::AppearanceAccent accent,
+                             const QString& customColor = QString());
+
     /// 主窗口 show 之后补一次应用。
     ///
     /// 启动时窗口还不存在，DWM 的暗色属性下发不到真实窗口上；实测"系统暗 + 偏好浅"
@@ -61,11 +69,21 @@ Q_SIGNALS:
     /// 偏好发生变化（设置页 → 标题栏按钮 → 设置页 的同步就靠它）。
     void preferenceChanged(AppConfig::AppearanceTheme theme);
 
+    /// 主题色偏好发生变化（设置页回显用）。
+    void accentPreferenceChanged(AppConfig::AppearanceAccent accent);
+
 private:
     explicit ThemeController(QObject* parent = nullptr);
 
     /// 按当前偏好 + 系统色算出有效模式并应用。
     void applyEffective();
+
+    /// 把主题色偏好写进 eTheme 的 Primary 色板（浅/深两套）。
+    void applyAccentColors();
+
+    /// 系统换色（WM_SETTINGCHANGE / WM_DWMCOLORIZATIONCOLORCHANGED）后的
+    /// 去抖刷新：只有「跟随系统」才需要重读强调色。
+    void scheduleAccentRefresh();
 
     /// 真正动 eTheme 的地方（唯一一处，带守卫）。
     void setEffectiveMode(ElaThemeType::ThemeMode mode);
@@ -76,6 +94,12 @@ private:
     /// 是不是"我们正在应用偏好"。用来在 themeModeChanged 里区分来源。
     bool m_applying{false};
     bool m_initialized{false};
+
+    /// 「跟随系统」时的去抖定时器与 Windows 消息过滤器（只创建一次）。
+    QTimer* m_accentRefreshTimer{nullptr};
+#ifdef Q_OS_WIN
+    QAbstractNativeEventFilter* m_settingFilter{nullptr};
+#endif
 };
 
 #endif // THEMECONTROLLER_H
