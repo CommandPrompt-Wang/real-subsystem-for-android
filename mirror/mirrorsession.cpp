@@ -159,6 +159,11 @@ MirrorSession::MirrorSession(QObject* parent)
             emit logMessage(QStringLiteral("同步虚拟屏尺寸失败：%1x%2")
                                 .arg(m_pendingResize.width())
                                 .arg(m_pendingResize.height()));
+            if (m_window) m_window->finishResizeMask();
+        }
+        else
+        {
+            m_resizeAwaitingMetadata = true;
         }
     });
 
@@ -172,6 +177,16 @@ MirrorSession::MirrorSession(QObject* parent)
             this, &MirrorSession::onFrameReady);
     connect(m_decodeWorker, &VideoDecodeWorker::frameReadyYuv,
             this, &MirrorSession::onFrameReadyYuv);
+    connect(m_decodeWorker, &VideoDecodeWorker::streamFrameReady, this,
+            [this](quint64 generation, const QSize& size) {
+                if (!m_stopping && m_window && m_resizeStreamGeneration != 0
+                    && generation == m_resizeStreamGeneration && size == m_resizeVideoSize
+                    && !m_resizeTimer->isActive())
+                {
+                    m_window->finishResizeMask();
+                    m_resizeStreamGeneration = 0;
+                }
+            });
     connect(m_decodeWorker, &VideoDecodeWorker::frameSizeChanged,
             this, &MirrorSession::onFrameSizeChanged);
     connect(m_decodeWorker, &VideoDecodeWorker::decodeFailed,
@@ -530,12 +545,11 @@ bool MirrorSession::attach(ScrcpyConnection* connection)
 
     emit logMessage(QStringLiteral("开始投屏：复用已连接的会话（%1）").arg(connection->serial()));
 
-    // attach 错过了握手信息和 H.26x config：使用当前信息并请求重新生成 config。
-    // 必须先进入等待状态，丢弃重置生效前到达的裸媒体包。
+    // 会话复用可能错过初始握手信息和 H.26x 配置参数：请求编码器重置并丢弃重置生效前的裸媒体包。
     m_awaitingCodecConfig = H26xConfigMerger::neededFor(connection->codecId());
     if (!connection->requestVideoReset())
     {
-        emit logMessage(QStringLiteral("警告：无法请求重置视频，画面可能报错或黑屏"));
+        emit logMessage(QStringLiteral("请求重置视频编码失败，画面可能异常"));
     }
 
     onStreamInfoChanged(connection->sessionInfo());
@@ -549,6 +563,14 @@ void MirrorSession::onStreamInfoChanged(const SessionInfo& info)
         return;
     }
     
+    ++m_streamGeneration;
+    if ((m_resizeAwaitingMetadata || m_resizeStreamGeneration != 0)
+        && !m_resizeTimer->isActive())
+    {
+        m_resizeStreamGeneration = m_streamGeneration;
+        m_resizeVideoSize = info.videoSize;
+        m_resizeAwaitingMetadata = false;
+    }
     QMetaObject::invokeMethod(m_decodeWorker, "configure", Qt::BlockingQueuedConnection,
                               Q_ARG(quint32, info.codecId),
                               Q_ARG(QSize, info.videoSize),
@@ -599,7 +621,7 @@ void MirrorSession::applyLifecycleTarget()
     if (AppConfig::activityEventLog)
     {
         emit logMessage(QStringLiteral(
-            "D_ACTIVITY_EVENT: 设置生命周期目标 display=%1 package=%2")
+            "[D_ACTIVITY] 设置生命周期目标 display=%1 package=%2")
             .arg(m_conn->virtualDisplayId())
             .arg(m_virtualBackTargetPackage));
     }
@@ -626,7 +648,7 @@ void MirrorSession::onVirtualDisplayEnded(int displayId, quint8 reason)
     if (AppConfig::activityEventLog)
     {
         emit logMessage(QStringLiteral(
-            "D_ACTIVITY_EVENT: 收到生命周期结束 display=%1 reason=%2")
+            "[D_ACTIVITY] 收到生命周期结束 display=%1 reason=%2")
             .arg(displayId)
             .arg(reason));
     }
@@ -839,7 +861,7 @@ void MirrorSession::sendBack()
     if (AppConfig::activityEventLog)
     {
         emit logMessage(QStringLiteral(
-            "D_ACTIVITY_EVENT: 点击返回 display=%1，立即报告任务状态")
+            "[D_ACTIVITY] 点击返回 display=%1，正在查询任务状态")
             .arg(m_conn->virtualDisplayId()));
     }
     m_conn->reportActivityState();
@@ -857,7 +879,7 @@ void MirrorSession::sendBack()
             if (AppConfig::activityEventLog)
             {
                 emit logMessage(QStringLiteral(
-                    "D_ACTIVITY_EVENT: 返回键 UP 已发送，report 状态将在设备端回调后更新"));
+                    "[D_ACTIVITY] 返回键 UP 已发送，等待设备状态同步"));
             }
             m_conn->reportActivityState();
         }
@@ -1124,6 +1146,8 @@ void MirrorSession::onWindowResized(const QSize& size)
     }
 
     m_pendingResize = size;
+    m_resizeAwaitingMetadata = false;
+    m_resizeStreamGeneration = 0;
     if (m_resizeTimer)
     {
         m_resizeTimer->start();

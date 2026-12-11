@@ -1,7 +1,7 @@
 // =============================================================================
 //  Windows Toast 的发送端
 //
-//  用 group + tag 而不是「每次都弹一条新的」：
+//  用 group + tag 而不是“每次都弹一条新的”：
 //    * 同 (AUMID, group, tag) 再 Show 一次，Windows 用新内容替换通知中心里的那一条，
 //      不会堆叠 —— 手机上同一个会话刷了几条，电脑上始终只有一条最新的；
 //    * 手机上那条被划掉时，按 tag 去 History 里删，电脑上跟着消失；
@@ -9,7 +9,7 @@
 //
 //  每个手机应用一个 AUMID（`RealSubsystem4Android.<包名>`）：Action Center 按
 //  AUMID 分组，头部显示 DisplayName（应用名）+ IconUri（应用图标），
-//  这样一眼就能看出通知来自哪个 App，而不是全堆在一个「Real Subsystem for Android」下。
+//  这样一眼就能看出通知来自哪个 App，而不是全堆在一个“Real Subsystem for Android”下。
 //  正文里再补一行 attribution 小字兜底。
 // =============================================================================
 #pragma once
@@ -50,7 +50,7 @@ public:
 
     // 系统/用户把通知关掉时 Show 会静默失败 —— 让调用方能查出来。
     // 注意：每个手机应用现在是独立的 AUMID，Windows 设置里可以逐个关，
-    // 这里报的是「总开关」（base AUMID）的状态。
+    // 这里报的是“总开关”（base AUMID）的状态。
     HRESULT setting(INT32* value) const;
     size_t liveCount() const { return m_live.size(); }
 

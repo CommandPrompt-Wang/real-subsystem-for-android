@@ -122,7 +122,7 @@ private:
     void probePcDiskStopState();
     void stopPcStorageForward();
     void startPcStorageForward();
-    /// 「强制清理残留卷」的实际执行体（按钮与失败提示共用，不再弹确认框）。
+    /// “强制清理残留卷”的实际执行体（按钮与失败提示共用，不再弹确认框）。
     bool startPcDiskForceCleanup();
     /// 失败原因是残留卷时提示用户检查并强制清理；返回 true 表示已经提示过。
     bool promptPcDiskForceCleanup(const QString& error);
@@ -310,7 +310,7 @@ private:
 
     /// adb 服务重启：taskkill 结束所有 adb.exe，再 start-server。
     QProcess* m_adbRestartProcess{nullptr};
-    /// 本次「守护进程无响应」是否已经问过用户（避免后台刷新反复弹窗）。
+    /// 本次“守护进程无响应”是否已经问过用户（避免后台刷新反复弹窗）。
     bool m_adbRestartPrompted{false};
 
     /// “连接成功 → 刷新列表 → 切到该设备”这个链路里，待选中项的传递。
@@ -373,13 +373,13 @@ private:
     ElaPushButton* m_btPcStorage{nullptr};
     ElaPushButton* m_btPcDiskReset{nullptr};
     ElaPushButton* m_btPcDiskForceCleanup{nullptr};
-    /// 「模拟磁盘」这一块里包两个磁盘按钮的容器：整块显示/隐藏，块内不画分割线。
+    /// “模拟磁盘”这一块里包两个磁盘按钮的容器：整块显示/隐藏，块内不画分割线。
     QWidget* m_pcDiskActions{nullptr};
     QWidget* m_pcDiskCleanupSection{nullptr};
     ElaCheckBox* m_pcDiskCleanup{nullptr};
     ElaText* m_pcStorageStatus{nullptr};
     ElaText* m_pcStorageSmbDescription{nullptr};
-    /// 模拟磁盘「等待系统挂载」的黄色警告：独立的一个抽屉子项，显示时自带上方分割线。
+    /// 模拟磁盘“等待系统挂载”的黄色警告：独立的一个抽屉子项，显示时自带上方分割线。
     QWidget* m_pcDiskWaitRow{nullptr};
     ElaText* m_pcDiskWaitWarning{nullptr};
     QTimer* m_pcDiskWaitTimer{nullptr};

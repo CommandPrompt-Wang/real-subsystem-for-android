@@ -26,7 +26,7 @@ namespace {
 int g_failures = 0;
 int g_checks = 0;
 
-/// 本测试用到的本机私有值，见 testconfig.local / README「测试配置」。
+/// 本测试用到的本机私有值，见 testconfig.local / README“测试配置”。
 const QStringList kRequiredKeys{
     QStringLiteral("adb_gone_serial"),
     QStringLiteral("adb_gone_tcp_serial"),

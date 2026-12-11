@@ -317,12 +317,11 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
     out.pts = (m_frame->pts == AV_NOPTS_VALUE) ? -1 : m_frame->pts;
 
     // 编码器不守规矩（解出来的尺寸和 session 声明的不一致）时告警一次。
-    // 判断与处置都照 decoder.c:84-96：**仍然按实际尺寸渲染**，只是提醒可能是
-    // max-size 请求没被设备端遵守。
+    // 若解码尺寸与会话声明尺寸不一致则发出警告，仍按实际尺寸渲染
     if (!m_sessionSize.isEmpty() && m_sessionSize != out.size && !m_sizeWarned)
     {
         m_sizeWarned = true;
-        qWarning("scrcpy: 解码尺寸 %dx%d 与 session 声明的 %dx%d 不一致（编码器未遵守请求的尺寸）",
+        qWarning("scrcpy: decoded size %dx%d differs from session size %dx%d (encoder did not respect requested size)",
                  out.size.width(), out.size.height(), m_sessionSize.width(), m_sessionSize.height());
     }
 

@@ -788,7 +788,7 @@ QString AppConfig::applyDebugOverrides(const QString& names)
     for (const auto& name : names.split(QLatin1Char(','))) {
         auto* option = options.value(name.trimmed());
         if (!option) {
-            return QStringLiteral("无效的调试日志选项「%1」").arg(name);
+            return QStringLiteral("无效的调试日志选项“%1”").arg(name);
         }
         requested.append(option);
     }

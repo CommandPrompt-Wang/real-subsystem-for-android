@@ -1349,7 +1349,7 @@ QString Utils::amStartFailureReason(const QString& output)
                 return s;
             }
         }
-        return QStringLiteral("am start 报告了一个错误，详见「运行状况」的程序日志。");
+        return QStringLiteral("am start 报告了一个错误，详见“运行状况”的程序日志。");
     }
 
     return QString();

@@ -82,7 +82,7 @@ private:
     void applyAccentColors();
 
     /// 系统换色（WM_SETTINGCHANGE / WM_DWMCOLORIZATIONCOLORCHANGED）后的
-    /// 去抖刷新：只有「跟随系统」才需要重读强调色。
+    /// 去抖刷新：只有“跟随系统”才需要重读强调色。
     void scheduleAccentRefresh();
 
     /// 真正动 eTheme 的地方（唯一一处，带守卫）。
@@ -95,7 +95,7 @@ private:
     bool m_applying{false};
     bool m_initialized{false};
 
-    /// 「跟随系统」时的去抖定时器与 Windows 消息过滤器（只创建一次）。
+    /// “跟随系统”时的去抖定时器与 Windows 消息过滤器（只创建一次）。
     QTimer* m_accentRefreshTimer{nullptr};
 #ifdef Q_OS_WIN
     QAbstractNativeEventFilter* m_settingFilter{nullptr};

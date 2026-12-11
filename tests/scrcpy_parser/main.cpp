@@ -3,7 +3,7 @@
 //
 //  目的：在没有真机的情况下验证 ScrcpyStreamParser 的字节级行为。
 //
-//  权威来源是 vendored 的 scrcpy 4.1 源码（docs/reference/scrcpy/）：
+//  权威来源是 scrcpy 4.1 上游源码（本机对照副本在 local/docs/reference/scrcpy/）：
 //    - server/.../device/Streamer.java          服务端如何写 header
 //    - server/.../device/DesktopConnection.java 设备名字段
 //    - app/src/demuxer.c                        客户端如何读（本测试镜像它）

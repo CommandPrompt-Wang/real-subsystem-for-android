@@ -4,6 +4,10 @@
 //  做法：读主题色、用 ElaWindow 搭一个真实应用壳、离屏渲染成 PNG，全程无需人工交互。
 // =============================================================================
 #include <QApplication>
+#include <QPointer>
+#include <QTimer>
+#include "ElaAppBar.h"
+#include "mirrorwindow.h"
 #include "pinyinsearch.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -577,6 +581,116 @@ int main(int argc, char **argv)
     }
     eApp->init();
 
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--resize-gpu")) {
+        auto* window = new MirrorWindow(nullptr, true);
+        window->setWindowTitle(QStringLiteral("resize-gpu probe"));
+        window->setFlexDisplay(true);
+        window->resize(980, 700);
+        window->show();
+
+        QSize feedSize(640, 400);
+        auto feedFrame = [window, &feedSize] {
+            Scrcpy::VideoFrame frame;
+            frame.size = feedSize;
+            frame.strideY = feedSize.width();
+            frame.strideU = (feedSize.width() + 1) / 2;
+            frame.strideV = frame.strideU;
+            frame.y = QByteArray(frame.strideY * feedSize.height(), char(90));
+            frame.u = QByteArray(frame.strideU * ((feedSize.height() + 1) / 2), char(120));
+            frame.v = QByteArray(frame.strideV * ((feedSize.height() + 1) / 2), char(160));
+            window->presentFrameYuv(frame);
+        };
+
+        auto* frameTimer = new QTimer(window);
+        QObject::connect(frameTimer, &QTimer::timeout, window, feedFrame);
+        frameTimer->start(33);
+        feedFrame();
+
+        auto* shrinkTimer = new QTimer(window);
+        QObject::connect(shrinkTimer, &QTimer::timeout, window, [window, &feedSize] {
+            static int width = 980;
+            static int pause = 40;
+            if (pause > 0) { --pause; return; }
+            width -= 24;
+            if (width < 560) { width = 980; pause = 40; }
+            window->resize(width, 700);
+            feedSize = QSize(qMax(160, width - 40), qMax(160, width / 2));
+            QTimer::singleShot(120, window, [window] { window->finishResizeMask(); });
+        });
+        shrinkTimer->start(16);
+        return app.exec();
+    }
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--resize-mask")) {        MirrorWindow window(nullptr, false);
+        window.setFlexDisplay(true);
+        window.show();
+        QApplication::processEvents();
+        window.resize(window.width() + 100, window.height() + 60);
+        QApplication::processEvents();
+        auto* mask = window.findChild<QWidget*>(QStringLiteral("resizeMask"));
+        if (!mask || !mask->isVisible()) return 1;
+        QImage frame(640, 400, QImage::Format_RGB32);
+        frame.fill(Qt::red);
+        window.presentFrame(frame);
+        if (!mask->isVisible()) return 1;
+        window.finishResizeMask();
+        if (mask->isVisible()) return 1;
+        window.resize(window.width() + 50, window.height() + 30);
+        if (!mask->isVisible()) return 1;
+        window.resize(window.width() - 80, window.height() - 40);
+        QApplication::processEvents();
+        if (mask->geometry() != mask->parentWidget()->rect()) return 1;
+        const QImage maskImage = mask->grab().toImage();
+        if (maskImage.pixelColor(0, 0) != QColor(Qt::black)
+            || maskImage.pixelColor(maskImage.width() - 1, maskImage.height() - 1)
+                != QColor(Qt::black)) return 1;
+
+        MirrorWindow mainScreen(nullptr, false);
+        mainScreen.show();
+        QApplication::processEvents();
+        mainScreen.resize(mainScreen.width() + 100, mainScreen.height() + 60);
+        if (mainScreen.findChild<QWidget*>(QStringLiteral("resizeMask"))) return 1;
+        int lastAction = -1;
+        QPoint lastPoint;
+        QObject::connect(&mainScreen, &MirrorWindow::mouseInput, &mainScreen,
+            [&](int action, int, int, const QPoint& point, const QSize&) {
+                lastAction = action;
+                lastPoint = point;
+            });
+        const QPointF inside(mainScreen.rect().center());
+        QMouseEvent press(QEvent::MouseButtonPress, inside, inside,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&mainScreen, &press);
+        const QPointF outside(-100, -100);
+        QMouseEvent release(QEvent::MouseButtonRelease, outside, outside,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&mainScreen, &release);
+        return lastAction == 1 && lastPoint.x() < 0 && lastPoint.y() < 0 ? 0 : 1;
+    }
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--appbar-close")) {
+        auto* window = new QWidget;
+        QPointer<QWidget> guard(window);
+        auto* bar = new ElaAppBar(window);
+        ElaIconButton* closeButton = nullptr;
+        for (auto* child : bar->findChildren<ElaIconButton*>()) {
+            if (child->getAwesome() == ElaIconType::Xmark) {
+                closeButton = child;
+                break;
+            }
+        }
+        if (!closeButton) {
+            delete window;
+            return 1;
+        }
+        window->show();
+        QTimer::singleShot(0, window, [window] { delete window; });
+        closeButton->click();
+        const bool closedWithoutReentry = guard && !guard->isVisible();
+        QApplication::processEvents();
+        return closedWithoutReentry && !guard ? 0 : 1;
+    }
+
     if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--toast-stack")) {
         QFile file(QDir::currentPath() + QStringLiteral("/toast_stack.log"));
         if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
@@ -850,7 +964,7 @@ int main(int argc, char **argv)
 
     // ---- 虚拟屏上的根任务快照 ----
     //
-    // 实测样本（Xiaomi / Android 16）：Edge「将选项卡移动到新的窗口」会在**同一块**
+    // 实测样本（Xiaomi / Android 16）：Edge“将选项卡移动到新的窗口”会在**同一块**
     // 虚拟屏上再建一条同包根任务，旧的那条转成 visible=false。窗口同步就是靠
     // 两份快照的差集发现"多出来一个窗口"，所以这里的解析必须一条不漏。
     {

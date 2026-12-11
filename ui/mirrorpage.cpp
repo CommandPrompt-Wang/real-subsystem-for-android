@@ -1112,39 +1112,51 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
         const DisplayTaskChanges changes = watch.update(current, currentVisibility);
         if (changes.baseline)
         {
-            log(QStringLiteral("窗口任务观察基线 display=%1 package=%2 count=%3 ids=[%4]")
-                    .arg(display.displayId).arg(display.package).arg(current.size())
-                    .arg(formatTaskIds(current)));
+            if (AppConfig::activityEventLog)
+            {
+                log(QStringLiteral("[D_ACTIVITY] 任务观察基线 display=%1 package=%2 count=%3 ids=[%4]")
+                        .arg(display.displayId).arg(display.package).arg(current.size())
+                        .arg(formatTaskIds(current)));
+            }
             continue;
         }
         if (!changes.added.isEmpty() || !changes.removed.isEmpty())
         {
-            log(QStringLiteral("窗口任务观察 display=%1 package=%2 count=%3->%4 added=[%5] removed=[%6]")
-                    .arg(display.displayId).arg(display.package)
-                    .arg(previousCount).arg(current.size())
-                    .arg(formatTaskIds(changes.added), formatTaskIds(changes.removed)));
+            if (AppConfig::activityEventLog)
+            {
+                log(QStringLiteral("[D_ACTIVITY] 任务观察变化 display=%1 package=%2 count=%3->%4 added=[%5] removed=[%6]")
+                        .arg(display.displayId).arg(display.package)
+                        .arg(previousCount).arg(current.size())
+                        .arg(formatTaskIds(changes.added), formatTaskIds(changes.removed)));
+            }
         }
-        // 失败过的任务一旦消失就从"放弃"名单里摘掉：同一 ID 以后可能被复用。
+        // 已移除的任务从忽略列表中清理，允许该任务 ID 后续复用
         for (int id : changes.removed)
         {
             m_forkIgnoredTasks.remove(id);
         }
         if (!changes.becameVisible.isEmpty() || !changes.becameHidden.isEmpty())
         {
-            log(QStringLiteral("窗口任务可见性变化 display=%1 package=%2 visible=[%3] hidden=[%4]")
-                    .arg(display.displayId).arg(display.package)
-                    .arg(formatTaskIds(changes.becameVisible), formatTaskIds(changes.becameHidden)));
+            if (AppConfig::activityEventLog)
+            {
+                log(QStringLiteral("[D_ACTIVITY] 任务可见性变化 display=%1 package=%2 visible=[%3] hidden=[%4]")
+                        .arg(display.displayId).arg(display.package)
+                        .arg(formatTaskIds(changes.becameVisible), formatTaskIds(changes.becameHidden)));
+            }
         }
         for (const WindowCandidate& candidate :
              windowCandidates(changes, watch, m_forkingTasks + m_forkIgnoredTasks))
         {
-            log(QStringLiteral("窗口候选 display=%1 package=%2 task=%3 %4")
-                    .arg(display.displayId).arg(display.package).arg(candidate.taskId)
-                    .arg(candidate.kind == WindowCandidate::Kind::Created
-                             ? QStringLiteral("新建") : QStringLiteral("重新激活")));
+            if (AppConfig::activityEventLog)
+            {
+                log(QStringLiteral("[D_ACTIVITY] 窗口候选 display=%1 package=%2 task=%3 %4")
+                        .arg(display.displayId).arg(display.package).arg(candidate.taskId)
+                        .arg(candidate.kind == WindowCandidate::Kind::Created
+                                 ? QStringLiteral("新建") : QStringLiteral("重新激活")));
+            }
             if (forkRequests.isEmpty())
             {
-                // 一次巡检只补一路：搬移用的是共享状态，多路并发会互相覆盖。
+                // 一次巡检只创建一路窗口，避免共享迁移状态并发冲突
                 forkPackage = display.package;
                 forkLabel = display.title;
                 forkDisplayId = display.displayId;
@@ -1190,10 +1202,10 @@ void MirrorPage::forkWindowForTask(const QString& package, const QString& label,
     if (!startAppDisplaySession(package, {}, text, text, taskId, true, sourceDisplayId))
     {
         m_forkingTasks.remove(taskId);
-        log(LogLevel::Warn, QStringLiteral("为 %1 的 task=%2 新开窗口失败").arg(package).arg(taskId));
+        log(LogLevel::Warn, QStringLiteral("为应用 %1 创建窗口失败（任务 ID：%2）").arg(package).arg(taskId));
         return;
     }
-    log(QStringLiteral("为 %1 的 task=%2 新开一路投屏窗口").arg(package).arg(taskId));
+    log(QStringLiteral("为应用 %1 创建独立投屏窗口（任务 ID：%2）").arg(package).arg(taskId));
 }
 
 void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
@@ -1353,7 +1365,7 @@ void MirrorPage::onTaskMoveVerified(bool ok, const QString& output, const QStrin
 
     const int displayId = target->displayId;
     target->moveRootTaskId = 0;
-    log(QStringLiteral("把 root task %1 搬进虚拟屏 %2…").arg(m_moveTaskId).arg(displayId));
+    log(QStringLiteral("正在将根任务 %1 迁移至虚拟屏 %2…").arg(m_moveTaskId).arg(displayId));
     m_appMoveTask->start({QStringLiteral("-s"), session->serial(),
                           QStringLiteral("shell"), QStringLiteral("am"),
                           QStringLiteral("display"), QStringLiteral("move-stack"),
@@ -1726,9 +1738,8 @@ void MirrorPage::onAppsShortcutsFinished(bool ok, const QString& output, const Q
         total += it.value().size();
     }
 
-    // 报两个数：包数 + 条目数。解析规则一变窄（比如 shortLabel 的格式变了），
-    // 总量会立刻掉下来，比"菜单里少了几项"早得多就看得见。
-    log(QStringLiteral("应用快捷项扫描完成：%1 个包共 %2 条（dumpsys shortcut）")
+    // 记录包数与条目数，便于校验快捷方式解析完整性
+    log(QStringLiteral("应用快捷方式扫描完成：%1 个应用，共 %2 项")
             .arg(m_shortcuts.size())
             .arg(total));
 }
@@ -2311,19 +2322,18 @@ void MirrorPage::onAppStackListFinished(bool ok, const QString& output, const QS
     int rootTaskId = 0;
     if (ok)
     {
-        // 只认主屏（display 0）：应用已经在虚拟屏里的话，走的是“抬到前面”，
-        // 不该把它从一块虚拟屏再搬到另一块。
+        // 仅处理主屏（display 0）：若应用已在虚拟屏中，应直接激活已有窗口，而非跨虚拟屏迁移
         rootTaskId = Utils::findRootTaskForPackage(output, package, 0);
     }
     else
     {
         log(LogLevel::Warn,
-            QStringLiteral("查找主屏任务失败（%1），按启动处理").arg(errorMessage));
+            QStringLiteral("查找主屏任务失败（%1），按常规启动流程处理").arg(errorMessage));
     }
 
     if (rootTaskId > 0)
     {
-        log(QStringLiteral("主屏上已有 %1（root task %2），整个任务搬进虚拟屏")
+        log(QStringLiteral("检测到 %1 正在主屏运行（根任务 ID：%2），正在迁移至虚拟屏")
                 .arg(package)
                 .arg(rootTaskId));
     }
@@ -2342,24 +2352,20 @@ void MirrorPage::onAppMoveTaskFinished(bool ok, const QString& output, const QSt
     m_moveLabel.clear();
     m_moveTaskId = 0;
 
-    // 搬移结束（成功或失败）就该允许重新判断这个任务了：成功时它已经在别的屏上，
-    // 失败时窗口会被收掉、任务还留在原屏 —— 两种情况都不该继续占着"正在搬"。
-    //
-    // 只有自动补出来的窗口才记进"放弃"名单：手动点开的窗口失败后，用户再点一次
-    // 应当照常重试。
+    // 任务迁移结束（无论成功或失败）后释放该任务的在途锁定状态
     const bool forkedMove = m_forkingTasks.contains(movedTask);
     if (movedTask > 0)
     {
         m_forkingTasks.remove(movedTask);
     }
 
-    // am 的失败有两种表现：退出码非 0，或者退出码 0 但 stdout 里带 Exception。
+    // am 的失败判定：退出码非 0，或输出中包含 Exception / Error
     const bool failed = !ok
                         || output.contains(QLatin1String("Exception"))
                         || output.contains(QLatin1String("Error:"));
     if (!failed)
     {
-        log(QStringLiteral("已把 %1 搬进虚拟屏").arg(package));
+        log(QStringLiteral("已将应用 %1 迁移至虚拟屏").arg(package));
         startNextTaskMove();
         return;
     }
@@ -2404,23 +2410,15 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
         return false;
     }
 
-    // 虚拟屏尺寸照设备主屏的生效分辨率，不使用固定 720x1600。
-    // 分辨率未知时先查 wm size，查到再建同方向、同分辨率的虚拟屏。
+    // 虚拟屏尺寸遵循设备主屏实际分辨率，未知时需先查询确认
     if (m_deviceSize.isEmpty() || m_deviceSizeSerial != conn->serial())
     {
-        log(LogLevel::Error, QStringLiteral("还不知道设备分辨率，无法开虚拟屏"));
+        log(LogLevel::Error, QStringLiteral("尚未获取设备分辨率，无法创建虚拟屏"));
         return false;
     }
 
-    // 守一道：newDisplay 会拼成 "WxH"，尺寸空着就变成 "0x0"，
-    // 服务端 parseSize 会直接抛 IllegalArgumentException 退出，报错离病根很远。
-    // 这**一件事**已经开着窗口了：不重复开一路，把它抬到前面就行。
-    //
-    // 注意 key 含 intent 参数，所以"看这个应用"和"看它的设置页"是两个独立窗口，
-    // 而同一件事点两次只会得到一个（见 displayKey()）。
-    //
-    // 补开的窗口（应用自己新建的）另算一个身份：不然它会撞上第一路的 key，
-    // 走进下面"已经开着，抬到前面"那条分支，用户点完新建窗口什么也不会发生。
+    // 防止 newDisplay 为空导致服务端尺寸解析异常。
+    // 如果该应用窗口已在运行，直接激活至前台，避免重复创建。
     QString key = displayKey(package, intentArgs);
     if (forked)
     {
@@ -2428,7 +2426,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     }
     if (MirrorSession* existing = appDisplayFor(key))
     {
-        log(QStringLiteral("这一路虚拟屏已经开着了，把它抬到前面。"));
+        log(QStringLiteral("虚拟屏窗口已存在，已激活至前台"));
         if (MirrorWindow* window = existing->mirrorWindow())
         {
             window->raise();
@@ -2487,25 +2485,22 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     if (moveRootTaskId > 0)
     {
         // 搬移：不发 START_APP，任务由 am display move-stack 搬进来。
-        // 生命周期目标仍要交出去：应用在这块屏上退出时，设备端监听器才会把窗口收掉。
-        //
-        // 音频不用另接：设备端采集按 UID 走（AudioPlaybackCapture 的 RULE_MATCH_UID），
-        // 与任务在哪块 display 无关；下面 setAudioTargetPackage(package) 照旧。
+        // 生命周期目标仍由 session 接管：应用退出时自动关闭对应窗口
         session->setVirtualBackTarget(package);
-        log(QStringLiteral("把 %1（root task %2）搬进虚拟屏 %3…")
+        log(QStringLiteral("正在将 %1（根任务 ID：%2）迁移至虚拟屏（%3）…")
                 .arg(package)
                 .arg(moveRootTaskId)
                 .arg(params.newDisplay));
     }
     else if (intentArgs.isEmpty())
     {
-        // “启动”：由 scrcpy START_APP 拉起应用。
+        // 常规启动：由 scrcpy 协议启动应用
         session->setStartApp(package);
         log(QStringLiteral("在虚拟屏 %1 上打开 %2…").arg(params.newDisplay, package));
     }
     else
     {
-        log(QStringLiteral("为 %1 开一路虚拟屏 %2（等它报出 display id 再送 intent）…")
+        log(QStringLiteral("正在为 %1 创建虚拟屏（%2）…")
                 .arg(package, params.newDisplay));
     }
 
@@ -2563,8 +2558,8 @@ void MirrorPage::forceStopApp(const DeviceApp& app)
     // 拿着指向列表元素的引用去跨越那次调用是自找麻烦。
     if (MirrorSession* target = appDisplayFor(app.package))
     {
-        log(QStringLiteral("该应用正在虚拟屏里显示，一并关闭那个窗口。"));
-        target->stop(); // teardown 会经 onAppSessionFinished 从列表里摘掉
+        log(QStringLiteral("应用正在虚拟屏中显示，正在关闭对应投屏窗口…"));
+        target->stop(); // teardown 会经由 onAppSessionFinished 从显示列表中移除
     }
 }
 

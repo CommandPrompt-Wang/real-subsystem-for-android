@@ -13,6 +13,6 @@
 #include <map>
 #include <string>
 
-// 解析成功返回 true。失败时 *error 给出「第几个字节 + 原因」。
+// 解析成功返回 true。失败时 *error 给出“第几个字节 + 原因”。
 bool parseJsonObject(const std::string& text, std::map<std::string, std::string>* fields,
                      std::string* error);

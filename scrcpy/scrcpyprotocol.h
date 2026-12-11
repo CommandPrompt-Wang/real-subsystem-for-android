@@ -9,7 +9,7 @@
 /**
  * scrcpy 4.1 线格式常量。
  *
- * 一切以 vendored 的 v4.1 源码为准（docs/reference/scrcpy/），散文文档不作数：
+ * 一切以 scrcpy v4.1 上游源码为准（本机对照副本在 local/docs/reference/scrcpy/，不入库），散文文档不作数：
  *   - 服务端默认值      server/src/main/java/com/genymobile/scrcpy/Options.java:85-89
  *   - 第一个 socket 布局 server/.../device/DesktopConnection.java:155-165
  *   - 包 header 布局    server/.../device/Streamer.java:38-124

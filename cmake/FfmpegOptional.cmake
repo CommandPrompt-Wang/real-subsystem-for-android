@@ -19,7 +19,7 @@
 #
 #  Linux 上直接用发行版包（libavcodec-dev 等），走 pkg-config 即可。
 #
-#  ## 但 Windows 上更推荐：自编「只留解码」的最小 FFmpeg
+#  ## 但 Windows 上更推荐：自编“只留解码”的最小 FFmpeg
 #
 #  MSYS2 的 ffmpeg 包是**全能包**：它把 x264/x265/aom/SvtAv1Enc/rav1e/vpx/xvid/
 #  jxl/cairo/glib/rsvg/openjpeg/webp/theora/vorbis/lame/opus/speex/gsm/amr……

@@ -47,7 +47,7 @@ inline QString filePath()
 inline QString createHint()
 {
     return QStringLiteral(
-        "请参考 README「测试配置」一节创建 testconfig.local。例如：\n"
+        "请参考 README“测试配置”一节创建 testconfig.local。例如：\n"
         "    adb_gone_serial=<设备序列号>\n"
         "    adb_gone_tcp_serial=<无线调试地址，如 192.168.1.5:5555>");
 }

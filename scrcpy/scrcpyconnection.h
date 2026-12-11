@@ -29,9 +29,8 @@ class AudioStreamParser;
  * ## 为什么要 fork 三次 adb.exe
  *
  * 短期用 QProcess 调 adb.exe 是刻意的取舍 —— 一次会话只有 push / reverse / shell 三条
- * 一次性命令，跑完就退。自己实现 smartsocket 协议是另一条独立的线
- * （规格见 docs/adb-client-spec.md），不该在"先跑通"阶段就背上。
- * 真要换掉时，runAdb() 是唯一需要改的地方。
+ * 一次性命令，跑完就退。自己实现 smartsocket 协议是另一条独立的线，不该在
+ * "先跑通"阶段就背上。真要换掉时，runAdb() 是唯一需要改的地方。
  *
  * ## 时序（不可颠倒）
  *

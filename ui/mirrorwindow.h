@@ -54,6 +54,7 @@ public:
 
     /// 启用 flex display 后，窗口客户区尺寸变化时通知会话同步虚拟屏尺寸。
     void setFlexDisplay(bool flex);
+    void finishResizeMask();
     /// 扣除标题栏后的客户区物理像素尺寸，用于同步 flex 虚拟屏。
     QSize physicalContentSize() const;
 
@@ -91,8 +92,14 @@ protected:
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 private:
+    void updateResizeMask();
+    bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
+    QWidget* m_resizeMask{nullptr};
+    bool m_interactiveResize = false;
+    bool m_resizeFrameReady = false;
     void clearTaskbarAppId();
-    QPoint mapFramePoint(const QPoint& windowPoint) const;
+    QPoint mapFramePoint(const QPoint& windowPoint, bool allowOutside = false) const;
+    Qt::MouseButtons m_pressedMouseButtons = Qt::NoButton;
     QSize frameSizeForInput() const;
     QRect contentRect() const;
     /// 设备矩形 → 窗口坐标（用于 inputMethodQuery(ImCursorRectangle)）。

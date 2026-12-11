@@ -31,6 +31,7 @@ signals:
     void frameReady(const QImage& frame);
     void frameReadyYuv(const Scrcpy::VideoFrame& frame);
     void frameReadyAvailable();
+    void streamFrameReady(quint64 generation, const QSize& size);
     void frameSizeChanged(const QSize& videoSize);
     void decodeFailed(const QString& reason);
     void submitGapMs(qint64 ms);
@@ -43,6 +44,8 @@ private:
     quint32 m_codecId = 0;
     quint32 m_openedCodecId = 0;
     QSize m_sessionSize;
+    quint64 m_streamGeneration = 0;
+    quint64 m_latestGeneration = 0;
     bool m_decoderOpened = false;
     bool m_awaitingCodecConfig = false;
     bool m_stopping = false;

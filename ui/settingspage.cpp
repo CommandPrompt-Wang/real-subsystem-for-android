@@ -698,6 +698,9 @@ SettingsPage::SettingsPage(QWidget* parent)
                            "关闭：应用窗口只抓它自己的应用，桌面窗口抓全部。"));
         row.layout->addWidget(m_swForceMixAudio);
     }
+    root->removeWidget(compatFilesystem);
+    root->addWidget(compatFilesystem);
+
     // ---- 外观 ---------------------------------------------------------------
     //
     // 三选一：跟随系统（默认）/ 深色 / 浅色。
@@ -788,7 +791,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     connect(m_radioAccentCustom, &ElaRadioButton::toggled, this, [](bool checked) {
         if (checked)
         {
-            // 只切到"自定义"：先用上次保存的颜色，要换颜色点右边的「选择...」。
+            // 只切到"自定义"：先用上次保存的颜色，要换颜色点右边的“选择...”。
             ThemeController::instance()->setAccentPreference(AppConfig::AppearanceAccent::Custom);
         }
     });

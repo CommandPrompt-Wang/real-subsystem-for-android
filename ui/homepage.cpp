@@ -62,7 +62,7 @@ namespace {
 
 constexpr quint16 kPcStorageSmbPort = 1445;
 
-/// 模拟磁盘点「挂载」后等多久还没就绪就去查一次锁屏状态。
+/// 模拟磁盘点“挂载”后等多久还没就绪就去查一次锁屏状态。
 constexpr int kPcDiskWaitProbeMs = 5000;
 
 /// 出错文本里带着"本地端口被系统拒绝"的特征时，把本机端口段的说明一并写进日志。
@@ -75,7 +75,7 @@ QString withPortHint(const QString& error)
     return hint.isEmpty() ? error : error + QStringLiteral("\n") + hint;
 }
 
-/// 这些错误说明手机上有上次会话残留的模拟磁盘卷，必须走「强制清理残留卷」才能恢复。
+/// 这些错误说明手机上有上次会话残留的模拟磁盘卷，必须走“强制清理残留卷”才能恢复。
 /// 命中时返回出错的那一行，方便原样展示给用户；普通错误返回空串。
 QString pcDiskForceCleanupReason(const QString& error)
 {
@@ -875,7 +875,7 @@ void HomePage::initPcStorageDrawer()
             [this](bool ok, const QString& output, const QString&) {
         if (m_pcStorageClosing || !m_pcDisk || m_pcDiskMounted || !m_pcStorageDiskMode
             || m_pcDisk->action != PcDiskSession::Action::Mount) return;
-        // 探测失败、或者输出里没有锁屏信息：按「原因未知」提示，别硬说没解锁。
+        // 探测失败、或者输出里没有锁屏信息：按“原因未知”提示，别硬说没解锁。
         m_pcDiskWaitReason = PcDiskWaitReason::Unknown;
         if (ok) {
             const bool locked = output.contains(QStringLiteral("showing=true"))
@@ -2405,11 +2405,10 @@ QString HomePage::selectedSerial() const
 
 void HomePage::onRefreshClicked()
 {
-    // 上一次还没回来就再点：忽略。抢着取消没意义 ——
-    // adb devices 是只读的，让它跑完反而更省事，结果晚一点到而已。
+    // 上一轮设备扫描正在执行时忽略重复触发
     if (m_refresh->isRunning())
     {
-        log(LogLevel::Warn, QStringLiteral("上一次刷新还没结束，忽略本次"));
+        log(LogLevel::Warn, QStringLiteral("上一轮设备刷新尚未完成，忽略当前请求"));
         return;
     }
     m_adbMdnsLookup->cancel();
@@ -2973,27 +2972,22 @@ void HomePage::onConnectRequested()
     //   ScrcpyConnection::start() 开头就是 `if (isActive()) stop();`
     //   （scrcpyconnection.cpp:138-141，为"换设备 / 重连"准备的）。而"在途"包含
     //   Pushing / Tunneling / Launching / Handshaking 这些**还没连上**的阶段 ——
-    //   此时 deviceConnected() 仍是 false，调用方很容易误判成"没连，去连一下"，
-    //   结果把那条正在握手的会话掐掉，表现就是"第一次连接吃一个断开"。
-    //
-    // 所以：在途就什么都不做，等它自己走完（连上后 MirrorPage 会自动开始投屏）。
+    // 会话正在握手建立中时忽略重复请求，避免中断正在建立的会话
     if (m_conn && m_conn->isActive())
     {
-        log(QStringLiteral("已有会话在途（%1），等它连完，不重启")
+        log(QStringLiteral("会话正在连接中（%1），跳过重复连接请求")
                 .arg(m_conn->serial().isEmpty() ? QStringLiteral("正在建连") : m_conn->serial()));
         return;
     }
 
-    // 那页没有设备选择 UI，所以若当前没选中真设备，就退回到列表第一项 ——
-    // 本页构造时已经自动刷过一次，通常都有。
+    // 未选择设备时回退至设备列表首项
     if (selectedSerial().isEmpty())
     {
         const QString first = m_serials.isEmpty() ? QString() : m_serials.first();
         if (first.isEmpty())
         {
-            // 真没设备：说清楚，别让“投屏”页那边以为连接在跑。
             const QString hint =
-                QStringLiteral("没有可用设备，无法启动投屏。先在“连接到设备”页刷新 / 连上设备。");
+                QStringLiteral("没有可用设备，无法启动投屏。先在“连接到设备”页刷新或连接设备。");
             notifyError(this, QStringLiteral("无法投屏"), hint);
             log(LogLevel::Warn, hint);
             return;
@@ -3001,7 +2995,7 @@ void HomePage::onConnectRequested()
         selectSerial(first);
     }
 
-    log(QStringLiteral("收到“投屏”页的连接请求，开始建会话…"));
+    log(QStringLiteral("收到投屏连接请求，正在建立会话…"));
     startSession();
 }
 
@@ -3017,7 +3011,7 @@ void HomePage::onShutdownRequested()
     stopAudioSideChannels();
     if (m_conn && m_conn->isActive())
     {
-        log(QStringLiteral("退出中：断开设备连接…"));
+        log(QStringLiteral("程序退出：正在断开设备连接…"));
         m_conn->stop();
     }
 }
@@ -3026,7 +3020,7 @@ void HomePage::onRemoveDevice(const QString& serial)
 {
     if (m_remove->isRunning())
     {
-        log(LogLevel::Warn, QStringLiteral("上一次“删除”还没结束，忽略本次"));
+        log(LogLevel::Warn, QStringLiteral("上一轮断开操作尚未完成，忽略当前请求"));
         return;
     }
 

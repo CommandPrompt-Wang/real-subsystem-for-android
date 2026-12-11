@@ -2,12 +2,12 @@
 //  rs4a-notify：Windows 通知 helper
 //
 //  为什么是独立进程：
-//    rs4a 主程序用 llvm-mingw 编译，拿不到 C++/WinRT 的投影，而「按 tag/group
-//    原地更新」「按 tag 撤回」「按包名整组清掉」这些能力只有 WinRT 的
+//    rs4a 主程序用 llvm-mingw 编译，拿不到 C++/WinRT 的投影，而“按 tag/group
+//    原地更新”“按 tag 撤回”“按包名整组清掉”这些能力只有 WinRT 的
 //    ToastNotification 有 —— Qt 的 QSystemTrayIcon::showMessage 做不到。
 //    与其把一堆裸 COM 调用塞进 GUI 进程，不如让这个小 exe 常驻，用一条管道说话。
 //
-//  常驻而不是「一条命令一个进程」：
+//  常驻而不是“一条命令一个进程”：
 //    Hide 必须拿当初 Show 出去的那个 ToastNotification 对象，对象跟着进程活；
 //    顺带省掉每条通知的进程启动开销。
 //

@@ -27,7 +27,7 @@ constexpr int kReapplyDelayMs = 350;
 constexpr int kAccentRefreshDelayMs = 250;
 
 #ifdef Q_OS_WIN
-/// 监听系统换色广播，让「跟随系统」的强调色不用重启就跟着变。
+/// 监听系统换色广播，让“跟随系统”的强调色不用重启就跟着变。
 ///
 /// WM_SETTINGCHANGE 的 lParam 是发生变化的设置区名；换强调色/深浅色都发
 /// "ImmersiveColorSet"。DWM 换色还会单独发 WM_DWMCOLORIZATIONCOLORCHANGED。

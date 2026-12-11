@@ -315,7 +315,7 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     : ElaWidget(parent)
 {
 #ifdef Q_OS_WIN
-    // QOpenGLWidget 是原生窗口。在 Mica 扩展到客户区时，DWM 可能把
+    // QOpenGLWidget 通过顶层窗口合成。在 Mica 扩展到客户区时，DWM 可能把
     // OpenGL 的黑色清屏层合成到自定义标题栏上。投屏窗口只用普通
     // 窗口背景，避免影响其余窗口。
     const HWND hwnd = reinterpret_cast<HWND>(winId());
@@ -384,6 +384,59 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
             m_appBar->raise();
         }
     }
+}
+
+namespace {
+class ResizeMask final : public QWidget
+{
+public:
+    explicit ResizeMask(QWidget* parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("resizeMask"));
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Qt::black);
+        const int side = qMin(80, qMin(width(), height()));
+        window()->windowIcon().paint(&painter,
+            QRect((width() - side) / 2, (height() - side) / 2, side, side));
+    }
+};
+}
+
+void MirrorWindow::finishResizeMask()
+{
+    m_resizeFrameReady = true;
+    updateResizeMask();
+}
+
+void MirrorWindow::updateResizeMask()
+{
+    if (m_resizeMask && m_resizeFrameReady && !m_interactiveResize)
+    {
+        m_resizeMask->hide();
+    }
+}
+
+bool MirrorWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
+{
+#ifdef Q_OS_WIN
+    const auto* msg = static_cast<MSG*>(message);
+    if (msg->message == WM_ENTERSIZEMOVE)
+    {
+        m_interactiveResize = true;
+    }
+    else if (msg->message == WM_EXITSIZEMOVE)
+    {
+        m_interactiveResize = false;
+        updateResizeMask();
+    }
+#endif
+    return ElaWidget::nativeEvent(eventType, message, result);
 }
 
 MirrorWindow::~MirrorWindow()
@@ -543,7 +596,7 @@ QSize MirrorWindow::physicalContentSize() const
                  qRound(content.height() * dpr));
 }
 
-QPoint MirrorWindow::mapFramePoint(const QPoint& windowPoint) const
+QPoint MirrorWindow::mapFramePoint(const QPoint& windowPoint, bool allowOutside) const
 {
     const QSize frameSize = frameSizeForInput();
     QRect target = contentRect();
@@ -554,7 +607,7 @@ QPoint MirrorWindow::mapFramePoint(const QPoint& windowPoint) const
         target = QRect(contentRect().topLeft(), scaled);
         target.moveCenter(contentRect().center());
     }
-    if (!target.contains(windowPoint))
+    if (!allowOutside && !target.contains(windowPoint))
     {
         return QPoint(-1, -1);
     }
@@ -562,6 +615,7 @@ QPoint MirrorWindow::mapFramePoint(const QPoint& windowPoint) const
                   / qMax(1, target.width());
     const int y = (windowPoint.y() - target.top()) * frameSize.height()
                   / qMax(1, target.height());
+    if (allowOutside) return QPoint(x, y);
     return QPoint(qBound(0, x, frameSize.width() - 1),
                   qBound(0, y, frameSize.height() - 1));
 }
@@ -722,6 +776,19 @@ void MirrorWindow::moveEvent(QMoveEvent* event)
 void MirrorWindow::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    const bool resizingDisplay = m_flexDisplay && event->oldSize().isValid()
+        && event->oldSize() != event->size();
+    if (resizingDisplay && !m_resizeMask)
+    {
+        m_resizeMask = new ResizeMask(m_contentHost);
+    }
+    if (resizingDisplay)
+    {
+        m_resizeFrameReady = false;
+        m_resizeMask->setGeometry(QRect(QPoint(), contentRect().size()));
+        m_resizeMask->show();
+        m_resizeMask->raise();
+    }
     if (m_contentHost)
     {
         m_contentHost->setGeometry(contentRect());
@@ -738,8 +805,7 @@ void MirrorWindow::resizeEvent(QResizeEvent* event)
     {
         m_appBar->raise();
     }
-    if (m_flexDisplay && event->oldSize().isValid()
-        && event->oldSize() != event->size())
+    if (resizingDisplay)
     {
         emit resizedTo(physicalContentSize());
     }
@@ -771,14 +837,16 @@ void MirrorWindow::mousePressEvent(QMouseEvent* event)
         buttons |= ScrcpyProtocol::kMotionButtonTertiary;
     }
     const QSize frameSize = frameSizeForInput();
+    m_pressedMouseButtons |= event->button();
     emit mouseInput(ScrcpyProtocol::kMotionActionDown, actionButton, buttons,
                     framePoint, frameSize);
 }
 
 void MirrorWindow::mouseMoveEvent(QMouseEvent* event)
 {
-    const QPoint framePoint = mapFramePoint(event->position().toPoint());
-    if (framePoint.x() < 0)
+    const QPoint framePoint = mapFramePoint(event->position().toPoint(),
+                                            m_pressedMouseButtons != Qt::NoButton);
+    if (framePoint.x() < 0 && m_pressedMouseButtons == Qt::NoButton)
     {
         return;
     }
@@ -794,11 +862,9 @@ void MirrorWindow::mouseMoveEvent(QMouseEvent* event)
 
 void MirrorWindow::mouseReleaseEvent(QMouseEvent* event)
 {
-    const QPoint framePoint = mapFramePoint(event->position().toPoint());
-    if (framePoint.x() < 0)
-    {
-        return;
-    }
+    if (!(m_pressedMouseButtons & event->button())) return;
+    const QPoint framePoint = mapFramePoint(event->position().toPoint(), true);
+    m_pressedMouseButtons &= ~event->button();
     int actionButton = 0;
     int buttons = 0;
     if (event->button() & Qt::LeftButton)

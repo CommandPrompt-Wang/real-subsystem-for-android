@@ -9,7 +9,7 @@ project(devicestate_test LANGUAGES CXX)
 #
 # 只用 Qt Core：判定的是 adb / 会话的文本，不碰界面，也不需要真机。
 # 其中两条用例使用本机真实序列号与无线地址，取自仓库根目录的 testconfig.local
-# （不入库，格式见 README「测试配置」）；文件缺失时测试以退出码 2 报错。
+# （不入库，格式见 README“测试配置”）；文件缺失时测试以退出码 2 报错。
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

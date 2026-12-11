@@ -536,7 +536,7 @@ index 921fbc4..c76dc2a 100644
 +    /// 是否启用 PC 输入法桥（ImeBridge）。一台设备上**只有一条 server 能注册 UiAutomation**，
 +    /// 所以只让常驻的桌面连接开（ime_bridge=true），应用虚拟屏那几路不开。
 +    private boolean imeBridge;
-+    /// 调试日志开关（客户端「调试日志」里的 D_IME / D_AUDIO，下次启动生效）。
++    /// 调试日志开关（客户端“调试日志”里的 D_IME / D_AUDIO，下次启动生效）。
 +    private boolean dIme;
 +    private boolean dAudio;
      private boolean downsizeOnError = true;
@@ -686,7 +686,7 @@ index d7d1a76ba80b411a7acec02bde505fc83fe1821b..2557d7ba83f32d89d0b8cb919f0069ef
  
          Options options = Options.parse(args);
  
-+        // 调试日志开关（客户端「调试日志」节 → D_IME / D_AUDIO，下次启动生效）。
++        // 调试日志开关（客户端“调试日志”节 → D_IME / D_AUDIO，下次启动生效）。
 +        ImeBridge.setDebugEnabled(options.getDIme());
 +        com.genymobile.scrcpy.audio.AudioRawRecorder.setDebugEnabled(options.getDAudio());
 +        com.genymobile.scrcpy.audio.AudioPlaybackCapture.setDebugEnabled(options.getDAudio());
@@ -909,7 +909,7 @@ index 9645bbbdc54fae5dd4adfec79cddb970ae51487d..7a87e35ba49a3bb17e29de2aaa2aff4b
 +        ENABLED.set(enabled);
 +    }
 +
-+    /// 调试日志开关（客户端「调试日志」→ D_AUDIO，下次启动生效）。
++    /// 调试日志开关（客户端“调试日志”→ D_AUDIO，下次启动生效）。
 +    private static volatile boolean debugEnabled = false;
 +
 +    public static void setDebugEnabled(boolean enabled) {
@@ -1315,7 +1315,7 @@ index 55d6e11b8b5e6d45362cf718ff2269be5613d87f..8b3222d2b5939ea97457f3fa7972bd99
 +        }
 +    }
 +
-+    /// 运行时切换调试日志（客户端「调试日志」开关即时生效，不必重开会话）。
++    /// 运行时切换调试日志（客户端“调试日志”开关即时生效，不必重开会话）。
 +    private void setDebugFlags(int flags) {
 +        ImeBridge.setDebugEnabled((flags & 0x1) != 0);
 +        com.genymobile.scrcpy.audio.AudioRawRecorder.setDebugEnabled((flags & 0x2) != 0);

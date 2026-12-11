@@ -20,7 +20,7 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
 
 # ---------------------------------------------------------------------------
 #  非侵入接入 ELA：暂存子模块 + 打 Qt6.11 补丁 + 引入目标
@@ -30,6 +30,8 @@ ela_widget_tools_info()
 ela_widget_tools_mount()
 
 add_executable(ela_smoke main.cpp
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/mirrorwindow.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../ui/mirrorwindow.h"
     # 顺手把 Utils::resolveAdbExecutable() 这种纯逻辑带进来做断言：
     # 它不碰设备、不碰网络，却决定了"设置里填的 adb 路径到底会不会生效"。
     "${CMAKE_CURRENT_LIST_DIR}/../../adb/utils.cpp"
@@ -59,11 +61,12 @@ target_include_directories(ela_smoke PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../ui/widgets"
     "${CMAKE_CURRENT_LIST_DIR}/../../app")
 ela_widget_tools_link(ela_smoke)
+target_link_libraries(ela_smoke PRIVATE Qt6::OpenGL Qt6::OpenGLWidgets)
 
 # adb/utils.cpp 里的本地端口体检会调 winsock 的 bind()；
 # elateachingtip.cpp 用 DwmSetWindowAttribute 关掉窗口圆角/描边。
 if(WIN32)
-    target_link_libraries(ela_smoke PRIVATE ws2_32 dwmapi)
+    target_link_libraries(ela_smoke PRIVATE ws2_32 dwmapi shell32 ole32 propsys shlwapi uuid)
 endif()
 
 enable_testing()
@@ -73,5 +76,9 @@ qt_add_resources(ela_smoke pinyin_test_dictionary
     FILES ../../third_party/pinyin-data/pinyin.txt)
 add_test(NAME pinyin_search COMMAND ela_smoke --pinyin-search)
 add_test(NAME ela_smoke COMMAND ela_smoke)
+add_test(NAME ela_appbar_close COMMAND ela_smoke --appbar-close)
+add_test(NAME mirror_resize_mask COMMAND ela_smoke --resize-mask)
+set_tests_properties(mirror_resize_mask PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ela_appbar_close PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # 离屏渲染：headless 环境（CI / 远程会话）也能跑，不弹真实窗口。
 set_tests_properties(ela_smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

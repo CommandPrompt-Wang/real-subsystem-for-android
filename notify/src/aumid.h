@@ -1,5 +1,5 @@
 // =============================================================================
-//  未打包的 Win32 程序必须有「注册过的」AppUserModelID，Toast 才会认领，否则
+//  未打包的 Win32 程序必须有“注册过的”AppUserModelID，Toast 才会认领，否则
 //  通知根本不显示。正规做法是建一个带 System.AppUserModel.ID 属性的开始菜单
 //  快捷方式；更省事的是直接写注册表：
 //      HKCU\Software\Classes\AppUserModelId\<id>   DisplayName / IconUri

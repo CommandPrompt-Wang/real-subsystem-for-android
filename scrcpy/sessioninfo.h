@@ -23,7 +23,8 @@ namespace Scrcpy {
 ///
 /// 字段名一律对应 Options.java 里的同名 key，改字段必须同步改
 /// stepLaunch() 里的拼装：
-///   docs/reference/scrcpy/server/src/main/java/com/genymobile/scrcpy/Options.java
+///   scrcpy v4.1 server/src/main/java/com/genymobile/scrcpy/Options.java
+/// （本机对照副本：local/docs/reference/scrcpy/，不入库）
 ///
 /// ⚠️ 取值受服务端的白名单约束（server.c:196-201 拒绝空格、引号、`$` 等字符）。
 /// 这里全是数字，天然安全 —— 但将来加字符串字段（如 codec 名）时要注意。

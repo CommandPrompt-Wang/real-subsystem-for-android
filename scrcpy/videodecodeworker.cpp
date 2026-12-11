@@ -22,6 +22,11 @@ void VideoDecodeWorker::configure(quint32 codecId, const QSize& videoSize,
     }
 
     m_codecId = codecId;
+    ++m_streamGeneration;
+    {
+        QMutexLocker locker(&m_latestMutex);
+        m_latestFrameValid = false;
+    }
     m_awaitingCodecConfig = awaitingCodecConfig;
     m_gpuRendering = gpuRendering;
 
@@ -132,6 +137,7 @@ void VideoDecodeWorker::submit(quint64 pts, bool hasPts, bool keyFrame,
         {
             QMutexLocker locker(&m_latestMutex);
             m_latestFrame = std::move(frame);
+            m_latestGeneration = m_streamGeneration;
             m_latestFrameValid = true;
         }
         bool expected = false;
@@ -150,6 +156,7 @@ void VideoDecodeWorker::submit(quint64 pts, bool hasPts, bool keyFrame,
 void VideoDecodeWorker::takeLatestFrame()
 {
     Scrcpy::VideoFrame frame;
+    quint64 generation;
     {
         QMutexLocker locker(&m_latestMutex);
         if (!m_latestFrameValid)
@@ -158,6 +165,7 @@ void VideoDecodeWorker::takeLatestFrame()
             return;
         }
         frame = std::move(m_latestFrame);
+        generation = m_latestGeneration;
         m_latestFrameValid = false;
     }
 
@@ -165,6 +173,7 @@ void VideoDecodeWorker::takeLatestFrame()
     {
         m_framePending.store(false);
         emit frameReadyYuv(frame);
+        emit streamFrameReady(generation, frame.size);
         return;
     }
 
@@ -173,6 +182,7 @@ void VideoDecodeWorker::takeLatestFrame()
     {
         m_framePending.store(false);
         emit frameReady(rgb);
+        emit streamFrameReady(generation, frame.size);
     }
     else
     {

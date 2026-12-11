@@ -179,6 +179,10 @@ private:
     VideoDecodeWorker* m_decodeWorker = nullptr;
     QTimer* m_resizeTimer = nullptr;
     QSize m_pendingResize;
+    bool m_resizeAwaitingMetadata = false;
+    quint64 m_streamGeneration = 0;
+    quint64 m_resizeStreamGeneration = 0;
+    QSize m_resizeVideoSize;
     /// 首帧同步尺寸只是编码协商后的校准，不是用户可见窗口尺寸，
     /// 因此不能覆盖 SQLite 中的用户窗口记忆。
     bool m_ignoreNextInitialResizeSave = false;

@@ -83,7 +83,7 @@ std::wstring buildToastXml(const ToastRequest& request, const std::wstring& sour
         }
     }
     xml.append(L"</binding></visual>");
-    // silent="true" 静音；配合 IToastNotification2::put_SuppressPopup 才是「完全不打扰」。
+    // silent="true" 静音；配合 IToastNotification2::put_SuppressPopup 才是“完全不打扰”。
     if (request.silent) {
         xml.append(L"<audio silent=\"true\"/>");
     }
@@ -180,7 +180,7 @@ HRESULT ToastNotifier::initialize(const std::wstring& appUserModelIdPrefix)
         return hr;
     }
 
-    // ToastNotification 是「可激活类」，工厂要从类名拿，不能从上面的 statics 上 QI。
+    // ToastNotification 是“可激活类”，工厂要从类名拿，不能从上面的 statics 上 QI。
     hr = winrt::getActivationFactory(winrt::kClassToastNotification,
                                      winrt::kIidToastNotificationFactory,
                                      reinterpret_cast<void**>(m_toastFactory.GetAddressOf()));

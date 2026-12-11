@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.19)
 project(devicecaps_test LANGUAGES CXX)
 
-# 「功能完整性」能力判定测试（DeviceCaps）。
+# “功能完整性”能力判定测试（DeviceCaps）。
 #
 #   cmake -S tests/devicecaps -B build/devicecaps -G Ninja -DCMAKE_PREFIX_PATH=<Qt>
 #   cmake --build build/devicecaps

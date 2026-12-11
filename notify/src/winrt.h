@@ -171,7 +171,7 @@ private:
     HSTRING m_value = nullptr;
 };
 
-// 取「可激活类」的激活工厂。注意工厂要从类名取，不能从某个现成对象上 QI。
+// 取“可激活类”的激活工厂。注意工厂要从类名取，不能从某个现成对象上 QI。
 HRESULT getActivationFactory(const wchar_t* className, REFIID iid, void** factory);
 
 // 把 HRESULT 写成 "0x80004005" 这种形式，方便对日志。

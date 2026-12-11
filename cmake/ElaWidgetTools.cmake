@@ -5,7 +5,7 @@
 #  设计原则
 #    1. 子模块 third_party/ElaWidgetTools 永远保持 pristine：
 #       不打补丁、不改动任何源文件，`git status` 恒为空。
-#    2. Qt 6.11 兼容补丁只施加到「构建树里的暂存副本」上。
+#    2. Qt 6.11 兼容补丁只施加到“构建树里的暂存副本”上。
 #       要回退只需删掉补丁文件，或把 ELA_PATCH_FILE 指向 /dev/null。
 #    3. 暂存步骤幂等：子模块 SHA 与补丁哈希都没变时直接跳过。
 #
@@ -23,7 +23,7 @@
 #     不带任何放水 flag 的 `git apply` 打补丁 —— 打不上就立刻报错，绝不静默失败。
 #
 #  ---- 关于 git apply 的路径解析 ----------------------------------------------
-#     当 cwd 属于某个外层仓库时，`git apply` 会按「仓库根」而不是 cwd 解析
+#     当 cwd 属于某个外层仓库时，`git apply` 会按“仓库根”而不是 cwd 解析
 #     补丁里的路径，于是会出现 `Skipped patch` / `patch does not apply` 这类
 #     莫名其妙的失败（暂存目录位于主仓的 build/ 下时必然触发）。
 #     本模块的做法：在暂存目录里临时 `git init`，让它自己成为仓库根，
@@ -58,7 +58,7 @@ function(_ela_find_git _out)
 endfunction()
 
 # -----------------------------------------------------------------------------
-# 内部：把补丁涉及的文件统一成 LF（见文件头「关于换行」）
+# 内部：把补丁涉及的文件统一成 LF（见文件头“关于换行”）
 # -----------------------------------------------------------------------------
 function(_ela_normalize_patched_files_to_lf)
     file(READ "${ELA_PATCH_FILE}" _patch_text)
@@ -182,7 +182,7 @@ function(_ela_stage)
             "若上游改动了补丁涉及的文件，请重新生成补丁。")
     endif()
 
-    # 5) 断言补丁确实生效，避免「静默无操作」被当成成功
+    # 5) 断言补丁确实生效，避免“静默无操作”被当成成功
     file(READ "${ELA_STAGE_DIR}/ElaWidgetTools/ElaWidgetToolsDef.h" _def_check)
     if(NOT _def_check MATCHES "elaIconChar")
         message(FATAL_ERROR
@@ -195,7 +195,7 @@ function(_ela_stage)
     #   上游写法是 QTimer::singleShot(0, nullptr, ...)，上下文为 nullptr 时定时器不会随
     #   对话框销毁而取消；调用方（如 confirmdialog.cpp）在 exec() 返回后立刻删掉对话框后，
     #   lambda 会在已析构对象上 emit xxxButtonClicked()，崩在 QObject::qt_metacall。
-    #   这条断言让「补丁漏掉该文件」在配置阶段就失败，而不是等用户点了确认框才崩。
+    #   这条断言让“补丁漏掉该文件”在配置阶段就失败，而不是等用户点了确认框才崩。
     file(READ "${ELA_STAGE_DIR}/ElaWidgetTools/ElaContentDialog.cpp" _dialog_check)
     if(_dialog_check MATCHES "QTimer::singleShot\\(0, nullptr")
         message(FATAL_ERROR
@@ -269,7 +269,7 @@ function(ela_widget_tools_mount)
     set(CMAKE_AUTOUIC ON)
     set(CMAKE_AUTORCC ON)
 
-    # 只引入「库子目录」，刻意绕开 ELA 顶层 CMakeLists：
+    # 只引入“库子目录”，刻意绕开 ELA 顶层 CMakeLists：
     #   - 顶层会 FATAL_ERROR 拒绝 Qt > 6.7
     #   - 顶层会 FORCE 改写全局 CMAKE_INSTALL_PREFIX
     #   - 顶层会额外构建约 19MB 的示例可执行文件

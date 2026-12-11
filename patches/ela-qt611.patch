@@ -1,3 +1,21 @@
+diff --git a/ElaWidgetTools/private/ElaAppBarPrivate.cpp b/ElaWidgetTools/private/ElaAppBarPrivate.cpp
+--- a/ElaWidgetTools/private/ElaAppBarPrivate.cpp
++++ b/ElaWidgetTools/private/ElaAppBarPrivate.cpp
+@@ -49,13 +49,7 @@ void ElaAppBarPrivate::onCloseButtonClicked()
+     Q_Q(ElaAppBar);
+     if (_pIsDefaultClosed)
+     {
+-        const auto window = q->window();
+-        window->close();
+-        QApplication::processEvents();
+-        if (const auto windowHandle = window->windowHandle())
+-        {
+-            windowHandle->close();
+-        }
++        q->window()->close();
+     }
+     else
+     {
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 09e6222..7d2f5e6 100644
 --- a/CMakeLists.txt

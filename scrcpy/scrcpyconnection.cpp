@@ -342,7 +342,7 @@ bool ScrcpyConnection::requestVideoReset()
     }
     m_controlSocket->flush();
 
-    emit logMessage(QStringLiteral("已请求服务端重置视频编码器（等它重发编码参数）"));
+    emit logMessage(QStringLiteral("已请求重置视频编码器"));
     return true;
 }
 
@@ -704,8 +704,8 @@ void ScrcpyConnection::fail(const QString& reason)
     const QString detail = m_videoResourcesExhausted && !m_params.newDisplay.isEmpty()
         ? QStringLiteral("编码器资源不足，此投屏窗口已关闭。请关闭其他投屏窗口后重试。")
         : reason;
-    emit logMessage(QStringLiteral("✗ %1").arg(detail));
-    ++m_generation; // 作废在途回调，免得收尾过程中又触发一次失败
+    emit logMessage(detail);
+    ++m_generation; // 作废在途回调，避免收尾过程中重复触发失败
     teardown(detail);
 }
 
@@ -885,9 +885,8 @@ void ScrcpyConnection::removeReverse(const std::function<void()>& then)
            [this, then](bool ok, const QByteArray& out, const QByteArray& err) {
                if (!ok)
                {
-                   // 删不掉不算致命：scrcpy 同样把 tunnel 直接标记为已禁用
-                   // （adb_tunnel.c:147-172），靠 scid 随机化避免踩到残留映射。
-                   emit logMessage(QStringLiteral("回收 reverse 映射失败（可忽略）：%1")
+                   // reverse 映射清理失败不视为致命错误：依赖 scid 随机化避免踩到残留映射。
+                   emit logMessage(QStringLiteral("回收 reverse 映射失败：%1")
                                        .arg(adbMessage(err, out)));
                }
                if (then)
@@ -1443,9 +1442,7 @@ void ScrcpyConnection::onServerOutput()
             if (id > 0)
             {
                 m_virtualDisplayId = id;
-                emit logMessage(QStringLiteral("虚拟屏 display id = %1"
-                                               "（可用 am start --display %1 在这块屏上跑 intent）")
-                                    .arg(id));
+                emit logMessage(QStringLiteral("虚拟屏已就绪（显示 ID：%1）").arg(id));
                 emit virtualDisplayIdChanged(id);
             }
         }
@@ -1465,8 +1462,7 @@ void ScrcpyConnection::teardown(const QString& reason)
         return;
     }
 
-    // 控制通道先于视频通道拆：界面据此关掉屏幕控制按钮，这个信号要走在
-    // finished() 前面，否则按钮会多亮一拍。
+    // 控制通道先于视频通道断开：界面据此更新屏幕控制状态，该信号先于 finished() 触发。
     const bool hadControl = hasControlChannel();
 
     // 1) socket
@@ -1478,17 +1474,9 @@ void ScrcpyConnection::teardown(const QString& reason)
         m_socket = nullptr;
     }
 
-    // 收尾前把“被我们关掉的显示电源”还原回去。
-    //
-    // 为什么必须做：SET_DISPLAY_POWER(false) 改的是 SurfaceFlinger 层的**全局**显示电源
-    // 模式，不会因为服务端进程被杀而自动恢复 —— scrcpy 自己的 CleanUp 只在服务端
-    // **正常退出**时才跑，而我们是 kill 掉 adb shell 的。
-    //
-    // 后果很重：屏一直是灭的，而下一次会话在这种状态下**根本起不来**，
-    // ScreenCapture 拿不到有效 surface → MediaFormat 尺寸非法 →
-    // java.lang.IllegalArgumentException → 降级重试三次后整路死（实测日志）。
-    //
-    // 所以趁控制通道还活着补发一次 on=true，把设备交回正常状态。
+    // 会话结束前恢复物理屏幕显示电源。
+    // SET_DISPLAY_POWER(false) 修改的是 SurfaceFlinger 层的全局显示电源状态，
+    // 在强制终止服务端进程时无法自动恢复，因此需要主动补发还原指令。
     if (m_displayForcedOff && m_controlSocket
         && m_controlSocket->state() == QAbstractSocket::ConnectedState)
     {
@@ -1496,13 +1484,12 @@ void ScrcpyConnection::teardown(const QString& reason)
         if (m_controlSocket->write(restore) == restore.size())
         {
             m_controlSocket->flush();
-            emit logMessage(QStringLiteral("收尾：还原设备显示电源（不还原的话下次会起不来画面）"));
+            emit logMessage(QStringLiteral("正在还原设备物理屏幕电源状态"));
         }
     }
     m_displayForcedOff = false;
 
-    // 虚拟屏 id 属于"这一条会话"，会话一收就作废 —— 屏也随之被服务端销毁
-    // （NewDisplayCapture.release() 会 virtualDisplay.release()）。
+    // 虚拟屏 ID 随当前会话生命周期结束而失效（由服务端的 NewDisplayCapture 释放）。
     m_virtualDisplayId = -1;
 
     if (m_controlSocket)
