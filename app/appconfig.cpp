@@ -555,6 +555,7 @@ QString serializeSettings()
     out << QStringLiteral("  keepPhysScreenOff: ") + boolText(AppConfig::keepPhysScreenOff);
     out << QStringLiteral("  # 应用自己新建窗口时补一路投屏窗口");
     out << QStringLiteral("  syncWindowCreation: ") + boolText(AppConfig::syncWindowCreation);
+    out << QStringLiteral("  preserveDisplayOnEncoderLimit: ") + boolText(AppConfig::preserveDisplayOnEncoderLimit);
     out << QString();
     out << QStringLiteral("keyboard:");
     out << QStringLiteral("  # 把键盘输入标记为 UHID 硬件键盘，Android 不再弹软键盘");
@@ -621,6 +622,7 @@ void applyDefaults()
     AppConfig::appearanceAccentCustom = QStringLiteral("#0067C0");
     AppConfig::audioBackend = AppConfig::AudioBackend::Auto;
     AppConfig::gpuRendering = true;
+    AppConfig::preserveDisplayOnEncoderLimit = true;
     AppConfig::videoBitRateMbps = 8.0;
     AppConfig::maxFps = 30.0;
     AppConfig::maxSize = 0;
@@ -678,6 +680,8 @@ void applyValues(const QHash<QString, QString>& values)
         intValue(values, QStringLiteral("video/maxSize"), 0);
     AppConfig::keepPhysScreenOff =
         boolValue(values, QStringLiteral("screen/keepPhysScreenOff"), false);
+    AppConfig::preserveDisplayOnEncoderLimit =
+        boolValue(values, QStringLiteral("screen/preserveDisplayOnEncoderLimit"), true);
     AppConfig::syncWindowCreation =
         boolValue(values, QStringLiteral("screen/syncWindowCreation"), true);
     AppConfig::preventSoftKeyboard =

@@ -526,10 +526,10 @@ index 0000000000000000000000000000000000000000..5ab4d377ffb9e1af6cdc61812b959a1d
 +    }
 +}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/Options.java b/server/src/main/java/com/genymobile/scrcpy/Options.java
-index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a791b01db 100644
+index 921fbc4..c76dc2a 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/Options.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/Options.java
-@@ -60,13 +60,19 @@ public class Options {
+@@ -60,14 +60,25 @@ public class Options {
      private String audioEncoder;
      private boolean powerOffScreenOnClose;
      private boolean clipboardAutosync = true;
@@ -548,9 +548,15 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
 -    private boolean vdSystemDecorations = true;
 +    private boolean vdSystemDecorations = false;
      private boolean flexDisplay;
++    private boolean preserveDisplayOnEncoderLimit;
++
++    public boolean getPreserveDisplayOnEncoderLimit() {
++        return preserveDisplayOnEncoderLimit;
++    }
  
      private boolean keepActive;
-@@ -76,10 +82,13 @@ public class Options {
+     private boolean ignoreVideoEncoderConstraints;
+@@ -76,10 +87,13 @@ public class Options {
      private Orientation captureOrientation = Orientation.Orient0;
  
      private boolean listEncoders;
@@ -564,7 +570,7 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
  
      // Options not used by the scrcpy client, but useful to use scrcpy-server directly
      private boolean sendDeviceMeta = true; // send device name and size
-@@ -235,6 +244,18 @@ public class Options {
+@@ -235,6 +249,18 @@ public class Options {
          return clipboardAutosync;
      }
  
@@ -583,7 +589,7 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
      public boolean getDownsizeOnError() {
          return downsizeOnError;
      }
-@@ -280,13 +301,17 @@ public class Options {
+@@ -280,13 +306,17 @@ public class Options {
      }
  
      public boolean getList() {
@@ -602,7 +608,7 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
      public boolean getListDisplays() {
          return listDisplays;
      }
-@@ -303,6 +328,10 @@ public class Options {
+@@ -303,6 +333,10 @@ public class Options {
          return listApps;
      }
  
@@ -613,7 +619,7 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
      public boolean getSendDeviceMeta() {
          return sendDeviceMeta;
      }
-@@ -422,6 +451,15 @@ public class Options {
+@@ -422,6 +456,15 @@ public class Options {
                  case "control":
                      options.control = Boolean.parseBoolean(value);
                      break;
@@ -629,7 +635,7 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
                  case "display_id":
                      options.displayId = Integer.parseInt(value);
                      break;
-@@ -471,6 +509,9 @@ public class Options {
+@@ -471,6 +514,9 @@ public class Options {
                  case "list_encoders":
                      options.listEncoders = Boolean.parseBoolean(value);
                      break;
@@ -639,7 +645,7 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
                  case "list_displays":
                      options.listDisplays = Boolean.parseBoolean(value);
                      break;
-@@ -483,6 +524,9 @@ public class Options {
+@@ -483,6 +529,9 @@ public class Options {
                  case "list_apps":
                      options.listApps = Boolean.parseBoolean(value);
                      break;
@@ -649,6 +655,16 @@ index 26a6ba9aa55f173b47b256258256f0024d8e9f48..05570cf7a966fef90a5f167c9a454c9a
                  case "camera_id":
                      if (!value.isEmpty()) {
                          options.cameraId = value;
+@@ -533,6 +582,9 @@ public class Options {
+                 case "flex_display":
+                     options.flexDisplay = Boolean.parseBoolean(value);
+                     break;
++                case "preserve_display_on_encoder_limit":
++                    options.preserveDisplayOnEncoderLimit = Boolean.parseBoolean(value);
++                    break;
+                 case "capture_orientation":
+                     Pair<Orientation.Lock, Orientation> pair = parseCaptureOrientation(value);
+                     options.captureOrientationLock = pair.first;
 diff --git a/server/src/main/java/com/genymobile/scrcpy/Server.java b/server/src/main/java/com/genymobile/scrcpy/Server.java
 index d7d1a76ba80b411a7acec02bde505fc83fe1821b..2557d7ba83f32d89d0b8cb919f0069efdc691b0c 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/Server.java
@@ -2102,7 +2118,7 @@ index 615675a1e6aa797c21e7c5606f9336b4262afa4c..9a36a1ed3d3eb7c30705b32ab1011e0f
  
      public static void sendBroadcast(Intent intent) {
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
-index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..fea3b217e64079e2371e74e361dfe333d2fb7854 100644
+index 53afb85..2b06e95 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
 @@ -41,6 +41,7 @@ public class NewDisplayCapture extends SurfaceCapture {
@@ -2113,15 +2129,66 @@ index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..fea3b217e64079e2371e74e361dfe333
  
      private final VirtualDisplayListener vdListener;
      private final NewDisplay newDisplay;
-@@ -211,24 +212,16 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -61,6 +62,11 @@ public class NewDisplayCapture extends SurfaceCapture {
+     private final boolean vdDestroyContent;
+     private final boolean vdSystemDecorations;
+     private final boolean flexDisplay;
++    private final boolean preserveDisplayOnEncoderLimit;
++
++    public boolean preservesDisplayOnEncoderLimit() {
++        return preserveDisplayOnEncoderLimit;
++    }
+ 
+     private VideoConstraints videoConstraints;
+ 
+@@ -88,6 +94,7 @@ public class NewDisplayCapture extends SurfaceCapture {
+         this.vdDestroyContent = options.getVDDestroyContent();
+         this.vdSystemDecorations = options.getVDSystemDecorations();
+         this.flexDisplay = options.getFlexDisplay();
++        this.preserveDisplayOnEncoderLimit = options.getPreserveDisplayOnEncoderLimit();
+     }
+ 
+     @Override
+@@ -134,7 +141,9 @@ public class NewDisplayCapture extends SurfaceCapture {
+         if (virtualDisplay == null) {
+             if (flexDisplay) {
+                 assert displaySize != null;
+-                displaySize = displaySize.constrain(videoConstraints, false);
++                if (!preserveDisplayOnEncoderLimit) {
++                    displaySize = displaySize.constrain(videoConstraints, false);
++                }
+             } else {
+                 if (displaySize == null) {
+                     assert !flexDisplay;
+@@ -159,7 +168,9 @@ public class NewDisplayCapture extends SurfaceCapture {
+             displayRotation = displayInfo.getRotation();
+             displaySize = displayInfo.getSize();
+             if (flexDisplay) {
+-                displaySize = displaySize.constrain(videoConstraints, false);
++                if (!preserveDisplayOnEncoderLimit) {
++                    displaySize = displaySize.constrain(videoConstraints, false);
++                }
+             } else {
+                 // Align the physical display size to avoid unnecessary mismatches with the output size
+                 displaySize = displaySize.align(videoConstraints.getAlignment());
+@@ -176,7 +187,7 @@ public class NewDisplayCapture extends SurfaceCapture {
+         filter.addOrientation(displayRotation, captureOrientationLocked, captureOrientation);
+         filter.addAngle(angle);
+ 
+-        if (!flexDisplay) {
++        if (!flexDisplay || preserveDisplayOnEncoderLimit) {
+             Size outputSize = filter.getOutputSize();
+             Size filteredSize = outputSize.constrain(videoConstraints);
+             if (!filteredSize.equals(outputSize)) {
+@@ -211,24 +222,16 @@ public class NewDisplayCapture extends SurfaceCapture {
      public void startNew(Surface surface) {
          try {
              int flags = VIRTUAL_DISPLAY_FLAG_PUBLIC
 -                    | VIRTUAL_DISPLAY_FLAG_PRESENTATION
                      | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
 -                    | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
-+                    | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH;
 -                    | VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT;
++                    | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH;
              if (vdDestroyContent) {
                  flags |= VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
              }
@@ -2141,7 +2208,19 @@ index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..fea3b217e64079e2371e74e361dfe333
                  }
              }
              VirtualDisplay vd = ServiceManager.getDisplayManager()
-@@ -341,6 +334,15 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -332,7 +335,10 @@ public class NewDisplayCapture extends SurfaceCapture {
+         }
+ 
+         VideoConstraints constraints = getVideoConstraints(); // synchronized
+-        Size newSize = new Size(width, height).constrain(constraints, false);
++        Size newSize = new Size(width, height);
++        if (!preserveDisplayOnEncoderLimit) {
++            newSize = newSize.constrain(constraints, false);
++        }
+         if (Ln.isEnabled(Ln.Level.VERBOSE)) {
+             Ln.v(getClass().getSimpleName() + ": requestResize(" + width + ", " + height + ")");
+             Ln.v(getClass().getSimpleName() + ": constrained size = " + newSize);
+@@ -341,6 +347,15 @@ public class NewDisplayCapture extends SurfaceCapture {
          debouncer.requestResize(newSize);
      }
  
@@ -2157,8 +2236,19 @@ index 5ed4c7325fc187fa24d1c144aa00b2185b83f0c1..fea3b217e64079e2371e74e361dfe333
      private synchronized void setCurrentVirtualDisplay(VirtualDisplay virtualDisplay) {
          this.virtualDisplay = virtualDisplay;
      }
+@@ -355,7 +370,9 @@ public class NewDisplayCapture extends SurfaceCapture {
+ 
+     private synchronized void triggerResize(Size size) {
+         if (virtualDisplay != null) {
+-            size = size.constrain(videoConstraints, false); // in case the constraints have changed
++            if (!preserveDisplayOnEncoderLimit) {
++                size = size.constrain(videoConstraints, false);
++            }
+             int displayId = virtualDisplay.getDisplay().getDisplayId();
+             DisplayInfo displayInfo = ServiceManager.getDisplayManager().getDisplayInfo(displayId);
+             @SuppressWarnings("checkstyle:HiddenField") // hides this.dpi on purpose
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
-index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b318a25c1a 100644
+index f8ebb1f..ee038f2 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 @@ -49,6 +49,7 @@ public class SurfaceEncoder implements AsyncProcessor {
@@ -2189,11 +2279,20 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b3
                          throw e;
                      }
                      // Keep the current resetReasons flags for the retry
-@@ -196,6 +201,14 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -189,6 +194,8 @@ public class SurfaceEncoder implements AsyncProcessor {
+     }
+ 
+     private boolean prepareRetry(MediaCodecInfo.VideoCapabilities caps, Size currentSize) {
++        boolean preserveDisplay = capture instanceof NewDisplayCapture
++                && ((NewDisplayCapture) capture).preservesDisplayOnEncoderLimit();
+         if (firstFrameSent) {
+             ++consecutiveErrors;
+             if (consecutiveErrors < MAX_CONSECUTIVE_ERRORS) {
+@@ -196,6 +203,14 @@ public class SurfaceEncoder implements AsyncProcessor {
                  SystemClock.sleep(50);
                  return true;
              }
-+            if (capture instanceof NewDisplayCapture) {
++            if (!preserveDisplay && capture instanceof NewDisplayCapture) {
 +                Size restore = resizeRecovery.takeRestoreSize(currentSize);
 +                if (restore != null && ((NewDisplayCapture) capture).restoreSize(restore)) {
 +                    Ln.w("Video resize failed at " + currentSize + ", restoring " + restore);
@@ -2204,7 +2303,16 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b3
          }
  
          if (!downsizeOnError) {
-@@ -249,7 +262,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -213,7 +228,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+             }
+         }
+ 
+-        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
++        if (!preserveDisplay && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+             // Definitively fail
+             return false;
+         }
+@@ -249,7 +264,7 @@ public class SurfaceEncoder implements AsyncProcessor {
          return 0;
      }
  
@@ -2213,7 +2321,7 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b3
          MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
  
          boolean eos;
-@@ -264,6 +277,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -264,6 +279,7 @@ public class SurfaceEncoder implements AsyncProcessor {
                          // If this is not a config packet, then it contains a frame
                          firstFrameSent = true;
                          consecutiveErrors = 0;
@@ -2221,7 +2329,7 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..8f489531ab5d9b1061b169478e2218b3
                      }
  
                      ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
-@@ -307,7 +321,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -307,7 +323,7 @@ public class SurfaceEncoder implements AsyncProcessor {
          }
      }
  

@@ -614,6 +614,20 @@ SettingsPage::SettingsPage(QWidget* parent)
     // 投屏与窗口：渲染路径 + 应用自建窗口的补窗行为
     auto* compatMirror = addSettingsDrawer(QStringLiteral("投屏与窗口"));
     {
+        const auto row = addDrawerRow(
+            compatMirror, QStringLiteral("在编码器受限的情况下降低分辨率"),
+            QStringLiteral("如果编码器无法完整编码目标分辨率，则保持比例降低分辨率重试。关闭则以彼时最大支持编码渲染，可能不会遵循本机窗口比例。"));
+        m_swPreserveDisplayOnEncoderLimit = new ElaToggleSwitch(row.widget);
+        m_swPreserveDisplayOnEncoderLimit->setIsToggled(AppConfig::preserveDisplayOnEncoderLimit);
+        m_swPreserveDisplayOnEncoderLimit->setToolTip(
+            QStringLiteral("开启：保留目标虚拟屏布局，仅等比降低视频流分辨率。下次打开投屏窗口生效。"));
+        row.layout->addWidget(m_swPreserveDisplayOnEncoderLimit);
+        connect(m_swPreserveDisplayOnEncoderLimit, &ElaToggleSwitch::toggled, this, [](bool checked) {
+            AppConfig::preserveDisplayOnEncoderLimit = checked;
+            AppConfig::save();
+        });
+    }
+    {
         const auto row = addDrawerRow(compatMirror, QStringLiteral("CPU渲染"),
                                       QStringLiteral("排查兼容性问题"));
         m_swGpuRendering = new ElaToggleSwitch(row.widget);

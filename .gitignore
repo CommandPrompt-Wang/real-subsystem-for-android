@@ -83,20 +83,19 @@ CMakeLists.txt.user*
 .pch/
 .rcc/
 .uic/
-/build*/
+/build/
 
 # ---------------------------------------------------------------------------
 # 本仓库补充（ElaWidgetTools 非侵入接入相关）
 # ---------------------------------------------------------------------------
 
-# build/ 内含有 ELA 的暂存副本（build/_ela/ElaWidgetTools-src —— 已施加补丁的
-# 源码副本）以及 ELA 自身的构建目录，全部属于可随时重建的派生物，绝不入库。
-# 上面的 /build*/ 已覆盖，这里再显式声明一次以防将来调整构建目录命名。
-/build/
+# Debug 与 RelWithDebInfo 统一放在 build/desktop-debug 与
+# build/desktop-relwithdebinfo；依赖暂存及测试产物也留在 build/ 内。
 /_ela/
 
 # 各人本机自己的 Qt 路径，不应共享
 CMakeUserPresets.json
+/.vscode/
 
 # Qt Creator 生成的本地预设（内含本机绝对路径，例如
 # qtc-cmake-presets-xxxxxxxx）

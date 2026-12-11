@@ -108,6 +108,7 @@ void testDefaults()
     CHECK(AppConfig::preventSoftKeyboard);
     CHECK(AppConfig::forwardLocalIme);
     CHECK(AppConfig::gpuRendering);
+    CHECK(AppConfig::preserveDisplayOnEncoderLimit);
     CHECK(AppConfig::clipboardSync == true);
     CHECK(AppConfig::mountFilesystem);
     CHECK(AppConfig::filesystemAutoMount);
@@ -156,6 +157,7 @@ void testRoundTrip()
     resetEnvironment();
 
     AppConfig::gpuRendering = false;
+    AppConfig::preserveDisplayOnEncoderLimit = false;
     AppConfig::videoBitRateMbps = 6.5;
     AppConfig::maxFps = 45.0;
     AppConfig::maxSize = 1440;
@@ -203,6 +205,7 @@ void testRoundTrip()
     AppConfig::load();
 
     CHECK(AppConfig::gpuRendering == false);
+    CHECK(AppConfig::preserveDisplayOnEncoderLimit == false);
     CHECK(qFuzzyCompare(AppConfig::videoBitRateMbps, 6.5));
     CHECK(qFuzzyCompare(AppConfig::maxFps, 45.0));
     CHECK(AppConfig::maxSize == 1440);

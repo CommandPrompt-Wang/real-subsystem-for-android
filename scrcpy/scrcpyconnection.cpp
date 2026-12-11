@@ -984,6 +984,10 @@ void ScrcpyConnection::stepLaunch(quint64 gen)
     if (!m_params.newDisplay.isEmpty())
     {
         args << QStringLiteral("new_display=%1").arg(m_params.newDisplay);
+        if (AppConfig::preserveDisplayOnEncoderLimit)
+        {
+            args << QStringLiteral("preserve_display_on_encoder_limit=true");
+        }
         if (m_params.flexDisplay)
         {
             args << QStringLiteral("flex_display=true");

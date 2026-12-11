@@ -13,6 +13,9 @@ inline QString adbPath = QStringLiteral("adb.exe");
 /// 投屏渲染后端偏好。true = GPU/OpenGL（默认），false = CPU/QPainter（兼容性排查）。
 inline bool gpuRendering = true;
 
+/// 编码受限时保留虚拟屏布局，仅等比缩小视频流。
+inline bool preserveDisplayOnEncoderLimit = true;
+
 /// 视频码率上限（Mbps）。
 inline double videoBitRateMbps = 8.0;
 
