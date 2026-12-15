@@ -138,8 +138,8 @@ final class Rs4aVolumeState implements AutoCloseable {
             String[] fields = line.split("\\s+", 2);
             if (fields.length != 2 || fields[0].equals(Integer.toString(self))) continue;
             String command = fields[1];
-            if (command.startsWith("rs4a-diskclient-arm64 /storage/") ||
-                    command.matches("^/data/local/rs4a-disk-[^ ]+/rs4a-diskclient-arm64 /storage/.*") ||
+            if (command.matches("^rs4a-diskclient-(arm64|arm|x86|x86_64) /storage/.*") ||
+                    command.matches("^/data/local/rs4a-disk-[^ ]+/rs4a-diskclient-(arm64|arm|x86|x86_64) /storage/.*") ||
                     command.startsWith("app_process /system/bin Rs4aVolume "))
                 throw new IOException("Another simulated disk client is still running");
         }

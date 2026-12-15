@@ -10,4 +10,6 @@ bool confirmAction(QWidget* parent,
                    const QString& message,
                    const QString& confirmText);
 
+void showInformationDialog(QWidget* parent, const QString& title, const QString& richText);
+
 #endif // CONFIRMDIALOG_H

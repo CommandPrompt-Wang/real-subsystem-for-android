@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Verifies encrypted SMB file operations on ARM64 Android.
+Verifies encrypted SMB file operations on Android.
 
 .DESCRIPTION
 Builds the Android probe and the Windows TCP proxy from the adjacent source.
@@ -13,6 +13,9 @@ Use -ReadOnly to verify browsing and reject changes to synthetic fixtures.
 Use -DownloadExport with -DefaultWrite or -ReadOnly to export Download itself and use only a new synthetic subdirectory.
 Use -DefaultWrite to verify default write access, encryption, and blocked namespace changes.
 Use -DriveSwitch to reuse one Windows drive letter across two isolated SMB instances.
+With -DriveSwitch -DisconnectWireless, disconnect the selected wireless ADB transport
+and reconnect it, or switch to -UsbSerial on the same device. This interrupts other
+sessions on that wireless transport. The original connection is restored on exit.
 Use -Recovery to interrupt the test SMB proxy with an open write handle and exercise reconnect.
 Timings start immediately before the reader is disposed. The default writer-open limit is 2000 ms.
 
@@ -31,12 +34,22 @@ param(
     [switch]$DefaultWrite,
     [switch]$Recovery,
     [switch]$DriveSwitch,
+    [switch]$DisconnectWireless,
+    [string]$UsbSerial,
     [ValidateRange(1024, 65535)][int]$DevicePort = 4452,
     [ValidateRange(1024, 65535)][int]$ProxyPort = 14647,
     [ValidateRange(100, 60000)][int]$MaxOpenMilliseconds = 2000
 )
 
 $ErrorActionPreference = 'Stop'
+if ($DisconnectWireless -and (-not $DriveSwitch -or $Serial -notmatch '^[^: ]+:\d+$')) {
+    throw '-DisconnectWireless requires -DriveSwitch and an explicit wireless -Serial host:port'
+}
+if ($UsbSerial -and (-not $DisconnectWireless -or $UsbSerial -match ':|_adb-tls-connect')) {
+    throw '-UsbSerial requires -DisconnectWireless and a USB serial'
+}
+$restoreWireless = $null
+$restoreFailed = $false
 if (@($ReadOnly, $DefaultWrite, $Recovery, $DriveSwitch | Where-Object { $_ }).Count -gt 1) {
     throw 'Select at most one of -ReadOnly, -DefaultWrite, -Recovery, and -DriveSwitch'
 }
@@ -78,6 +91,19 @@ function Invoke-Adb {
     $result = & adb -s $Serial @Arguments
     if ($LASTEXITCODE -ne 0) { throw "ADB operation failed: $($Arguments[0])" }
     return $result
+}
+
+function New-TestForward {
+    $allocatedPort = (Invoke-Adb @('forward', 'tcp:0', "tcp:$DevicePort")).Trim()
+    if ($allocatedPort -notmatch '^\d+$') { throw 'ADB did not return a forwarded port' }
+    return [int]$allocatedPort
+}
+
+function Connect-Wireless([string]$endpoint) {
+    adb connect $endpoint | Out-Null
+    if ($LASTEXITCODE -ne 0 -or (adb -s $endpoint get-state) -ne 'device') {
+        throw "Could not restore $endpoint"
+    }
 }
 
 function Assert-AccessDenied {
@@ -123,17 +149,20 @@ function Start-TestProxy {
 }
 
 function Build-Probe {
-    $previousEnv = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
+    $previousEnv = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED; GOARM = $env:GOARM; GOAMD64 = $env:GOAMD64; GOARM64 = $env:GOARM64 }
     Push-Location -LiteralPath $base
     try {
         $env:GOOS = 'linux'
-        $env:GOARCH = 'arm64'
+        $env:GOARCH = $deviceGoArch
+        $env:GOARM = '7'
+        $env:GOAMD64 = 'v1'
+        $env:GOARM64 = 'v8.0'
         $env:CGO_ENABLED = '0'
         go build -trimpath -o "$buildDir/server" .
         if ($LASTEXITCODE -ne 0) { throw 'Android SMB probe build failed' }
 
         $env:GOOS = 'windows'
-        Remove-Item Env:GOARCH
+        $env:GOARCH = 'amd64'
         go build -trimpath -o "$buildDir/proxy.exe" ./proxy
         if ($LASTEXITCODE -ne 0) { throw 'Windows SMB proxy build failed' }
     } finally {
@@ -148,8 +177,13 @@ try {
     if ($remote -notmatch '^/data/local/tmp/rs4a-e2e-[0-9a-f]{32}$') { throw 'Invalid temporary directory' }
     if (@(Get-SmbMapping | Where-Object { $_.RemotePath -ieq $share }).Count) { throw 'Test share already mapped' }
     if (Get-NetTCPConnection -LocalPort $ProxyPort -State Listen -ErrorAction SilentlyContinue) { throw 'Test proxy port already in use' }
-    if ((Invoke-Adb @('shell', 'getprop ro.product.cpu.abi')).Trim() -ne 'arm64-v8a') {
-        throw 'The Android SMB test currently targets arm64-v8a.'
+    $deviceAbi = ((Invoke-Adb @('shell', 'getprop ro.product.cpu.abi')) -join '').Trim()
+    $deviceGoArch = switch ($deviceAbi) {
+        'arm64-v8a' { 'arm64' }
+        'armeabi-v7a' { 'arm' }
+        'x86' { '386' }
+        'x86_64' { 'amd64' }
+        default { throw "Unsupported Android ABI: $deviceAbi" }
     }
     $buildDir = (New-Item -Path (Join-Path ([IO.Path]::GetTempPath()) "rs4a-smb-e2e-$([guid]::NewGuid().ToString('N'))") -ItemType Directory).FullName
     Build-Probe
@@ -177,9 +211,7 @@ try {
     }
     if (-not $ready) { throw 'Android server did not become ready' }
 
-    $allocatedPort = (Invoke-Adb @('forward', 'tcp:0', "tcp:$DevicePort")).Trim()
-    if ($allocatedPort -notmatch '^\d+$') { throw 'ADB did not return a forwarded port' }
-    $forwardPort = [int]$allocatedPort
+    $forwardPort = New-TestForward
     $createdForward = $true
     $proxy = Start-TestProxy
 
@@ -204,6 +236,34 @@ try {
         if ([IO.File]::ReadAllText($driveFixture) -cne $expectedContent) { throw 'First mapping did not reach instance A' }
         $reader = [IO.File]::Open($driveFixture, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)
 
+        if ($DisconnectWireless) {
+            if ($UsbSerial -and (adb -s $UsbSerial shell "cat '$shareRoot/fixture.bin'") -cne $expectedContent) {
+                throw 'The USB transport does not see this test directory'
+            }
+            $restoreWireless = $Serial
+            adb disconnect $Serial | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Wireless disconnect failed' }
+            $forwards = @(adb forward --list)
+            if ($LASTEXITCODE -ne 0 -or $forwards -match "\s+tcp:$forwardPort\s+") {
+                throw 'Could not verify removal of the old ADB forward'
+            }
+            $createdForward = $false
+            Stop-Process -Id $proxy.Id
+            if (-not $proxy.WaitForExit(5000)) { throw 'Test proxy did not exit' }
+            if ($UsbSerial) {
+                $Serial = $UsbSerial
+            } else {
+                Connect-Wireless $Serial
+                $restoreWireless = $null
+            }
+            if ((Invoke-Adb @('shell', "readlink /proc/$serverPid/exe")) -cne "$remote/server") {
+                throw 'Android server identity changed after transport switch'
+            }
+            $forwardPort = New-TestForward
+            $createdForward = $true
+            $proxy = Start-TestProxy
+            Write-Output "PASS: old forward removed, fresh tunnel via $Serial"
+        }
         Invoke-Adb @('shell', "kill -TERM $serverPid") | Out-Null
         for ($i = 0; $i -lt 30; $i++) {
             $alive = Invoke-Adb @('shell', "if [ -d /proc/$serverPid ]; then echo alive; else echo gone; fi")
@@ -525,7 +585,10 @@ try {
     }
     throw
 } finally {
-    if ($reader) { $reader.Dispose() }
+    if ($reader) { try { $reader.Dispose() } catch [IO.IOException] { Write-Warning $_ } }
+    if ($restoreWireless) {
+        try { Connect-Wireless $restoreWireless } catch { Write-Warning $_; $restoreFailed = $true }
+    }
     if ($createdMapping) {
         try {
             if ($driveLetter) {
@@ -597,5 +660,6 @@ try {
         }
     }
     if ($cleanupFailed) { throw "Test cleanup incomplete; Android temporary directories: $remote, $shareRoot" }
+    if ($restoreFailed) { throw "Could not restore $restoreWireless" }
     Write-Output 'PASS: temporary mapping, proxy, forward, server, and synthetic directory cleaned'
 }

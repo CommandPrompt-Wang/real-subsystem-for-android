@@ -12,6 +12,10 @@
 #include "mdnsdiscovery.h"
 #include "ElaTheme.h"
 #include "ElaDrawerArea.h"
+#include "widgets/inputroutingwidget.h"
+#include "audioplayer.h"
+#include <QAudioDevice>
+#include <QMediaDevices>
 #include "appconfig.h"
 #include "pcsmbcredentials.h"
 #include "audiorouter.h"
@@ -408,6 +412,112 @@ SettingsPage::SettingsPage(QWidget* parent)
                                                   AppConfig::filesystemAutoMount);
 
 
+    auto* inputDrawer = new ElaDrawerArea(m_content);
+    inputDrawer->setHeaderHeight(54);
+    auto* inputHeader = new QWidget(inputDrawer);
+    auto* inputHeaderLayout = new QHBoxLayout(inputHeader);
+    inputHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
+                                         UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
+    auto* inputTitle = new ElaText(QStringLiteral("输入映射"), inputHeader);
+    inputTitle->setTextPixelSize(UiStyle::FontItemTitle);
+    inputHeaderLayout->addWidget(inputTitle);
+    inputHeaderLayout->addStretch();
+    auto* resetInput = new ElaPushButton(QStringLiteral("恢复默认"), inputHeader);
+    inputHeaderLayout->addWidget(resetInput);
+    inputDrawer->setDrawerHeader(inputHeader);
+    auto* inputBody = new QWidget(inputDrawer);
+    auto* inputLayout = new QVBoxLayout(inputBody);
+    inputLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin,
+                                    UiStyle::CardMargin, UiStyle::CardMargin);
+    inputLayout->setSpacing(UiStyle::CardSpacing);
+    auto* inputHint = new ElaText(QStringLiteral("点击端口或拖线连接。每个输入最多一个去向，修改立即生效。"), inputBody);
+    inputHint->setTextPixelSize(UiStyle::FontDescription);
+    inputHint->setWordWrap(true);
+    inputLayout->addWidget(inputHint);
+    auto* inputRouting = new InputRoutingUi::InputRoutingWidget(inputBody);
+    inputRouting->setTargets(AppConfig::inputTargets);
+    inputLayout->addWidget(inputRouting);
+    auto* routeHint = new ElaText(QStringLiteral("黄色虚线表示能力缺失，可悬停或轻点查看详情。右键连线可断开；再次连接同一对端口也可断开。\n多个输入连接到鼠标或笔时，先按下的输入持有该指针，抬起后释放。"), inputBody);
+    routeHint->setTextPixelSize(UiStyle::FontDescription);
+    routeHint->setWordWrap(true);
+    inputLayout->addWidget(routeHint);
+    inputRouting->onChanged = [inputRouting] {
+        AppConfig::inputTargets = inputRouting->targets();
+        AppConfig::save();
+        emit SessionBus::instance()->inputRoutingChanged();
+    };
+    connect(resetInput, &ElaPushButton::clicked, inputRouting, &InputRoutingUi::InputRoutingWidget::reset);
+    inputDrawer->addDrawer(inputBody);
+    root->addWidget(inputDrawer);
+
+    auto* audioDrawer = new ElaDrawerArea(m_content);
+    audioDrawer->setHeaderHeight(54);
+    auto* audioHeader = new QWidget(audioDrawer);
+    auto* audioHeaderLayout = new QHBoxLayout(audioHeader);
+    audioHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
+                                         UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
+    auto* audioTitle = new ElaText(QStringLiteral("音频路由"), audioHeader);
+    audioTitle->setTextPixelSize(UiStyle::FontItemTitle);
+    audioHeaderLayout->addWidget(audioTitle);
+    audioHeaderLayout->addStretch();
+    auto* resetAudio = new ElaPushButton(QStringLiteral("恢复默认"), audioHeader);
+    audioHeaderLayout->addWidget(resetAudio);
+    audioDrawer->setDrawerHeader(audioHeader);
+    auto* audioBody = new QWidget(audioDrawer);
+    auto* audioLayout = new QVBoxLayout(audioBody);
+    audioLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
+    audioLayout->setSpacing(UiStyle::CardSpacing);
+    auto* audioHint = new ElaText(QStringLiteral("允许一对多。Android 输出遵循系统选择；默认主屏保留在 Android，虚拟屏转发到本机。"), audioBody);
+    audioHint->setTextPixelSize(UiStyle::FontDescription);
+    audioHint->setWordWrap(true);
+    audioLayout->addWidget(audioHint);
+    auto* audioRouting = new InputRoutingUi::InputRoutingWidget(audioBody, InputRoutingUi::InputRoutingWidget::Policy::MultiTarget);
+    audioRouting->leftTitle = QStringLiteral("Android 来源");
+    audioRouting->rightTitle = QStringLiteral("播放去向");
+    audioRouting->sourceNames = QStringList{QStringLiteral("主屏幕"), QStringLiteral("虚拟屏"), QStringLiteral("耳机")};
+    audioRouting->destinationNames = QStringList{QStringLiteral("安卓设备"), QStringLiteral("本机")};
+    audioRouting->sourceInfo[2] = QStringLiteral("仅限主屏幕。\nAndroid 当前通过耳机播放的媒体声音。\n系统使用耳机时，主屏声音按此行路由；其余情况按主屏幕行路由。");
+    audioRouting->setMasks(AppConfig::audioRoutes);
+    audioRouting->describe = [](int from, int to) {
+        QString result = to == 0 ? QStringLiteral("在 Android 系统当前选择的媒体设备上播放。")
+            : QStringLiteral("在 Windows 系统默认音频设备上播放。");
+        if (from == 1) result += QStringLiteral("\n按应用 UID 采集，相同 UID 的虚拟屏共享音源。");
+        if (from == 0) result += QStringLiteral("\n系统使用耳机时，主屏声音按耳机行路由。");
+        if (from == 2) result += QStringLiteral("\n仅限主屏幕。系统使用耳机时，此行决定主屏声音的播放去向。");
+        if (to != 0) result += QStringLiteral("\n多个来源在本机混音，同一音源只播放一次。应用的音频采集策略决定其声音能否转发。");
+        return result;
+    };
+    audioRouting->isWarning = [](int, int) { return false; };
+    audioLayout->addWidget(audioRouting);
+    auto* audioStatus = new ElaText(AudioRouter::instance()->statusText(), audioBody);
+    audioStatus->setTextPixelSize(UiStyle::FontDescription); audioStatus->setWordWrap(true);
+    audioLayout->addWidget(audioStatus);
+    audioRouting->onChanged = [audioRouting] {
+        AppConfig::audioRoutes = audioRouting->masks(); AppConfig::save(); AudioRouter::instance()->refresh();
+    };
+    connect(resetAudio, &ElaPushButton::clicked, audioRouting, [audioRouting] {
+        audioRouting->setMasks({1, 2, 1}); audioRouting->onChanged();
+    });
+    connect(AudioRouter::instance(), &AudioRouter::stateChanged, audioRouting, [audioRouting, audioStatus] {
+        audioStatus->setText(AudioRouter::instance()->statusText()); audioRouting->update();
+    });
+    audioDrawer->addDrawer(audioBody);
+    auto volumeRow = addDrawerRow(audioDrawer, QStringLiteral("同步系统音量"),
+        QStringLiteral("本机播放跟随 Android 媒体音量；关闭后按 100% 基准播放。播放器自身音量仍有效。"));
+    auto* syncVolume = new ElaToggleSwitch(volumeRow.widget);
+    syncVolume->setIsToggled(AppConfig::syncSystemVolume);
+    volumeRow.layout->addWidget(syncVolume);
+    connect(syncVolume, &ElaToggleSwitch::toggled, this, [](bool checked) {
+        AppConfig::syncSystemVolume = checked;
+        AppConfig::save();
+        AudioRouter::instance()->refresh();
+    });
+    auto retryAudio = addDrawerRow(audioDrawer, QStringLiteral("重新检测输出"), QStringLiteral("输出失败或设备重新连接后重试"));
+    auto* retryAudioButton = new ElaPushButton(QStringLiteral("刷新"), retryAudio.widget);
+    retryAudio.layout->addWidget(retryAudioButton);
+    connect(retryAudioButton, &ElaPushButton::clicked, this, [] { AudioPlayer::instance()->retryOutputs(); });
+    root->addWidget(audioDrawer);
+
     auto* pcStorageDrawer = new ElaDrawerArea(m_content);
     pcStorageDrawer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     pcStorageDrawer->setHeaderHeight(54);
@@ -628,12 +738,12 @@ SettingsPage::SettingsPage(QWidget* parent)
         });
     }
     {
-        const auto row = addDrawerRow(compatMirror, QStringLiteral("CPU渲染"),
-                                      QStringLiteral("排查兼容性问题"));
+        const auto row = addDrawerRow(compatMirror, QStringLiteral("CPU 解码与渲染"),
+                                      QStringLiteral("关闭时优先硬件解码并使用 GPU 渲染；开启时使用 CPU。下次打开投屏窗口生效。"));
         m_swGpuRendering = new ElaToggleSwitch(row.widget);
         m_swGpuRendering->setIsToggled(!AppConfig::gpuRendering);
         m_swGpuRendering->setToolTip(
-            QStringLiteral("默认关闭：使用 GPU 渲染。\n开启：使用 CPU 渲染排查兼容性问题，下次打开投屏窗口生效。"));
+            QStringLiteral("默认关闭：优先 D3D11VA 硬件解码，使用 GPU 渲染；硬解不可用时使用软件解码。\n开启：使用 CPU 软件解码与渲染。下次打开投屏窗口生效。"));
         row.layout->addWidget(m_swGpuRendering);
     }
     {

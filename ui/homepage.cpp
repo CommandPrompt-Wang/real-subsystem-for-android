@@ -1,11 +1,12 @@
+#include "adb/androidabi.h"
 #include "homepage.h"
+#include "app/storageforwardcleanup.h"
 #include "uistyle.h"
 
 #include <QFont>
 #include <QFontInfo>
 #include <QDialog>
 #include <QTimer>
-#include <QToolButton>
 #include "elateachingtip.h"
 #include <QToolTip>
 #include <QHBoxLayout>
@@ -30,6 +31,7 @@
 #include "ElaRadioButton.h"
 #include "ElaText.h"
 #include "ElaTheme.h"
+#include "ElaToolButton.h"
 #include "ElaDrawerArea.h"
 #include "ElaToggleSwitch.h"
 #include <QSet>
@@ -64,6 +66,31 @@ constexpr quint16 kPcStorageSmbPort = 1445;
 
 /// 模拟磁盘点“挂载”后等多久还没就绪就去查一次锁屏状态。
 constexpr int kPcDiskWaitProbeMs = 5000;
+
+ElaToolButton* makeInfoButton(QWidget* parent, const QString& description)
+{
+    auto* button = new ElaToolButton(parent);
+    button->setElaIcon(ElaIconType::CircleInfo);
+    button->setAutoRaise(true);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setAccessibleName(description);
+    button->setToolTip(description);
+    return button;
+}
+
+void showFilesystemLinkHelp(QWidget* parent)
+{
+    showInformationDialog(parent, QStringLiteral("创建符号链接"), QStringLiteral(
+        "<p>RSA 支持读取和创建符号链接。在默认 Windows 权限配置下，非提权进程缺少"
+        "<a href=\"https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/create-symbolic-links\">"
+        "SeCreateSymbolicLinkPrivilege</a>，即使开启开发者模式，也可能无法在挂载盘上创建符号链接。</p>"
+        "<p>提权进程通常看不到普通进程映射的盘符。"
+        "<a href=\"https://learn.microsoft.com/zh-cn/troubleshoot/windows-client/networking/mapped-drives-not-available-from-elevated-command\">"
+        "EnableLinkedConnections</a> 可以让关联的登录会话共享映射。想避免修改系统设置，"
+        "可以以管理员身份重启 RSA，再重新挂载手机文件系统。</p>"
+        "<p>Android 的 <code>/sdcard</code> 和 <code>/storage/emulated/0/</code> 使用 FUSE，"
+        "这两个路径本身不支持创建符号链接。提升 Windows 权限也无法改变这一限制。</p>"));
+}
 
 /// 出错文本里带着"本地端口被系统拒绝"的特征时，把本机端口段的说明一并写进日志。
 ///
@@ -508,9 +535,7 @@ void HomePage::initStatus()
     // ---- 声音 ----
     // 原生链路：scrcpy 的音频 socket 直接送 PCM。默认静音，桌面窗口起来才出声
     // （见 MirrorPage::startMirrorSession）。
-    connect(m_conn, &ScrcpyConnection::audioPcmArrived, this, [](const QByteArray& pcm) {
-        AudioPlayer::instance()->write(pcm);
-    });
+    // Native PCM ownership belongs to AudioRouter; one source may feed multiple outputs.
     connect(m_conn, &ScrcpyConnection::audioStreamDisabled, this, [this]() {
         // 设备端显式说"没有音频"：Android 10 及以下，或者锁屏/采集失败。
         // 这是降级，不是错误 —— 视频继续。
@@ -642,6 +667,11 @@ void HomePage::initFilesystemDrawer()
     headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
                                      UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
     headerLayout->addWidget(new ElaText(QStringLiteral("挂载手机文件系统"), UiStyle::FontItemTitle, header));
+    auto* linkHelp = makeInfoButton(header, QStringLiteral("创建符号链接说明"));
+    headerLayout->addWidget(linkHelp);
+    connect(linkHelp, &ElaToolButton::clicked, this, [this]() {
+        showFilesystemLinkHelp(window());
+    });
     headerLayout->addStretch();
     m_btFilesystemMount = new ElaPushButton(QStringLiteral("挂载"), header);
     m_btFilesystemMount->setMinimumWidth(116);
@@ -966,16 +996,14 @@ void HomePage::initPcStorageDrawer()
 
     m_pcStorageCommand = new AdbCommand(this);
     m_pcSmbHost = new QProcess(this);
-    const QString smbPayload = QCoreApplication::applicationDirPath() + QStringLiteral("/smb/");
-    connect(m_pcSmbHost, &QProcess::readyReadStandardOutput, this, [this, smbPayload] {
+    connect(m_pcSmbHost, &QProcess::readyReadStandardOutput, this, [this] {
         while (m_pcSmbHost->canReadLine()) {
             const auto line = m_pcSmbHost->readLine().trimmed();
             if (!line.startsWith("READY ") || m_pcStorageName.isEmpty() || m_pcSmbHostPort) continue;
             m_pcSmbHostPort = line.mid(6).toUShort();
             if (!m_pcSmbHostPort) continue;
             m_pcStorageCommand->start({QStringLiteral("-s"), m_pcStorageSerial,
-                QStringLiteral("push"), smbPayload + QStringLiteral("rs4a-smb-loopback-arm64"),
-                QStringLiteral("/data/local/tmp/") + m_pcStorageName});
+                QStringLiteral("shell"), QStringLiteral("getprop ro.product.cpu.abi")});
         }
     });
     const auto smbHostFailed = [this] {
@@ -1027,7 +1055,7 @@ void HomePage::initPcStorageDrawer()
         updatePcStorageDrawer();
     });
     connect(m_pcStorageCommand, &AdbCommand::finished, this,
-            [this](bool ok, const QString&, const QString& error) {
+            [this](bool ok, const QString& output, const QString& error) {
         const bool wanted = !m_pcStorageClosing && !m_pcStorageDiskMode
                             && m_deviceRemovingSerial != m_pcStorageSerial
                             && selectedSerial() == m_pcStorageSerial
@@ -1036,6 +1064,18 @@ void HomePage::initPcStorageDrawer()
             stopPcStorageForward();
             if (wanted) {
                 notifyError(this, QStringLiteral("SMB 转发失败"), error);
+            }
+        } else if (m_pcStorageRelayPayload.isEmpty()) {
+            const QString payloadName = AndroidAbi::payloadName(QStringLiteral("rs4a-smb-loopback"), output);
+            const QString payload = QCoreApplication::applicationDirPath() + QStringLiteral("/smb/") + payloadName;
+            if (payloadName.isEmpty() || !QFileInfo(payload).isFile()) {
+                stopPcStorageForward();
+                notifyError(this, QStringLiteral("SMB 转发失败"),
+                    QStringLiteral("缺少适用于设备架构 %1 的转发组件。").arg(output.trimmed()));
+            } else {
+                m_pcStorageRelayPayload = payload;
+                m_pcStorageCommand->start({QStringLiteral("-s"), m_pcStorageSerial,
+                    QStringLiteral("push"), payload, QStringLiteral("/data/local/tmp/") + m_pcStorageName});
             }
         } else if (!m_pcStoragePushed) {
             m_pcStoragePushed = true;
@@ -1060,6 +1100,7 @@ void HomePage::initPcStorageDrawer()
         updatePcStorageDrawer();
     });
     connect(m_pcStorageRelay, &QProcess::readyReadStandardOutput, this, [this]() {
+        if (m_pcStorageStopping || m_pcStorageName.isEmpty()) { m_pcStorageRelay->readAll(); return; }
         while (m_pcStorageRelay->canReadLine()) {
             const QByteArray line = m_pcStorageRelay->readLine().trimmed();
             if (line.startsWith("PORT ") && !m_pcStoragePort) {
@@ -1077,6 +1118,7 @@ void HomePage::initPcStorageDrawer()
         }
     });
     connect(m_pcStorageRelay, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
+        if (m_pcStorageStopping || m_pcStorageName.isEmpty()) return;
         const bool wasActive = m_pcStoragePort != 0;
         stopPcStorageForward();
         updatePcStorageDrawer();
@@ -1084,6 +1126,7 @@ void HomePage::initPcStorageDrawer()
                     wasActive ? QStringLiteral("设备连接已断开。") : QStringLiteral("设备端转发未能启动。"));
     });
     connect(m_pcStorageRelay, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (m_pcStorageStopping || m_pcStorageName.isEmpty()) return;
         if (error == QProcess::FailedToStart) {
             stopPcStorageForward();
             updatePcStorageDrawer();
@@ -1107,6 +1150,7 @@ void HomePage::initPcStorageDrawer()
 
 void HomePage::startPcStorageForward()
 {
+    if (m_pcStorageStopping || m_pcStorageClosing) return;
     const QString smbPayload = QCoreApplication::applicationDirPath() + QStringLiteral("/smb/");
     m_pcStorageAttemptedSerial = selectedSerial();
     if (AppConfig::pcStorageNodes.isEmpty()) {
@@ -1115,7 +1159,7 @@ void HomePage::startPcStorageForward()
         return;
     }
     const QString host = smbPayload + QStringLiteral("rs4a-pc-smb.exe");
-    if (!QFileInfo(smbPayload + QStringLiteral("rs4a-smb-loopback-arm64")).isFile()
+    if (!AndroidAbi::hasAnyPayload(QDir(smbPayload), QStringLiteral("rs4a-smb-loopback"))
         || !QFileInfo(host).isFile()) {
         notifyError(this, QStringLiteral("SMB 转发失败"), QStringLiteral("缺少 Android 转发组件。"));
         return;
@@ -1144,6 +1188,7 @@ void HomePage::startPcStorageForward()
     m_pcStorageName = QStringLiteral("rs4a-pc-smb-")
         + QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_pcStoragePushed = false;
+    m_pcStorageRelayPayload.clear();
     m_pcSmbNodes = AppConfig::pcStorageNodes;
     m_pcSmbReadOnly = AppConfig::pcStorageReadOnly;
     m_pcSmb21ReadOnly = AppConfig::pcSmb21ReadOnly;
@@ -1213,7 +1258,7 @@ void HomePage::maybeAutoStartPcStorage()
     const QString serial = selectedSerial();
     if (!m_autoStorageAllowed)
         return;
-    if (m_pcStorageClosing || serial.isEmpty() || m_pcDisk || !m_pcStorageName.isEmpty()
+    if (m_pcStorageClosing || m_pcStorageStopping || serial.isEmpty() || m_pcDisk || !m_pcStorageName.isEmpty()
         || !AppConfig::pcStorageAutoMount
         || AppConfig::pcStorageNodes.isEmpty() || m_pcStorageAttemptedSerial == serial
         || m_deviceRemovingSerial == serial || m_removeRemaining.contains(serial)
@@ -1233,7 +1278,7 @@ void HomePage::allowAutoStorage()
 bool HomePage::startPcDiskForceCleanup()
 {
     const QString serial = selectedSerial();
-    if (m_pcDisk || m_pcStorageClosing || !m_pcStorageName.isEmpty()
+    if (m_pcDisk || m_pcStorageClosing || m_pcStorageStopping || !m_pcStorageName.isEmpty()
         || m_deviceStates.value(serial) != QStringLiteral("device")) {
         return false;
     }
@@ -1280,6 +1325,7 @@ bool HomePage::promptPcDiskForceCleanup(const QString& error)
 
 void HomePage::mountPcDirectory(bool automatic)
 {
+    if (m_pcStorageStopping) return;
     if (m_pcDisk) {
         m_pcStorageAttemptedSerial = m_pcDisk->serial;
         m_pcDisk->requestInterruption();
@@ -1376,7 +1422,7 @@ void HomePage::updatePcStorageDrawer()
     if (!m_btPcStorage) {
         return;
     }
-    const bool busy = !m_pcStorageName.isEmpty() && !m_pcStoragePort;
+    const bool busy = m_pcStorageStopping || (!m_pcStorageName.isEmpty() && !m_pcStoragePort);
     const bool disk = m_pcStorageDiskMode;
     const QString serial = selectedSerial();
     const bool online = m_deviceStates.value(serial) == QStringLiteral("device");
@@ -1405,7 +1451,7 @@ void HomePage::updatePcStorageDrawer()
     m_btPcStorage->setEnabled(!m_pcStorageClosing && !busy && !m_pcDisk && (online || m_pcStoragePort));
     if (disk) {
         const bool stopping = m_pcDisk && m_pcDisk->isInterruptionRequested();
-        m_btPcStorage->setEnabled(!m_pcStorageClosing && m_pcStorageName.isEmpty() && !stopping &&
+        m_btPcStorage->setEnabled(!m_pcStorageClosing && !m_pcStorageStopping && m_pcStorageName.isEmpty() && !stopping &&
                                   (!m_pcDisk || m_pcDisk->action == PcDiskSession::Action::Mount) && (online || m_pcDisk));
         m_btPcStorage->setText(m_pcDisk && m_pcDisk->action == PcDiskSession::Action::ForceCleanup ? QStringLiteral("正在清理…")
                                : m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Reset ? QStringLiteral("正在重置…")
@@ -1454,6 +1500,7 @@ void HomePage::updatePcStorageDrawer()
             ? QStringLiteral("共享在设置中配置的节点。SMB 2.1 仅可只读访问。")
             : QStringLiteral("共享在设置中配置的节点。读写模式需要客户端支持 SMB 3 加密。"));
     }
+    if (m_pcStorageStopping) m_btPcStorage->setText(QStringLiteral("正在停止…"));
 }
 
 void HomePage::stopPcStorageForward()
@@ -1470,27 +1517,17 @@ void HomePage::stopPcStorageForward()
     m_pcSmbUser.clear();
     m_pcSmbAuthMode.clear();
     m_pcSmbLogin->clear();
-    const QSignalBlocker blockHost(m_pcSmbHost);
-    if (m_pcSmbHost->state() != QProcess::NotRunning) {
-        m_pcSmbHost->closeWriteChannel();
-        ProcessCleanup::waitOrStop(*m_pcSmbHost, 500);
-    }
-    m_pcStorageCommand->cancel();
-    const QSignalBlocker blockRelay(m_pcStorageRelay);
-    if (m_pcStorageRelay->state() != QProcess::NotRunning) {
-        m_pcStorageRelay->closeWriteChannel();
-        ProcessCleanup::waitOrStop(*m_pcStorageRelay, 400);
-    }
-    QProcess cleanup;
-    cleanup.start(m_pcStorageAdb, {QStringLiteral("-s"), m_pcStorageSerial,
-                                  QStringLiteral("reverse"), QStringLiteral("--remove"),
-                                  QStringLiteral("localabstract:") + name});
-    ProcessCleanup::waitOrStop(cleanup, 600);
-    QProcess remove;
-    remove.start(m_pcStorageAdb, {QStringLiteral("-s"), m_pcStorageSerial, QStringLiteral("shell"),
-                                 QStringLiteral("rm"), QStringLiteral("-f"),
-                                 QStringLiteral("/data/local/tmp/") + name});
-    ProcessCleanup::waitOrStop(remove, 600);
+    m_pcStorageStopping = true;
+    m_pcStorageCommand->cancelAsync();
+    const QPointer<HomePage> page(this);
+    StorageForwardCleanup::start(m_pcSmbHost, m_pcStorageRelay, m_pcStorageAdb,
+        m_pcStorageSerial, name, [page] {
+            if (!page) return;
+            page->m_pcStorageStopping = false;
+            if (page->m_pcStorageClosing) return;
+            page->updatePcStorageDrawer();
+            page->maybeAutoStartPcStorage();
+        });
     if (wasForwarding && !m_pcStorageClosing && !m_capsInfoSerial.isEmpty()
         && m_capsInfoSerial == selectedSerial()) {
         applyCapabilityInfo(m_capsInfo);
@@ -2097,15 +2134,7 @@ void HomePage::initCapabilityDrawer()
         rowLayout->addWidget(nameLabel);
         if (name == QStringLiteral("最大分辨率"))
         {
-            // 圆形“信息”按钮：点开用气泡说明厂商上报可能不准。
-            auto* info = new QToolButton(row);
-            info->setText(QStringLiteral("i"));
-            info->setFixedSize(16, 16);
-            info->setCursor(Qt::PointingHandCursor);
-            info->setStyleSheet(QStringLiteral(
-                "QToolButton { border: 1px solid #999999; border-radius: 8px;"
-                " color: #999999; font-size: 10px; background: transparent; padding: 0px; }"
-                "QToolButton:hover { color: #666666; border-color: #666666; }"));
+            auto* info = makeInfoButton(row, QStringLiteral("最大分辨率说明"));
             m_capsTip = new ElaTeachingTip(window());
             info->setObjectName(QStringLiteral("CapsInfoButton"));
             m_capsTip->setTitle(QStringLiteral("最大分辨率"));
@@ -2259,9 +2288,9 @@ void HomePage::applyCapabilityInfo(const DeviceCaps::Info& info)
     auto currentInfo = info;
     const QString payload = QCoreApplication::applicationDirPath() + QStringLiteral("/smb/");
     const bool smbAvailable = QFileInfo(payload + QStringLiteral("rs4a-pc-smb.exe")).isFile()
-        && QFileInfo(payload + QStringLiteral("rs4a-smb-loopback-arm64")).isFile();
+        && QFileInfo(payload + AndroidAbi::payloadName(QStringLiteral("rs4a-smb-loopback"), info.primaryAbi)).isFile();
     const bool diskAvailable = QFileInfo(payload + QStringLiteral("rs4a-diskhost.exe")).isFile()
-        && QFileInfo(payload + QStringLiteral("rs4a-diskclient-arm64")).isFile()
+        && QFileInfo(payload + AndroidAbi::payloadName(QStringLiteral("rs4a-diskclient"), info.primaryAbi)).isFile()
         && QFileInfo(payload + QStringLiteral("rs4a-volume.jar")).isFile();
     currentInfo.pcStorageHostAvailable = smbAvailable || diskAvailable;
     currentInfo.pcSmbForwarding = m_pcStoragePort && m_pcStorageSerial == m_capsInfoSerial;

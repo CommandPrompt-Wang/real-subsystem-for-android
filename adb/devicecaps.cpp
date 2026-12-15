@@ -1,3 +1,4 @@
+#include "androidabi.h"
 #include "devicecaps.h"
 
 #include <QRegularExpression>
@@ -290,13 +291,13 @@ QVector<Row> evaluate(const Info& info)
     {
         rows << makeRow(phoneFilesystem, QStringLiteral("未知"), Level::Warn);
     }
-    else if (info.primaryAbi == QStringLiteral("arm64-v8a"))
+    else if (!AndroidAbi::payloadSuffix(info.primaryAbi).isEmpty())
     {
         rows << makeRow(phoneFilesystem, QStringLiteral("✅ 支持"), Level::Ok);
     }
     else
     {
-        rows << makeRow(phoneFilesystem, QStringLiteral("❌ 需要 ARM64"), Level::Bad);
+        rows << makeRow(phoneFilesystem, QStringLiteral("❌ 不支持此设备架构"), Level::Bad);
     }
     const auto pcFilesystem = QStringLiteral("电脑文件系统挂载");
     if (info.pcDiskMounted)
@@ -308,10 +309,10 @@ QVector<Row> evaluate(const Info& info)
         rows << makeRow(pcFilesystem, QStringLiteral("❌ 本机共享组件不可用"), Level::Bad);
     else if (info.primaryAbi.isEmpty())
         rows << makeRow(pcFilesystem, QStringLiteral("未知"), Level::Warn);
-    else if (info.primaryAbi == QStringLiteral("arm64-v8a"))
+    else if (!AndroidAbi::payloadSuffix(info.primaryAbi).isEmpty())
         rows << makeRow(pcFilesystem, QStringLiteral("✅ 支持"), Level::Ok);
     else
-        rows << makeRow(pcFilesystem, QStringLiteral("❌ 需要 ARM64"), Level::Bad);
+        rows << makeRow(pcFilesystem, QStringLiteral("❌ 不支持此设备架构"), Level::Bad);
     return rows;
 }
 

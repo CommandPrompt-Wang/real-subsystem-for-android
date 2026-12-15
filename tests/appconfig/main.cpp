@@ -185,6 +185,8 @@ void testRoundTrip()
     AppConfig::appearanceAccent = AppConfig::AppearanceAccent::System;
     AppConfig::appearanceAccentCustom = QStringLiteral("#12AB34");
     AppConfig::audioBackend = AppConfig::AudioBackend::Sndcpy;
+    AppConfig::audioRoutes = {3, 0, 2};
+    AppConfig::syncSystemVolume = false;
     AppConfig::adbPath = QStringLiteral("D:/tools/platform-tools/adb.exe");
     AppConfig::save();
 
@@ -192,6 +194,8 @@ void testRoundTrip()
 
     // 把内存改回默认再读，能读回写进去的值才算真往返。
     resetGlobals();
+    AppConfig::audioRoutes = {1, 2, 1};
+    AppConfig::syncSystemVolume = true;
     AppConfig::forwardLocalIme = true;
     AppConfig::mountFilesystem = true;
     AppConfig::filesystemAutoMount = true;
@@ -231,6 +235,10 @@ void testRoundTrip()
     CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::System);
     CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#12AB34"));
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
+    CHECK(!AppConfig::syncSystemVolume);
+    CHECK(AppConfig::audioRoutes[0] == 3);
+    CHECK(AppConfig::audioRoutes[1] == 0);
+    CHECK(AppConfig::audioRoutes[2] == 2);
     CHECK(AppConfig::adbPath == QStringLiteral("D:/tools/platform-tools/adb.exe"));
     for (const auto mode : {AppConfig::PcDiskCleanup::Off, AppConfig::PcDiskCleanup::EmptyDirectories,
                             AppConfig::PcDiskCleanup::All}) {

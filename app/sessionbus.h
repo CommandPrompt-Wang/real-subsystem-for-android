@@ -143,6 +143,7 @@ signals:
     void shutdownRequested();
     void scrcpyDebugLogsChanged();
     void forwardLocalImeChanged();
+    void inputRoutingChanged();
 
     /// “设备已连接”变化（含 attach 时若已就绪的那一次同步通知）。
     ///

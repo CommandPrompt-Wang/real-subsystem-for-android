@@ -81,8 +81,17 @@ try {
         throw 'Mount path must be an absolute Android directory path'
     }
     $rootArgument = '-root-base64=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($exportRoot))
-    if ((Invoke-Phone @('shell','getprop ro.product.cpu.abi')).Trim() -ne 'arm64-v8a') {
-        throw 'This device does not support the Android ARM64 SMB server'
+    $deviceAbi = ((Invoke-Phone @('shell','getprop ro.product.cpu.abi')) -join '').Trim()
+    $payloadSuffix = switch ($deviceAbi) {
+        'arm64-v8a' { 'arm64' }
+        'armeabi-v7a' { 'arm' }
+        'x86' { 'x86' }
+        'x86_64' { 'x86_64' }
+        default { throw "Unsupported Android ABI: $deviceAbi" }
+    }
+    $serverPayload = Join-Path $PSScriptRoot "rs4a-smb-server-$payloadSuffix"
+    if (-not (Test-Path -LiteralPath $serverPayload -PathType Leaf)) {
+        throw "Missing Android SMB payload for ABI: $deviceAbi"
     }
     if (Stop-Requested) { return }
     if ($Root) {
@@ -104,7 +113,7 @@ try {
     Invoke-Phone @('shell', "mkdir -m 700 '$remote'") | Out-Null
     $remoteCreated = $true
     if (Stop-Requested) { return }
-    Invoke-Phone @('push', (Join-Path $PSScriptRoot 'rs4a-smb-server-arm64'), "$remote/server") | Out-Null
+    Invoke-Phone @('push', $serverPayload, "$remote/server") | Out-Null
     if (Stop-Requested) { return }
     Invoke-Phone @('shell', "chmod 700 '$remote/server' && touch '$remote/lease' '$remote/server.pid' '$remote/server.log'") | Out-Null
     if (Stop-Requested) { return }

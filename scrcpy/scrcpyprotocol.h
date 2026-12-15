@@ -92,10 +92,6 @@ inline int parseVirtualDisplayId(const QString& serverLogLine)
 //  隧道
 // ---------------------------------------------------------------------------
 
-/// 本地端口尝试区间 —— app/meson.build 的默认 27183:27199。
-inline constexpr int kPortFirst = 27183;
-inline constexpr int kPortLast = 27199;
-
 /// 设备端 abstract socket 名前缀。完整名是 "scrcpy_%08x"（scid 为十六进制）。
 inline constexpr char kSocketNamePrefix[] = "scrcpy_";
 
@@ -464,6 +460,11 @@ inline constexpr quint8 kMotionActionMove = 2;
 inline constexpr quint8 kMotionActionHoverMove = 7;
 
 inline constexpr quint64 kPointerIdMouse = quint64(-1);
+inline constexpr quint8 kControlMsgTypeInjectPen = 32;
+inline constexpr quint8 kToolStylus = 2;
+inline constexpr quint8 kToolEraser = 4;
+inline constexpr quint8 kMotionActionHoverEnter = 9;
+inline constexpr quint8 kMotionActionHoverExit = 10;
 
 inline constexpr qint32 kMotionButtonPrimary = 1;
 inline constexpr qint32 kMotionButtonSecondary = 2;
@@ -486,7 +487,7 @@ inline QByteArray injectTextMessage(const QString& text)
 inline QByteArray injectTouchMessage(quint8 action, quint64 pointerId,
                                      quint32 x, quint32 y,
                                      quint16 screenWidth, quint16 screenHeight,
-                                     bool down, qint32 actionButton, qint32 buttons)
+                                     quint16 pressure, qint32 actionButton, qint32 buttons)
 {
     QByteArray msg(32, Qt::Uninitialized);
     msg[0] = char(kControlMsgTypeInjectTouchEvent);
@@ -507,11 +508,25 @@ inline QByteArray injectTouchMessage(quint8 action, quint64 pointerId,
     msg[19] = char(screenWidth & 0xff);
     msg[20] = char((screenHeight >> 8) & 0xff);
     msg[21] = char(screenHeight & 0xff);
-    const quint16 pressure = down ? 0xffff : 0;
     msg[22] = char((pressure >> 8) & 0xff);
     msg[23] = char(pressure & 0xff);
     put32(24, quint32(actionButton));
     put32(28, quint32(buttons));
+    return msg;
+}
+
+// RSA extension. Existing touch packets remain unchanged.
+inline QByteArray injectPenMessage(quint8 action, quint8 tool, quint32 x, quint32 y,
+                                  quint16 width, quint16 height, quint16 pressure,
+                                  qint16 xTilt, qint16 yTilt, qint32 buttons)
+{
+    QByteArray msg = injectTouchMessage(action, 0, x, y, width, height, pressure, 0, buttons);
+    msg[0] = char(kControlMsgTypeInjectPen);
+    msg.append(char(tool));
+    for (qint16 tilt : {xTilt, yTilt}) {
+        msg.append(char(quint16(tilt) >> 8));
+        msg.append(char(quint16(tilt) & 0xff));
+    }
     return msg;
 }
 
@@ -648,6 +663,8 @@ inline QByteArray injectKeycodeMessage(quint8 action, qint32 keycode, qint32 rep
 
 /// RESET_VIDEO 的枚举下标 —— control_msg.h 里第 18 个，即 17。
 inline constexpr quint8 kControlMsgTypeResetVideo = 17;
+
+inline QByteArray rotateDeviceMessage() { return QByteArray(1, char(11)); }
 
 /// RESET_VIDEO 的完整线格式（1 字节，没有载荷）。
 inline QByteArray resetVideoMessage()

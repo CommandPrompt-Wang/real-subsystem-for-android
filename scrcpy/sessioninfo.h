@@ -94,6 +94,7 @@ struct ServerParams
     /// "playback" 走 AudioPlaybackCapture（API 33+），**支持按 UID 定向采集** ——
     /// 应用窗口只抓该应用的音频，不会把主屏别的应用声音一起带过来。
     QString audioSource;
+    bool audioDup = true;
 
     /// 是否转发设备声音 —— `audio=`，scrcpy 服务端默认 true。
     //
@@ -116,6 +117,7 @@ struct ServerParams
 /// 之后每次旋转或 resize 都会带来新的 videoSize。
 struct SessionInfo
 {
+    bool preferHardware = false;
     /// 64 字节设备名（UTF-8、NUL 补齐）。设备未上报时为空。
     QString deviceName;
 

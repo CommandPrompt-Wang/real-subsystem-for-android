@@ -3,6 +3,7 @@
 
 #include <QString>
 #include <QJsonObject>
+#include <array>
 
 // 配置保存在 AppConfigLocation/settings.yml，可手工编辑并在重启后生效。
 namespace AppConfig {
@@ -10,7 +11,7 @@ namespace AppConfig {
 /// 默认通过 PATH 查找，也可在设置中指定文件或所在目录。
 inline QString adbPath = QStringLiteral("adb.exe");
 
-/// 投屏渲染后端偏好。true = GPU/OpenGL（默认），false = CPU/QPainter（兼容性排查）。
+/// 投屏后端。true = 优先硬件解码 + OpenGL，false = 软件解码 + CPU 绘制。
 inline bool gpuRendering = true;
 
 /// 编码受限时保留虚拟屏布局，仅等比缩小视频流。
@@ -35,6 +36,8 @@ inline bool syncWindowCreation = true;
 /// 使用 UHID 硬件键盘，阻止 Android 弹出软键盘。
 inline bool preventSoftKeyboard = true;
 inline bool forwardLocalIme = true;
+// Mouse, pen, touch. -1 disables that source.
+inline std::array<int, 3> inputTargets{0, 1, 2};
 
 /// 调试日志：显示帧合成性能（网络收包、解码提交、帧间隔）。
 inline bool framePerformanceLog = false;
@@ -44,6 +47,9 @@ inline bool activityEventLog = false;
 
 /// 强制混合所有音频输出，不按应用 UID 过滤。
 inline bool forceMixAudio = false;
+// Each row is a destination bit mask: Android=1, Windows system output=2.
+inline std::array<int, 3> audioRoutes{1, 2, 1};
+inline bool syncSystemVolume = true;
 
 /// 调试日志：PC 输入法桥（焦点查询、回包、写文本）。
 inline bool imeDebugLog = false;

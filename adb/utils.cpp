@@ -1424,6 +1424,20 @@ void AdbCommand::cancel()
     teardown();
 }
 
+void AdbCommand::cancelAsync()
+{
+    m_reported = true;
+    if (m_timeout) {
+        m_timeout->stop(); m_timeout->deleteLater(); m_timeout = nullptr;
+    }
+    if (m_proc) {
+        auto* process = m_proc;
+        m_proc = nullptr;
+        process->disconnect(this);
+        ProcessCleanup::stopAsync(process);
+    }
+}
+
 void AdbCommand::onProcessError()
 {
     if (!m_proc || m_reported)

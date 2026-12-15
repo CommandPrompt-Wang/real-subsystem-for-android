@@ -23,6 +23,7 @@ public slots:
     void configure(quint32 codecId, const QSize& videoSize, bool clientResized,
                    bool awaitingCodecConfig, bool gpuRendering);
     void submit(quint64 pts, bool hasPts, bool keyFrame, const QByteArray& data);
+    void submitTimed(quint64 pts, bool hasPts, bool keyFrame, const QByteArray& data, qint64 queuedAt);
     void takeLatestFrame();
     void stop();
 
@@ -37,6 +38,7 @@ signals:
     void submitGapMs(qint64 ms);
     void decodeSubmitMs(qint64 ms);
     void decodeTakeMs(qint64 ms);
+    void pipelineTiming(qint64 packets, qint64 queueMaxMs, qint64 decodeMaxMs);
 
 private:
     std::unique_ptr<Scrcpy::VideoDecoder> m_decoder;
@@ -55,6 +57,9 @@ private:
     bool m_latestFrameValid = false;
     std::atomic_bool m_framePending{false};
     QElapsedTimer m_submitTimer;
+    QString m_reportedBackend;
+    QElapsedTimer m_profileTimer;
+    qint64 m_profilePackets = 0, m_queueMax = 0, m_decodeMax = 0;
 };
 
 #endif

@@ -18,7 +18,7 @@ struct AVPacket;
 namespace Scrcpy {
 
 /**
- * 基于 libavcodec 的**软件**解码器。
+ * 基于 libavcodec，支持 D3D11VA 硬件解码及 CPU 软件解码。
  *
  * ## 只做一件事：Annex-B 包 → YUV420P 帧
  *
@@ -34,7 +34,7 @@ namespace Scrcpy {
  *
  * ## 线程
  *
- * 不设 thread_count，用 FFmpeg 的默认值（按 CPU 核数自动起帧级/片级线程）。
+ * 软件解码自动选择切片线程数，硬件解码使用一个提交线程。
  * 投屏场景要低延迟，所以打开 AV_CODEC_FLAG_LOW_DELAY —— 与 scrcpy 的
  * app/src/decoder.c 一致。
  *
@@ -58,6 +58,7 @@ public:
     VideoFrame takeFrame() override;
 
     QString lastError() const override { return m_lastError; }
+    QString backendName() const override;
 
 private:
     /// 把 ctx 里当前已解出的帧全部收下来入队。
@@ -73,6 +74,9 @@ private:
 
     AVCodecContext* m_ctx = nullptr;
     AVFrame* m_frame = nullptr;
+    AVFrame* m_download = nullptr;
+    int m_hwPixelFormat = -1;
+    bool m_hardwareUsed = false;
     AVPacket* m_packet = nullptr;
 
     /// 已解出、等着 takeFrame() 取走的帧。

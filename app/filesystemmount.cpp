@@ -1,10 +1,12 @@
 #include "filesystemmount.h"
+#include "adb/androidabi.h"
 
 #include "appconfig.h"
 #include "bandwidth.h"
 #include "logbus.h"
 #include "sessionbus.h"
 #include "adb/utils.h"
+#include "adb/devicestate.h"
 #include "taskbus.h"
 
 #include <QCoreApplication>
@@ -27,7 +29,7 @@ QString mountPowerShell()
 #ifdef Q_OS_WIN
     const QDir payload(QCoreApplication::applicationDirPath() + QStringLiteral("/smb"));
     if (payload.exists(QStringLiteral("mount-session.ps1")) &&
-        payload.exists(QStringLiteral("rs4a-smb-server-arm64")) &&
+        AndroidAbi::hasAnyPayload(payload, QStringLiteral("rs4a-smb-server")) &&
         payload.exists(QStringLiteral("rs4a-smb-proxy.exe"))) {
         return QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
     }
@@ -165,9 +167,13 @@ void FilesystemMount::reportMountFailure(const QString& reason)
     {
         LogBus::instance()->append(LogLevel::Warn, portHint);
     }
-    emit mountFailed(reason.section(QStringLiteral(" SMB: "), 0, 0).simplified());
-    TaskBus::instance()->finish(QStringLiteral("phone-disk"), false,
-                                reason.section(QStringLiteral(" SMB: "), 0, 0).simplified());
+    QString summary = reason.section(QStringLiteral(" SMB: "), 0, 0).simplified();
+    if (Utils::adbDaemonUnavailable(summary))
+        summary = QStringLiteral("本机 ADB 服务不可用，请在设置中重启 adb 服务。");
+    else if (const auto gone = DeviceState::adbGoneReason(summary); !gone.isEmpty())
+        summary = gone + QStringLiteral("，请检查设备连接。");
+    emit mountFailed(summary);
+    TaskBus::instance()->finish(QStringLiteral("phone-disk"), false, summary);
 }
 
 void FilesystemMount::startIfNeeded()

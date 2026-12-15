@@ -3,42 +3,88 @@ if(NOT RS4A_BUILD_SMB)
     return()
 endif()
 if(NOT WIN32)
-    message(FATAL_ERROR "The SMB payload currently targets Windows and Android ARM64.")
+    message(FATAL_ERROR "The SMB payload currently targets Windows and Android.")
 endif()
 
 find_program(RS4A_GO_EXECUTABLE NAMES go REQUIRED)
 set(smb_src "${PROJECT_SOURCE_DIR}/smb")
 set(smb_output "${CMAKE_CURRENT_BINARY_DIR}/rs4a-smb-payload")
-set(smb_server "${smb_output}/rs4a-smb-server-arm64")
+set(diskclient_modfile "${smb_output}/diskclient.go.mod")
+add_custom_command(
+    OUTPUT "${diskclient_modfile}" "${smb_output}/diskclient.go.sum"
+    COMMAND "${CMAKE_COMMAND}" "-DGO=${RS4A_GO_EXECUTABLE}" "-DSOURCE=${smb_src}/diskclient"
+            "-DOUTPUT=${smb_output}" -P "${PROJECT_SOURCE_DIR}/cmake/PrepareGoFuse.cmake"
+    DEPENDS "${smb_src}/diskclient/go.mod" "${smb_src}/diskclient/go.sum"
+            "${PROJECT_SOURCE_DIR}/cmake/PrepareGoFuse.cmake"
+    VERBATIM)
 set(smb_proxy "${smb_output}/rs4a-smb-proxy.exe")
 set(smb_pc_host "${smb_output}/rs4a-pc-smb.exe")
-set(smb_loopback "${smb_output}/rs4a-smb-loopback-arm64")
 set(smb_launcher "${smb_src}/mount-session.ps1")
 set(smb_license "${smb_src}/server-dep/LICENSE")
 file(GLOB_RECURSE smb_sources CONFIGURE_DEPENDS "${smb_src}/server-dep/*.go" "${smb_src}/proxy/*.go" "${smb_src}/loopback/*.go" "${smb_src}/pchost/*.go")
 list(APPEND smb_sources "${smb_src}/main.go")
 
+# Pure-Go static Linux executables, launched by adb shell (no APK/native JNI).
+# Keep the existing ARM64 filenames for compatibility with deployed packages.
+set(android_payloads)
+foreach(abi IN ITEMS arm64 arm x86 x86_64)
+    if(abi STREQUAL "x86")
+        set(go_arch 386)
+    elseif(abi STREQUAL "x86_64")
+        set(go_arch amd64)
+    else()
+        set(go_arch "${abi}")
+    endif()
+    foreach(component IN ITEMS server loopback diskclient)
+        set(component_options)
+        if(component STREQUAL "server")
+            set(component_dir "${smb_src}")
+            set(component_package .)
+            set(component_name rs4a-smb-server)
+            set(component_deps ${smb_sources} "${smb_src}/go.mod" "${smb_src}/go.sum"
+                "${smb_src}/server-dep/go.mod" "${smb_src}/server-dep/go.sum")
+        elseif(component STREQUAL "loopback")
+            set(component_dir "${smb_src}")
+            set(component_package ./loopback)
+            set(component_name rs4a-smb-loopback)
+            set(component_deps ${smb_sources} "${smb_src}/go.mod" "${smb_src}/go.sum")
+        else()
+            set(component_dir "${smb_src}/diskclient")
+            set(component_package .)
+            set(component_name rs4a-diskclient)
+            file(GLOB_RECURSE component_deps CONFIGURE_DEPENDS
+                "${component_dir}/*.go" "${component_dir}/go.*")
+            list(APPEND component_deps "${diskclient_modfile}")
+            list(APPEND component_options "-modfile=${diskclient_modfile}")
+        endif()
+        set(binary "${smb_output}/${component_name}-${abi}")
+        add_custom_command(
+            OUTPUT "${binary}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${smb_output}"
+            COMMAND "${CMAKE_COMMAND}" -E env GOOS=linux "GOARCH=${go_arch}"
+                    GOARM=7 GOAMD64=v1 GOARM64=v8.0 CGO_ENABLED=0
+                    "${RS4A_GO_EXECUTABLE}" build -mod=readonly ${component_options} -trimpath -o "${binary}" "${component_package}"
+            DEPENDS ${component_deps}
+            WORKING_DIRECTORY "${component_dir}"
+            COMMENT "Building Android ${component_name} (${abi})"
+            VERBATIM)
+        list(APPEND android_payloads "${binary}")
+    endforeach()
+endforeach()
+
 add_custom_command(
-    OUTPUT "${smb_server}" "${smb_proxy}" "${smb_loopback}" "${smb_pc_host}"
+    OUTPUT "${smb_proxy}" "${smb_pc_host}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${smb_output}"
-    COMMAND "${CMAKE_COMMAND}" -E env GOOS=linux GOARCH=arm64 CGO_ENABLED=0
-            "${RS4A_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${smb_server}" .
-    COMMAND "${CMAKE_COMMAND}" -E env GOOS=windows GOARCH=amd64 CGO_ENABLED=0
+    COMMAND "${CMAKE_COMMAND}" -E env GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0
             "${RS4A_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${smb_proxy}" ./proxy
-    COMMAND "${CMAKE_COMMAND}" -E env GOOS=linux GOARCH=arm64 CGO_ENABLED=0
-            "${RS4A_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${smb_loopback}" ./loopback
-    COMMAND "${CMAKE_COMMAND}" -E env GOOS=windows GOARCH=amd64 CGO_ENABLED=0
+    COMMAND "${CMAKE_COMMAND}" -E env GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0
             "${RS4A_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${smb_pc_host}" ./pchost
-    DEPENDS ${smb_sources}
-            "${smb_src}/go.mod" "${smb_src}/go.sum"
+    DEPENDS ${smb_sources} "${smb_src}/go.mod" "${smb_src}/go.sum"
             "${smb_src}/server-dep/go.mod" "${smb_src}/server-dep/go.sum"
     WORKING_DIRECTORY "${smb_src}"
-    COMMENT "Building Android SMB server and Windows proxy"
-    VERBATIM
-)
+    VERBATIM)
 
 set(disk_host "${smb_output}/rs4a-diskhost.exe")
-set(disk_client "${smb_output}/rs4a-diskclient-arm64")
 set(volume_jar "${smb_output}/rs4a-volume.jar")
 find_package(Java REQUIRED COMPONENTS Development)
 find_program(RS4A_ADB_FOR_SDK NAMES adb)
@@ -67,42 +113,33 @@ add_custom_command(
     DEPENDS "${smb_src}/diskvolume/Rs4aVolume.java" "${smb_src}/diskvolume/Rs4aVolumeState.java"
     VERBATIM
 )
-foreach(component IN ITEMS diskhost diskclient)
-    if(component STREQUAL "diskhost")
-        set(go_target windows)
-        set(go_arch amd64)
-        set(binary "${disk_host}")
-    else()
-        set(go_target linux)
-        set(go_arch arm64)
-        set(binary "${disk_client}")
-    endif()
-    file(GLOB_RECURSE component_sources CONFIGURE_DEPENDS
-        "${smb_src}/${component}/*.go" "${smb_src}/${component}/go.*")
-    add_custom_command(
-        OUTPUT "${binary}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${smb_output}"
-        COMMAND "${CMAKE_COMMAND}" -E env "GOOS=${go_target}" "GOARCH=${go_arch}" CGO_ENABLED=0
-                "${RS4A_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${binary}" .
-        DEPENDS ${component_sources}
-        WORKING_DIRECTORY "${smb_src}/${component}"
-        VERBATIM
-    )
-endforeach()
-set(disk_payload "${volume_jar}" "${disk_host}" "${disk_client}")
+file(GLOB_RECURSE disk_host_sources CONFIGURE_DEPENDS
+    "${smb_src}/diskhost/*.go" "${smb_src}/diskhost/go.*")
+add_custom_command(
+    OUTPUT "${disk_host}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${smb_output}"
+    COMMAND "${CMAKE_COMMAND}" -E env GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0
+            "${RS4A_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${disk_host}" .
+    DEPENDS ${disk_host_sources}
+    WORKING_DIRECTORY "${smb_src}/diskhost"
+    VERBATIM)
+set(disk_payload "${volume_jar}" "${disk_host}")
 file(GLOB disk_licenses CONFIGURE_DEPENDS "${smb_src}/diskclient/licenses/*" "${smb_src}/diskhost/licenses/*")
 list(APPEND disk_licenses "${smb_src}/licenses/x-crypto-LICENSE")
 set(smb_destination "$<TARGET_FILE_DIR:rs4a>/smb")
 add_custom_target(rs4a_smb_payload
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${smb_destination}"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${smb_server}" "${smb_proxy}" "${smb_loopback}" "${smb_pc_host}" ${disk_payload} ${disk_licenses} "${smb_destination}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${android_payloads} "${smb_proxy}" "${smb_pc_host}" ${disk_payload} ${disk_licenses} "${smb_destination}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${smb_license}" "${smb_destination}/go-smb-server.LICENSE"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${smb_launcher}" "${smb_destination}"
-    DEPENDS ${disk_payload} ${disk_licenses} "${smb_server}" "${smb_proxy}" "${smb_loopback}" "${smb_pc_host}" "${smb_license}" "${smb_launcher}"
+    DEPENDS ${disk_payload} ${disk_licenses} ${android_payloads} "${smb_proxy}" "${smb_pc_host}" "${smb_license}" "${smb_launcher}"
     VERBATIM
 )
 add_dependencies(rs4a rs4a_smb_payload)
+add_test(NAME android_payloads
+    COMMAND "${CMAKE_COMMAND}" "-DPAYLOAD_DIR=${smb_destination}"
+            -P "${PROJECT_SOURCE_DIR}/tests/android_payloads/check.cmake")
 
-install(FILES ${disk_payload} ${disk_licenses} "${smb_server}" "${smb_proxy}" "${smb_loopback}" "${smb_pc_host}" "${smb_launcher}"
+install(FILES ${disk_payload} ${disk_licenses} ${android_payloads} "${smb_proxy}" "${smb_pc_host}" "${smb_launcher}"
     DESTINATION "${CMAKE_INSTALL_BINDIR}/smb")
 install(FILES "${smb_license}" DESTINATION "${CMAKE_INSTALL_BINDIR}/smb" RENAME go-smb-server.LICENSE)

@@ -132,6 +132,14 @@ fi
 #  3) configure
 # -----------------------------------------------------------------------------
 say "configure"
+DEPS_CANONICAL="$(realpath -m "${DEPS_ROOT}")"
+for target in "${BUILD_DIR}" "${PREFIX}"; do
+    target_canonical="$(realpath -m "${target}")"
+    case "${target_canonical}" in
+        "${DEPS_CANONICAL}"/*) ;;
+        *) die "拒绝清理依赖目录之外的路径：${target_canonical}" ;;
+    esac
+done
 rm -rf "${BUILD_DIR}" "${PREFIX}"
 mkdir -p "${BUILD_DIR}"
 cd "${BUILD_DIR}"
@@ -159,6 +167,8 @@ cd "${BUILD_DIR}"
 #
 # 另外 threading 用默认的 w32threads（Windows 原生），所以产物不依赖
 # libwinpthread-1.dll。
+# D3D11VA 同时启用 legacy 与 HW_DEVICE_CTX 接口；9.0.2 的对象选择和
+# 像素格式候选列表仍受 legacy 开关控制。
 ../ffmpeg-"${FFMPEG_VERSION}"/configure \
     --prefix="${PREFIX}" \
     --target-os=mingw32 \
@@ -170,6 +180,7 @@ cd "${BUILD_DIR}"
     --disable-avdevice --disable-avformat --disable-avfilter \
     --disable-swscale --disable-swresample \
     --enable-decoder=h264,hevc \
+    --enable-d3d11va --enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2 \
     --enable-parser=h264,hevc \
     --enable-runtime-cpudetect \
     --disable-debug \
@@ -203,6 +214,12 @@ make -j"${JOBS}" > build.log 2>&1 || {
 
 say "安装到 ${PREFIX}"
 make install > install.log 2>&1 || die "make install 失败，见 ${BUILD_DIR}/install.log"
+mkdir -p "${PREFIX}/lib"
+for lib in avcodec avutil; do
+    case "${lib}" in avcodec) major=63 ;; avutil) major=61 ;; esac
+    dlltool -m i386:x86-64 -d "${BUILD_DIR}/lib${lib}/${lib}-${major}.def" \
+        -l "${PREFIX}/lib/lib${lib}.dll.a" -D "${lib}-${major}.dll"
+done
 
 # -----------------------------------------------------------------------------
 #  5) 自检

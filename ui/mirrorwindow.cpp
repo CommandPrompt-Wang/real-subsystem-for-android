@@ -1,6 +1,12 @@
+#include <QScopedValueRollback>
+#include <QFontInfo>
+#include "ElaToolButton.h"
 #include "mirrorwindow.h"
 
 #include "scrcpy/scrcpyprotocol.h"
+#include "app/appconfig.h"
+#include "app/logbus.h"
+#include <QElapsedTimer>
 #ifdef Q_OS_WIN
 #include <dwmapi.h>
 #include <windows.h>
@@ -13,6 +19,8 @@
 #include <QCloseEvent>
 #include <QCryptographicHash>
 #include <QDebug>
+#include <QDateTime>
+#include <QFile>
 #include <QMutex>
 #include <QLineEdit>
 #include <QOpenGLFunctions>
@@ -21,6 +29,8 @@
 #include <QPainter>
 #include <QResizeEvent>
 #include <QMouseEvent>
+#include <QTouchEvent>
+#include <QTabletEvent>
 #include <QKeyEvent>
 #include <QInputMethodEvent>
 #include <QWheelEvent>
@@ -29,6 +39,19 @@
 #include <QInputMethod>
 #include <QScreen>
 #include <QtMath>
+
+namespace {
+// Opt-in diagnostic capture. No files are opened during normal execution.
+void traceInput(const QString& line)
+{
+    const auto path = qEnvironmentVariable("RS4A_INPUT_TRACE");
+    if (path.isEmpty()) return;
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) return;
+    file.write((QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
+                + QLatin1Char(' ') + line + QLatin1Char('\n')).toUtf8());
+}
+}
 
 
 namespace {
@@ -115,7 +138,7 @@ public:
     explicit CpuMirrorView(QWidget* parent = nullptr)
         : QWidget(parent)
     {
-        setAttribute(Qt::WA_OpaquePaintEvent, true);
+    setAttribute(Qt::WA_OpaquePaintEvent, true);
         setAttribute(Qt::WA_NoSystemBackground, true);
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setAutoFillBackground(false);
@@ -168,6 +191,7 @@ public:
 
     void presentFrameYuv(const Scrcpy::VideoFrame& frame)
     {
+        if (AppConfig::framePerformanceLog) m_presentTimer.start();
         QMutexLocker locker(&m_frameMutex);
         m_frame = frame;
         m_hasFrame = true;
@@ -209,6 +233,8 @@ protected:
 
     void paintGL() override
     {
+        QElapsedTimer paintTimer;
+        paintTimer.start();
         glClear(GL_COLOR_BUFFER_BIT);
         // FFmpeg 的 Y/U/V 平面按实际像素宽度紧密打包；OpenGL 默认按 4 字节
         // 对齐解读纹理行，奇数宽度会让每一行偏移，表现为画面分块错位。
@@ -299,6 +325,17 @@ protected:
         m_shader->disableAttributeArray("aPosition");
         m_shader->disableAttributeArray("aTexCoord");
         m_shader->release();
+        if (AppConfig::framePerformanceLog) {
+            m_paintMax = qMax(m_paintMax, paintTimer.elapsed());
+            if (m_presentTimer.isValid()) m_presentMax = qMax(m_presentMax, m_presentTimer.elapsed());
+            if (!m_reportTimer.isValid()) m_reportTimer.start();
+            if (m_reportTimer.elapsed() >= 2000) {
+                LogBus::instance()->append(QStringLiteral("D_FRAME render paintMax=%1ms presentToPaintMax=%2ms")
+                    .arg(m_paintMax).arg(m_presentMax));
+                m_paintMax = m_presentMax = 0;
+                m_reportTimer.restart();
+            }
+        }
     }
 
 private:
@@ -309,6 +346,8 @@ private:
     GLuint m_textures[3]{};
     QOpenGLShaderProgram* m_shader = nullptr;
     QSize m_textureSize;
+    QElapsedTimer m_presentTimer, m_reportTimer;
+    qint64 m_paintMax = 0, m_presentMax = 0;
 };
 
 MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
@@ -341,20 +380,40 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
                 update();
             });
     setWindowButtonFlags(ElaAppBarType::RouteBackButtonHint
+                         | ElaAppBarType::RouteForwardButtonHint
                          | ElaAppBarType::MinimizeButtonHint
                          | ElaAppBarType::MaximizeButtonHint
                          | ElaAppBarType::CloseButtonHint);
     if (ElaAppBar* appBar = findChild<ElaAppBar*>())
     {
         appBar->setRouteBackButtonEnable(true);
+        appBar->setRouteForwardButtonEnable(true);
+        for (auto* button : appBar->findChildren<ElaToolButton*>()) {
+            if (button->property("ElaIconType").toString() != QString(QChar(static_cast<char32_t>(ElaIconType::ArrowRight)))) continue;
+            button->setObjectName(QStringLiteral("RotateScreenButton"));
+            button->setAccessibleName(QStringLiteral("旋转屏幕"));
+            button->setToolTip(QStringLiteral("旋转屏幕"));
+            button->setProperty("ElaIconType", QVariant());
+            button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            QFont font(QStringLiteral("Segoe Fluent Icons"));
+            if (QFontInfo(font).family().compare(font.family(), Qt::CaseInsensitive) != 0)
+                font.setFamily(QStringLiteral("Segoe MDL2 Assets"));
+            font.setPixelSize(16);
+            button->setFont(font);
+            button->setText(QString(QChar(0xe895)));
+        }
     }
     connect(this, &ElaWidget::routeBackButtonClicked,
             this, &MirrorWindow::backRequested);
+    connect(m_appBar, &ElaAppBar::routeForwardButtonClicked, this, &MirrorWindow::rotateRequested);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
     setAutoFillBackground(false);
     resize(640, 400);
     setMinimumSize(320, 200);
     setMouseTracking(true);
+    setTabletTracking(true);
+    setAttribute(Qt::WA_AcceptTouchEvents);
+    qApp->installEventFilter(this);
     setFocusPolicy(Qt::StrongFocus);
     m_contentHost = new QWidget(this);
     m_contentHost->setAttribute(Qt::WA_OpaquePaintEvent, true);
@@ -695,10 +754,44 @@ QVariant MirrorWindow::inputMethodQuery(Qt::InputMethodQuery query) const
     return ElaWidget::inputMethodQuery(query);
 }
 
+void MirrorWindow::adjustForFrameRotation(const QSize& next)
+{
+    if (next.isEmpty() || m_frameSize.isEmpty() || !isVisible() || isMinimized() || isMaximized() || isFullScreen()) return;
+    const auto orientation = [](const QSize& size) {
+        return (size.width() > size.height()) - (size.width() < size.height());
+    };
+    // Client-driven flex resizes already reflect the user's chosen window size.
+    if ((m_flexDisplay && m_streamClientResized)
+        || orientation(next) * orientation(m_frameSize) != -1) return;
+
+    const int chrome = height() - contentRect().height();
+    const int contentHeight = qMax(1, contentRect().height());
+    QSize content(qMax(1, qRound(double(contentHeight) * next.width() / next.height())), contentHeight);
+    const double minimumScale = qMax(double(minimumWidth()) / content.width(),
+        double(qMax(1, minimumHeight() - chrome)) / content.height());
+    if (minimumScale > 1.0)
+        content = QSize(qRound(content.width() * minimumScale), qRound(content.height() * minimumScale));
+    const QScreen* currentScreen = screen();
+    const QRect available = currentScreen ? currentScreen->availableGeometry() : QRect();
+    if (available.isValid()) {
+        const QSize limit(available.width(), qMax(1, available.height() - chrome));
+        if (content.width() > limit.width() || content.height() > limit.height())
+            content.scale(limit, Qt::KeepAspectRatio);
+    }
+    const QScopedValueRollback<bool> applying(m_adjustingFrameGeometry, true);
+    resize(QSize(content.width(), content.height() + chrome).expandedTo(minimumSize()));
+    if (available.isValid()) {
+        const QPoint bounded(qBound(available.left(), x(), qMax(available.left(), available.right() - width() + 1)),
+                             qBound(available.top(), y(), qMax(available.top(), available.bottom() - height() + 1)));
+        move(bounded);
+    }
+}
+
 void MirrorWindow::presentFrameYuv(const Scrcpy::VideoFrame& frame)
 {
     if (m_gpuView)
     {
+        adjustForFrameRotation(frame.size);
         m_gpuView->presentFrameYuv(frame);
         ++m_frames;
         if (!m_flexDisplay && m_frames == 1)
@@ -734,6 +827,7 @@ void MirrorWindow::presentFrame(const QImage& frame)
         return;
     }
 
+    adjustForFrameRotation(frame.size());
     m_image = frame;
     m_frameSize = frame.size();
     ++m_frames;
@@ -776,7 +870,7 @@ void MirrorWindow::moveEvent(QMoveEvent* event)
 void MirrorWindow::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    const bool resizingDisplay = m_flexDisplay && event->oldSize().isValid()
+    const bool resizingDisplay = !m_adjustingFrameGeometry && m_flexDisplay && event->oldSize().isValid()
         && event->oldSize() != event->size();
     if (resizingDisplay && !m_resizeMask)
     {
@@ -811,8 +905,196 @@ void MirrorWindow::resizeEvent(QResizeEvent* event)
     }
 }
 
+void MirrorWindow::releasePen()
+{
+    if (m_penDown) {
+        emit penInput(ScrcpyProtocol::kMotionActionUp, m_penTool, m_penPosition,
+                      frameSizeForInput(), 0, 0, 0, 0);
+        m_penDown = false;
+    }
+    if (m_penHover) {
+        emit penInput(ScrcpyProtocol::kMotionActionHoverExit, m_penTool, m_penPosition,
+                      frameSizeForInput(), 0, 0, 0, 0);
+        m_penHover = false;
+    }
+}
+
+void MirrorWindow::releaseTouches()
+{
+    releasePen();
+    releaseTouchContacts();
+    emit inputsReleased();
+}
+
+void MirrorWindow::releaseTouchContacts()
+{
+    QMap<int, QPoint> active;
+    active.swap(m_touches);
+    for (auto it = active.cbegin(); it != active.cend(); ++it)
+        emit touchInput(ScrcpyProtocol::kMotionActionUp, it.key(), 0, it.value(), frameSizeForInput());
+}
+
+bool MirrorWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == this && !qEnvironmentVariableIsEmpty("RS4A_INPUT_TRACE")) {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseMove: {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            traceInput(QStringLiteral("mouse type=%1 source=%2 buttons=%3 pos=%4,%5 activeTouches=%6 timestamp=%7")
+                .arg(event->type()).arg(mouse->source()).arg(int(mouse->buttons()))
+                .arg(mouse->position().x()).arg(mouse->position().y()).arg(m_touches.size()).arg(mouse->timestamp()));
+            break;
+        }
+        case QEvent::FocusOut:
+        case QEvent::WindowDeactivate:
+        case QEvent::TouchCancel:
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+            traceInput(QStringLiteral("event type=%1 activeTouches=%2").arg(event->type()).arg(m_touches.size()));
+            break;
+        default: break;
+        }
+    }
+    if (watched == qApp && event->type() == QEvent::TabletLeaveProximity)
+        releasePen();
+    return ElaWidget::eventFilter(watched, event);
+}
+
+void MirrorWindow::tabletEvent(QTabletEvent* event)
+{
+    traceInput(QStringLiteral("tablet rawType=%1 button=%2 buttons=%3 pressure=%4 timestamp=%5")
+        .arg(event->type()).arg(int(event->button())).arg(int(event->buttons()))
+        .arg(event->pressure()).arg(event->timestamp()));
+    const bool wasDown = m_penDown;
+    // Pressure is an axis value, not a contact transition. Some drivers report
+    // a default pressure while hovering after release.
+    const bool down = event->type() == QEvent::TabletPress
+        ? event->buttons().testFlag(Qt::LeftButton)
+        : event->type() == QEvent::TabletRelease
+            ? event->buttons().testFlag(Qt::LeftButton) : m_penDown;
+    const QSize size = frameSizeForInput();
+    QPoint position = mapFramePoint(event->position().toPoint(), wasDown);
+    if (size.isEmpty() || (!wasDown && position.x() < 0)) {
+        releasePen();
+        event->accept();
+        return;
+    }
+    position.setX(qBound(0, position.x(), size.width() - 1));
+    position.setY(qBound(0, position.y(), size.height() - 1));
+    const quint8 tool = event->pointerType() == QPointingDevice::PointerType::Eraser
+        ? ScrcpyProtocol::kToolEraser : ScrcpyProtocol::kToolStylus;
+    if (m_penTool != tool) releasePen();
+    if (down && !m_penDown) setFocus(Qt::OtherFocusReason);
+    m_penTool = tool;
+    m_penPosition = position;
+    if (down && m_penHover) {
+        emit penInput(ScrcpyProtocol::kMotionActionHoverExit, tool, position, size, 0, 0, 0, 0);
+        m_penHover = false;
+    }
+    const quint8 action = down ? (m_penDown ? ScrcpyProtocol::kMotionActionMove : ScrcpyProtocol::kMotionActionDown)
+        : m_penDown ? ScrcpyProtocol::kMotionActionUp
+        : m_penHover ? ScrcpyProtocol::kMotionActionHoverMove : ScrcpyProtocol::kMotionActionHoverEnter;
+    m_penDown = down;
+    m_penHover = !down && action != ScrcpyProtocol::kMotionActionUp;
+    const quint16 pressure = down ? qRound(qBound(0.0, event->pressure(), 1.0) * 65535) : 0;
+    const qint32 buttons = (event->buttons().testFlag(Qt::RightButton) ? 32 : 0)
+        | (event->buttons().testFlag(Qt::MiddleButton) ? 64 : 0);
+    traceInput(QStringLiteral("pen action=%1 tool=%2 pressure=%3 pos=%4,%5 buttons=%6")
+        .arg(action).arg(tool).arg(pressure).arg(position.x()).arg(position.y()).arg(buttons));
+    emit penInput(action, tool, position, size, pressure,
+                  qRound(qBound(-90.0, event->xTilt(), 90.0) * 100),
+                  qRound(qBound(-90.0, event->yTilt(), 90.0) * 100), buttons);
+    event->accept();
+}
+
+bool MirrorWindow::event(QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::TouchCancel:
+        releaseTouchContacts();
+        event->accept();
+        return true;
+    case QEvent::FocusOut:
+    case QEvent::WindowDeactivate:
+    case QEvent::Hide:
+    case QEvent::Close:
+        releaseTouches();
+        return ElaWidget::event(event);
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+        break;
+    default:
+        return ElaWidget::event(event);
+    }
+
+    const auto* touch = static_cast<QTouchEvent*>(event);
+    const QSize size = frameSizeForInput();
+    for (const auto& point : touch->points()) {
+        using State = QEventPoint::State;
+        const int id = point.id();
+        const bool press = point.state() == State::Pressed;
+        const bool release = point.state() == State::Released;
+        if (!press && !release && point.state() != State::Updated) continue;
+        if (press == m_touches.contains(id)) continue;
+
+        // 只允许从画面内按下。拖出黑边后继续跟踪到抬起，避免负坐标转为无符号数。
+        QPoint pos = mapFramePoint(point.position().toPoint(), !press);
+        if (press && (pos.x() < 0 || size.isEmpty())) continue;
+        if (press && m_touches.size() >= 10) {
+            qWarning() << "Too many touch points";
+            continue;
+        }
+        if (!size.isEmpty()) {
+            pos.setX(qBound(0, pos.x(), size.width() - 1));
+            pos.setY(qBound(0, pos.y(), size.height() - 1));
+        }
+        if (press && m_touches.isEmpty()) setFocus(Qt::OtherFocusReason);
+        if (release) m_touches.remove(id);
+        else m_touches.insert(id, pos);
+        const auto action = press ? ScrcpyProtocol::kMotionActionDown
+            : release ? ScrcpyProtocol::kMotionActionUp : ScrcpyProtocol::kMotionActionMove;
+        const quint16 pressure = release ? 0 : point.pressure() > 0
+            ? qRound(qMin(1.0, point.pressure()) * 65535) : 0xffff;
+        traceInput(QStringLiteral("touch action=%1 id=%2 pressure=%3 pos=%4,%5 size=%6x%7 count=%8")
+            .arg(action).arg(id).arg(pressure).arg(pos.x()).arg(pos.y())
+            .arg(size.width()).arg(size.height()).arg(m_touches.size()));
+        emit touchInput(action, id, pressure, pos, size);
+    }
+    if (event->type() == QEvent::TouchEnd) releaseTouchContacts();
+    if (event->type() == QEvent::TouchBegin && m_touches.isEmpty())
+        return ElaWidget::event(event);
+    event->accept(); // 阻止 Qt 将同一触点再次合成为鼠标点击。
+    return true;
+}
+
+bool MirrorWindow::suppressSynthesizedMouse(QMouseEvent* event)
+{
+    if (event->source() == Qt::MouseEventNotSynthesized) return false;
+    const bool nativeInput = !m_touches.isEmpty() || m_penDown || m_penHover;
+    bool suppress = nativeInput;
+    if (event->type() == QEvent::MouseButtonPress) {
+        if (nativeInput) m_suppressedMouseButtons |= event->button();
+        else m_suppressedMouseButtons &= ~event->button();
+    } else if (event->type() == QEvent::MouseButtonRelease) {
+        suppress |= m_suppressedMouseButtons.testFlag(event->button());
+        m_suppressedMouseButtons &= ~event->button();
+    } else {
+        suppress |= m_suppressedMouseButtons != Qt::NoButton;
+    }
+    if (suppress) {
+        traceInput(QStringLiteral("suppressed synthesized mouse type=%1").arg(event->type()));
+        event->accept();
+    }
+    return suppress;
+}
+
 void MirrorWindow::mousePressEvent(QMouseEvent* event)
 {
+    if (suppressSynthesizedMouse(event)) return;
     setFocus(Qt::OtherFocusReason);
     const QPoint framePoint = mapFramePoint(event->position().toPoint());
     if (framePoint.x() < 0)
@@ -844,6 +1126,7 @@ void MirrorWindow::mousePressEvent(QMouseEvent* event)
 
 void MirrorWindow::mouseMoveEvent(QMouseEvent* event)
 {
+    if (suppressSynthesizedMouse(event)) return;
     const QPoint framePoint = mapFramePoint(event->position().toPoint(),
                                             m_pressedMouseButtons != Qt::NoButton);
     if (framePoint.x() < 0 && m_pressedMouseButtons == Qt::NoButton)
@@ -862,6 +1145,7 @@ void MirrorWindow::mouseMoveEvent(QMouseEvent* event)
 
 void MirrorWindow::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (suppressSynthesizedMouse(event)) return;
     if (!(m_pressedMouseButtons & event->button())) return;
     const QPoint framePoint = mapFramePoint(event->position().toPoint(), true);
     m_pressedMouseButtons &= ~event->button();

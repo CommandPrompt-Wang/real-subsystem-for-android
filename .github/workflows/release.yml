@@ -274,14 +274,21 @@ jobs:
             'plugins\platforms\qwindows.dll',
             'scrcpy-server-v4.1',
             'sndcpy.apk',
-            'smb\rs4a-smb-server-arm64',
             'smb\rs4a-volume.jar'
           )
+          foreach ($arch in @('arm64', 'arm', 'x86', 'x86_64')) {
+            foreach ($component in @('rs4a-smb-server', 'rs4a-smb-loopback', 'rs4a-diskclient')) {
+              $required += "smb\$component-$arch"
+            }
+          }
           $missing = $required | Where-Object { -not (Test-Path (Join-Path $stage $_)) }
           if ($missing) {
             Get-ChildItem $stage | Select-Object Name
             throw "部署缺失：$($missing -join ', ')"
           }
+
+          cmake "-DPAYLOAD_DIR=$stage/smb" -P tests/android_payloads/check.cmake
+          if ($LASTEXITCODE -ne 0) { throw 'Android 载荷架构检查失败' }
 
           # 静态依赖自检：递归核对 stage 内每个 exe/dll 的导入表。无窗口环境也能发现问题
           # ——"链接的是 A 版、随包的是 B 版"就是这样被发现的（windeployqt 塞进来的

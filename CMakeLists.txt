@@ -46,6 +46,7 @@ qt_add_executable(rs4a
     ui/mirrorwindow.h ui/mirrorwindow.cpp
     ui/settingspage.h ui/settingspage.cpp
     mirror/mirrorsession.h mirror/mirrorsession.cpp
+    mirror/virtualdisplaycleanup.h
     scrcpy/videodecodeworker.h scrcpy/videodecodeworker.cpp
     scrcpy/yuvconvert.h scrcpy/yuvconvert.cpp
     ui/logpage.h ui/logpage.cpp ui/logpage.ui
@@ -58,6 +59,7 @@ qt_add_executable(rs4a
     app/pcsmbcredentials.h app/pcsmbcredentials.cpp
     app/linkedconnections.h app/linkedconnections.cpp
     app/pcdisksession.h app/pcdisksession.cpp
+    app/storageforwardcleanup.h
     app/filesystemmount.h app/filesystemmount.cpp
     ui/widgets/notify.h ui/widgets/notify.cpp
     ui/widgets/drawerrow.h ui/widgets/drawerrow.cpp
@@ -76,6 +78,7 @@ qt_add_executable(rs4a
     audio/audiorouter.h audio/audiorouter.cpp
     adb/devicecaps.h adb/devicecaps.cpp
     ui/widgets/elateachingtip.h ui/widgets/elateachingtip.cpp
+    adb/adbservice.h adb/adbservice.cpp
     adb/devicewatcher.h adb/devicewatcher.cpp
     ui/uistyle.h
     audio/sndcpysession.h audio/sndcpysession.cpp
@@ -369,6 +372,13 @@ endif()
 #  链接 ELA：附带把 ElaWidgetTools.dll 部署到 exe 旁
 # =============================================================================
 ela_widget_tools_link(rs4a)
+
+add_subdirectory(tests/input_router)
+add_subdirectory(tests/audio_mixer)
+add_subdirectory(tests/async_cleanup)
+add_subdirectory(tests/mirror_touch)
+add_subdirectory(tests/scrcpy_tunnel)
+add_subdirectory(tools/input-routing-demo)
 
 include(GNUInstallDirs)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SmbDeployment.cmake)

@@ -537,6 +537,13 @@ QString serializeSettings()
     out << QStringLiteral("  # 音频链路：auto = 按 Android 版本自动（11+ 用 scrcpy，10 用 sndcpy）");
     out << QStringLiteral("  #          sndcpy = 强制使用 sndcpy（设置页的“强制使用 sndcpy”开关）");
     out << QStringLiteral("  backend: ") + audioBackendText(AppConfig::audioBackend);
+    out << QStringLiteral("  # 调试：强制混合所有音频输出（不按应用 UID 过滤）");
+    out << QStringLiteral("  forceMix: ") + boolText(AppConfig::forceMixAudio);
+    out << QStringLiteral("  # 路由位掩码：1 = Android，2 = 本机，3 = 双端播放");
+    out << QStringLiteral("  syncSystemVolume: ") + boolText(AppConfig::syncSystemVolume);
+    out << QStringLiteral("  mainRoute: ") + QString::number(AppConfig::audioRoutes[0]);
+    out << QStringLiteral("  virtualRoute: ") + QString::number(AppConfig::audioRoutes[1]);
+    out << QStringLiteral("  headphoneRoute: ") + QString::number(AppConfig::audioRoutes[2]);
     out << QString();
     out << QStringLiteral("rendering:");
     out << QStringLiteral("  # true = GPU/OpenGL；false = CPU/QPainter（排查渲染问题用）");
@@ -561,10 +568,9 @@ QString serializeSettings()
     out << QStringLiteral("  # 把键盘输入标记为 UHID 硬件键盘，Android 不再弹软键盘");
     out << QStringLiteral("  preventSoftKeyboard: ") + boolText(AppConfig::preventSoftKeyboard);
     out << QStringLiteral("  forwardLocalIme: ") + boolText(AppConfig::forwardLocalIme);
-    out << QString();
-    out << QStringLiteral("audio:");
-    out << QStringLiteral("  # 调试：强制混合所有音频输出（不按应用 UID 过滤）");
-    out << QStringLiteral("  forceMix: ") + boolText(AppConfig::forceMixAudio);
+    out << QStringLiteral("  inputMouse: ") + QString::number(AppConfig::inputTargets[0]);
+    out << QStringLiteral("  inputPen: ") + QString::number(AppConfig::inputTargets[1]);
+    out << QStringLiteral("  inputTouch: ") + QString::number(AppConfig::inputTargets[2]);
     out << QString();
     out << QStringLiteral("debug:");
     out << QStringLiteral("  # 日志里显示帧合成性能（收包、解码、帧间隔）");
@@ -630,9 +636,12 @@ void applyDefaults()
     AppConfig::syncWindowCreation = true;
     AppConfig::preventSoftKeyboard = true;
     AppConfig::forwardLocalIme = true;
+    AppConfig::inputTargets = {0, 1, 2};
     AppConfig::framePerformanceLog = false;
     AppConfig::activityEventLog = false;
     AppConfig::forceMixAudio = false;
+    AppConfig::audioRoutes = {1, 2, 1};
+    AppConfig::syncSystemVolume = true;
     AppConfig::imeDebugLog = false;
     AppConfig::audioDebugLog = false;
     AppConfig::deviceDebugLog = false;
@@ -687,10 +696,22 @@ void applyValues(const QHash<QString, QString>& values)
     AppConfig::preventSoftKeyboard =
         boolValue(values, QStringLiteral("keyboard/preventSoftKeyboard"), true);
     AppConfig::forwardLocalIme = boolValue(values, QStringLiteral("keyboard/forwardLocalIme"), true);
+    for (int i = 0; i < 3; ++i) {
+        const QString key = QStringLiteral("keyboard/") + QStringList{"inputMouse", "inputPen", "inputTouch"}[i];
+        const int target = intValue(values, key, i);
+        AppConfig::inputTargets[i] = target >= -1 && target < 3 ? target : i;
+    }
     AppConfig::framePerformanceLog =
         boolValue(values, QStringLiteral("debug/framePerformanceLog"), false);
     AppConfig::activityEventLog =
         boolValue(values, QStringLiteral("debug/activityEventLog"), false);
+    const std::array<int, 3> audioDefaults{1, 2, 1};
+    for (int i = 0; i < 3; ++i) {
+        const auto key = QStringLiteral("audio/") + QStringList{"mainRoute", "virtualRoute", "headphoneRoute"}[i];
+        const int mask = intValue(values, key, audioDefaults[i]);
+        AppConfig::audioRoutes[i] = mask >= 0 && mask < 4 ? mask : audioDefaults[i];
+    }
+    AppConfig::syncSystemVolume = boolValue(values, QStringLiteral("audio/syncSystemVolume"), true);
     AppConfig::forceMixAudio =
         boolValue(values, QStringLiteral("audio/forceMix"), false);
     AppConfig::imeDebugLog =

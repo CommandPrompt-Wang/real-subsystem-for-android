@@ -412,7 +412,9 @@ private:
     bool m_pcDiskMounted{false};
     QString m_pcStorageAttemptedSerial;
     bool m_pcStorageClosing{false};
+    bool m_pcStorageStopping{false};
     bool m_pcStoragePushed{false};
+    QString m_pcStorageRelayPayload;
     /// 启动顺序闸门：主窗口跑到"电脑磁盘"这一步才打开（见 allowAutoStorage()）。
     bool m_autoStorageAllowed{false};
     ElaToggleSwitch* m_swFilesystemEnabled{nullptr};

@@ -28,6 +28,7 @@ void VideoDecodeWorker::configure(quint32 codecId, const QSize& videoSize,
         m_latestFrameValid = false;
     }
     m_awaitingCodecConfig = awaitingCodecConfig;
+    const bool backendChanged = m_gpuRendering != gpuRendering;
     m_gpuRendering = gpuRendering;
 
     if (!m_decoder)
@@ -44,8 +45,9 @@ void VideoDecodeWorker::configure(quint32 codecId, const QSize& videoSize,
     info.codecId = codecId;
     info.videoSize = videoSize;
     info.clientResized = clientResized;
+    info.preferHardware = gpuRendering;
 
-    if (!m_decoderOpened || m_openedCodecId != codecId)
+    if (!m_decoderOpened || m_openedCodecId != codecId || backendChanged)
     {
         if (!m_decoder->open(info))
         {
@@ -56,6 +58,7 @@ void VideoDecodeWorker::configure(quint32 codecId, const QSize& videoSize,
         m_openedCodecId = codecId;
         m_merger.reset();
         m_sessionSize = videoSize;
+        m_reportedBackend.clear();
         emit decoderReady(QString::fromLatin1(videoDecoderName()), videoSize);
     }
     else if (m_sessionSize != videoSize)
@@ -63,6 +66,22 @@ void VideoDecodeWorker::configure(quint32 codecId, const QSize& videoSize,
         m_sessionSize = videoSize;
         m_decoder->updateSession(videoSize, clientResized);
         emit frameSizeChanged(videoSize);
+    }
+}
+
+void VideoDecodeWorker::submitTimed(quint64 pts, bool hasPts, bool keyFrame, const QByteArray& data, qint64 queuedAt)
+{
+    QElapsedTimer timer;
+    timer.start();
+    m_queueMax = qMax(m_queueMax, timer.msecsSinceReference() - queuedAt);
+    submit(pts, hasPts, keyFrame, data);
+    m_decodeMax = qMax(m_decodeMax, timer.elapsed());
+    ++m_profilePackets;
+    if (!m_profileTimer.isValid()) m_profileTimer.start();
+    if (m_profileTimer.elapsed() >= 2000) {
+        emit pipelineTiming(m_profilePackets, m_queueMax, m_decodeMax);
+        m_profilePackets = m_queueMax = m_decodeMax = 0;
+        m_profileTimer.restart();
     }
 }
 
@@ -132,6 +151,12 @@ void VideoDecodeWorker::submit(quint64 pts, bool hasPts, bool keyFrame,
         if (!frame.isValid())
         {
             break;
+        }
+
+        const auto backend = m_decoder->backendName();
+        if (backend != m_reportedBackend) {
+            m_reportedBackend = backend;
+            emit decoderReady(backend, frame.size);
         }
 
         {

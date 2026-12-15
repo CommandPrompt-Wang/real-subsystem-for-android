@@ -431,14 +431,19 @@ MirrorPage::MirrorPage(QWidget* parent)
     // 真正决定打给哪台的是 appAdbSerial()/startAppScan() 里的目标规则；
     // 这里补的是"目标变了要主动作废，而不是等用户去点刷新"。
     connect(bus, &SessionBus::selectedSerialChanged, this, [this](const QString& serial) {
-        const ScrcpyConnection* conn = SessionBus::instance()->connection();
-        if (conn && conn->isActive() && conn->serial() != serial)
-        {
-            // 正在投屏另一台：以会话为准，不劫持列表 —— 否则会出现
-            // "列表是 B、屏幕控制是 A"的怪状态。会话结束后会自动跟随选择。
-            log(QStringLiteral("当前正在投屏 %1，忽略设备切换到 %2")
-                    .arg(conn->serial(), serial.isEmpty() ? QStringLiteral("(无)") : serial));
-            return;
+        auto* conn = SessionBus::instance()->connection();
+        const bool replaceConnection = conn && conn->isActive() && conn->serial() != serial;
+        if (replaceConnection || (!m_appSerial.isEmpty() && m_appSerial != serial)) {
+            m_launchAfterConnect = false;
+            m_pendingAppAction = PendingAppAction::None;
+            m_pendingAppActionApp = {};
+            m_pendingAppActionShortcut = {};
+            log(QStringLiteral("切换设备：关闭旧设备投屏会话，应用列表改为 %1")
+                .arg(serial.isEmpty() ? QStringLiteral("(无)") : serial));
+            if (m_session) m_session->stop();
+            const QList<AppDisplay> displays = m_appDisplays;
+            for (const auto& display : displays) display.session->stop();
+            if (replaceConnection) conn->stop();
         }
         retargetDevice(serial);
     });
@@ -1432,6 +1437,9 @@ void MirrorPage::retargetDevice(const QString& serial)
     {
         m_iconLoader->cancel();
     }
+
+    for (auto* command : {m_appDevices, m_appPush, m_appList, m_appActivities, m_appShortcuts})
+        if (command) command->cancel();
 
     m_appSerial = serial;
     m_apps.clear();
@@ -2455,7 +2463,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     params.flexDisplay = true;
     // 应用窗口不自己采音频：设备音频由常驻连接统一采集（它带 audio=true，采集由
     // AUDIO_ENABLE/DISABLE 门控），多开一路只会重复抓、还可能重复静音。
-    params.audio = false;
+    params.audio = conn->hasNativeAudio();
     // 虚拟屏的输入法：系统默认把 IME 放到主屏（fallback），这块屏上点输入框看不到
     // 键盘。传 local 让 IME 出现在这块虚拟屏上（服务端会在退出时还原策略）。
     params.displayImePolicy = QStringLiteral("local");

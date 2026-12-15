@@ -1,4 +1,5 @@
 #include "pcdisksession.h"
+#include "adb/androidabi.h"
 #include "processcleanup.h"
 
 #include <QCoreApplication>
@@ -64,11 +65,10 @@ void PcDiskSession::run()
 {
     const bool maintenance = action != Action::Mount;
     const QString payload = QCoreApplication::applicationDirPath() + "/smb/";
-    const QString client = "rs4a-diskclient-arm64";
+    QString client;
     const QString jar = "rs4a-volume.jar";
-    const QString clientHash = digest(payload + client);
     const QString jarHash = digest(payload + jar);
-    if (clientHash.isEmpty() || jarHash.isEmpty()) {
+    if (jarHash.isEmpty()) {
         m_failure = QStringLiteral("缺少 Android 模拟磁盘组件。");
         return;
     }
@@ -82,6 +82,7 @@ void PcDiskSession::run()
     QProcess host, device;
     bool staged = false;
     bool forwarded = false;
+    QString adbOutput;
     auto adb = [&](const QStringList& args, bool cleanup = false) {
         QProcess proc;
         proc.start(m_adb, prefix + args);
@@ -95,6 +96,7 @@ void PcDiskSession::run()
                 return false;
             }
         }
+        adbOutput = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
         const bool ok = proc.error() != QProcess::FailedToStart && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
         if (!ok && !cleanup && !isInterruptionRequested()) m_failure = diagnostic(proc);
         return ok;
@@ -113,6 +115,14 @@ void PcDiskSession::run()
         if (forwarded) adb({"reverse", "--remove", socket}, true);
         if (staged) adb({"shell", "rm -f " + stage + "/" + jar + " " + stage + "/" + client + "; rmdir " + stage}, true);
     });
+
+    if (!adb({"shell", "getprop ro.product.cpu.abi"})) return;
+    client = AndroidAbi::payloadName(QStringLiteral("rs4a-diskclient"), adbOutput);
+    const QString clientHash = client.isEmpty() ? QString() : digest(payload + client);
+    if (clientHash.isEmpty()) {
+        m_failure = QStringLiteral("缺少适用于设备架构 %1 的模拟磁盘组件。").arg(adbOutput);
+        return;
+    }
 
     QElapsedTimer timer;
     if (!maintenance) {

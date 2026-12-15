@@ -1,11 +1,14 @@
 #include "scrcpyconnection.h"
+#include <QJsonArray>
+#include <QJsonDocument>
 #include "bandwidth.h"
+#include "adbservice.h"
+#include "utils.h"
 #include "processcleanup.h"
 #include "sessionbus.h"
 
 #include "audiostreamparser.h"
 #include <QCoreApplication>
-#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -22,6 +25,7 @@
 #include "appconfig.h"
 
 #include <QClipboard>
+#include <QEventLoop>
 #include <QGuiApplication>
 #include "execexception.h"
 #include "scrcpyprotocol.h"
@@ -47,7 +51,61 @@ QString adbMessage(const QByteArray& err, const QByteArray& out)
     return o.isEmpty() ? QStringLiteral("adb 无输出") : o;
 }
 
+using TunnelDone = std::function<void(const QString& error, const QString& output)>;
+
+int pendingTunnelRequests = 0;
+QEventLoop* tunnelShutdownLoop = nullptr;
+
+void requestTunnel(const QString& serial, bool forward, bool remove,
+                   const QString& local, const QString& remote, TunnelDone callback)
+{
+    ++pendingTunnelRequests;
+    const auto done = [callback = std::move(callback)](const QString& error, const QString& output) {
+        callback(error, output);
+        if (--pendingTunnelRequests == 0 && tunnelShutdownLoop) tunnelShutdownLoop->quit();
+    };
+    const QString action = remove ? QStringLiteral("killforward:") + local
+                                  : QStringLiteral("forward:norebind:") + local + ';' + remote;
+    const auto cli = [serial, forward, remove, local, remote, done] {
+        auto* command = new AdbCommand(QCoreApplication::instance());
+        QObject::connect(command, &AdbCommand::finished, command,
+                         [command, done](bool ok, const QString& output, const QString& error) {
+            command->deleteLater();
+            done(ok ? QString() : (error.isEmpty() ? QStringLiteral("ADB 命令失败") : error), output);
+        });
+        QStringList args{"-s", serial, forward ? "forward" : "reverse"};
+        args << (remove ? "--remove" : "--no-rebind") << local;
+        if (!remove) args << remote;
+        command->start(args, 3000);
+    };
+    if (!AdbService::localServerPort()) {
+        cli();
+        return;
+    }
+    const auto reply = forward && !remove ? AdbService::Reply::Payload : AdbService::Reply::Status;
+    const auto output = std::make_shared<QString>();
+    const QStringList requests = forward
+        ? QStringList{QStringLiteral("host-serial:") + serial + ':' + action}
+        : QStringList{QStringLiteral("host:transport:") + serial, QStringLiteral("reverse:") + action};
+    new AdbService(requests, reply,
+        [output](QByteArray data) { *output = QString::fromUtf8(data); },
+        [done, cli, output](QString error, bool connected) {
+            if (!connected) cli();
+            else done(error, *output);
+        }, QCoreApplication::instance());
+}
+
 } // namespace
+
+void ScrcpyConnection::waitForTunnelCleanup()
+{
+    if (!pendingTunnelRequests) return;
+    QEventLoop loop;
+    tunnelShutdownLoop = &loop;
+    QTimer::singleShot(6500, &loop, &QEventLoop::quit);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    tunnelShutdownLoop = nullptr;
+}
 
 ScrcpyConnection::ScrcpyConnection(QObject* parent)
     : QObject(parent)
@@ -157,15 +215,6 @@ ScrcpyConnection::ScrcpyConnection(QObject* parent)
 ScrcpyConnection::~ScrcpyConnection()
 {
     stop();
-    const QDeadlineTimer deadline(3000);
-    for (QProcess* proc : std::as_const(m_reverseCleanupProcs))
-    {
-        proc->disconnect(this);
-        if (proc->state() != QProcess::NotRunning)
-        {
-            ProcessCleanup::waitOrStop(*proc, int(deadline.remainingTime()));
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -197,7 +246,8 @@ void ScrcpyConnection::start(const QString& serial, const Scrcpy::ServerParams& 
     // scid 必须是 31 位非负整数（Options.java:345-351）。它同时充当设备端 abstract
     // socket 名的后缀和服务端的 scid= 参数。
     m_scid = QRandomGenerator::global()->bounded(quint32(1), quint32(0x7FFFFFFF));
-    m_reverseCreated = false;
+    m_tunnelCreated = false;
+    m_forward = false;
     m_port = 0;
     // 新会话还没有虚拟屏；上一轮的 id 绝不能留到下一条会话上 ——
     // 拿旧 id 去 `am start --display` 会打到别的屏（甚至已经不存在的屏）。
@@ -216,7 +266,7 @@ void ScrcpyConnection::start(const QString& serial, const Scrcpy::ServerParams& 
 void ScrcpyConnection::stop()
 {
     if (m_state == State::Idle && !m_socket && !m_controlSocket && !m_audioSocket && !m_serverProc
-        && !m_server && !m_reverseCreated && m_adbProcs.isEmpty())
+        && !m_server && !m_tunnelCreated && m_adbProcs.isEmpty())
     {
         return;
     }
@@ -232,6 +282,15 @@ bool ScrcpyConnection::isActive() const
 bool ScrcpyConnection::hasControlChannel() const
 {
     return m_controlSocket && m_controlSocket->state() == QAbstractSocket::ConnectedState;
+}
+
+bool ScrcpyConnection::rotateDevice()
+{
+    if (!hasControlChannel() || (!m_params.newDisplay.isEmpty() && m_virtualDisplayId < 0)) return false;
+    const auto message = ScrcpyProtocol::rotateDeviceMessage();
+    if (m_controlSocket->write(message) != message.size()) return false;
+    m_controlSocket->flush();
+    return true;
 }
 
 bool ScrcpyConnection::setDisplayPower(bool on)
@@ -482,6 +541,25 @@ bool ScrcpyConnection::setAudioTarget(const QString& package)
     return true;
 }
 
+bool ScrcpyConnection::configureAudio(const QString& package, const QStringList& excluded, bool keepLocal, bool enabled)
+{
+    if (!hasControlChannel()) return false;
+    const auto data = QJsonDocument(QJsonObject{{"include", package}, {"exclude", QJsonArray::fromStringList(excluded)},
+                                               {"keep", keepLocal}, {"enabled", enabled}}).toJson(QJsonDocument::Compact);
+    QByteArray packet(5, '\0');
+    packet[0] = char(33);
+    const quint32 length = data.size();
+    for (int i = 0; i < 4; ++i) packet[1 + i] = char(length >> (24 - i * 8));
+    packet.append(data);
+    const bool ok = m_controlSocket->write(packet) == packet.size();
+    m_controlSocket->flush();
+    return ok;
+}
+void ScrcpyConnection::requestAudioStatus()
+{
+    if (hasControlChannel()) { m_controlSocket->write(QByteArray(1, char(34))); m_controlSocket->flush(); }
+}
+
 void ScrcpyConnection::syncDebugFlags()
 {
     if (!hasControlChannel())
@@ -546,10 +624,21 @@ bool ScrcpyConnection::injectText(const QString& text)
     return true;
 }
 
-bool ScrcpyConnection::injectMouse(quint8 action, quint64 pointerId,
+bool ScrcpyConnection::injectPen(quint8 action, quint8 tool, QPoint position, QSize size,
+                                 quint16 pressure, qint16 xTilt, qint16 yTilt, qint32 buttons)
+{
+    if (!hasControlChannel() || size.isEmpty()) return false;
+    const auto message = ScrcpyProtocol::injectPenMessage(action, tool, position.x(), position.y(),
+        size.width(), size.height(), pressure, xTilt, yTilt, buttons);
+    if (m_controlSocket->write(message) != message.size()) return false;
+    m_controlSocket->flush();
+    return true;
+}
+
+bool ScrcpyConnection::injectTouch(quint8 action, quint64 pointerId,
                                    quint32 x, quint32 y,
                                    quint16 screenWidth, quint16 screenHeight,
-                                   bool down, qint32 actionButton, qint32 buttons)
+                                   quint16 pressure, qint32 actionButton, qint32 buttons)
 {
     if (!hasControlChannel())
     {
@@ -557,7 +646,7 @@ bool ScrcpyConnection::injectMouse(quint8 action, quint64 pointerId,
     }
     const QByteArray msg = ScrcpyProtocol::injectTouchMessage(
         action, pointerId, x, y, screenWidth, screenHeight,
-        down, actionButton, buttons);
+        pressure, actionButton, buttons);
     if (m_controlSocket->write(msg) != msg.size())
     {
         return false;
@@ -648,25 +737,6 @@ QString ScrcpyConnection::scidText() const
     return QString::number(m_scid, 16).rightJustified(8, QLatin1Char('0'));
 }
 
-QStringList ScrcpyConnection::reverseAddArgs(quint16 port) const
-{
-    // 参数顺序是 <remote> <local>，别弄反：设备侧的 abstract socket 才是 remote。
-    return {QStringLiteral("-s"),
-            m_serial,
-            QStringLiteral("reverse"),
-            QStringLiteral("localabstract:%1").arg(socketName()),
-            QStringLiteral("tcp:%1").arg(port)};
-}
-
-QStringList ScrcpyConnection::reverseRemoveArgs() const
-{
-    return {QStringLiteral("-s"),
-            m_serial,
-            QStringLiteral("reverse"),
-            QStringLiteral("--remove"),
-            QStringLiteral("localabstract:%1").arg(socketName())};
-}
-
 QString ScrcpyConnection::serverJarPath()
 {
     const QString deployed =
@@ -709,22 +779,22 @@ void ScrcpyConnection::fail(const QString& reason)
     teardown(detail);
 }
 
-void ScrcpyConnection::runAdb(const QStringList& args, AdbCallback done, bool reverseCleanup)
+void ScrcpyConnection::runAdb(const QStringList& args, AdbCallback done)
 {
     auto* proc = new QProcess(this);
-    (reverseCleanup ? m_reverseCleanupProcs : m_adbProcs).append(proc);
+    m_adbProcs.append(proc);
     proc->setProgram(AppConfig::adbPath);
     proc->setArguments(args);
 
     // FailedToStart 与 finished 有可能都触发，用共享标志保证 done 只走一次。
     auto fired = std::make_shared<bool>(false);
-    auto fire = [this, proc, fired, done, reverseCleanup](bool ok, const QByteArray& out, const QByteArray& err) {
+    auto fire = [this, proc, fired, done](bool ok, const QByteArray& out, const QByteArray& err) {
         if (*fired)
         {
             return;
         }
         *fired = true;
-        (reverseCleanup ? m_reverseCleanupProcs : m_adbProcs).removeAll(proc);
+        m_adbProcs.removeAll(proc);
         proc->deleteLater();
         done(ok, out, err);
     };
@@ -745,12 +815,6 @@ void ScrcpyConnection::runAdb(const QStringList& args, AdbCallback done, bool re
                 fire(status == QProcess::NormalExit && code == 0, out, err);
             });
 
-    if (reverseCleanup)
-    {
-        QTimer::singleShot(3000, proc, [proc]() {
-            ProcessCleanup::stop(*proc);
-        });
-    }
     proc->start();
 }
 
@@ -786,114 +850,93 @@ void ScrcpyConnection::stepPush(quint64 gen)
                }
                emit logMessage(QStringLiteral("server 已在设备上就位"));
                setState(State::Tunneling);
-               stepTunnel(gen, kPortFirst);
+               stepTunnel(gen);
            });
 }
 
 // ---------------------------------------------------------------------------
-//  第 2 步：选端口 → adb reverse → 本地 listen
+//  第 2 步：保留回环端口后尝试 reverse，失败时使用 forward。
 // ---------------------------------------------------------------------------
 
-void ScrcpyConnection::stepTunnel(quint64 gen, int port)
+void ScrcpyConnection::stepTunnel(quint64 gen)
 {
-    if (!alive(gen))
-    {
+    if (!alive(gen)) return;
+    if (!listenOnPort(0)) {
+        stepForward(gen, m_server->errorString());
         return;
     }
-    if (port > kPortLast)
-    {
-        fail(QStringLiteral("端口 %1-%2 全部尝试失败").arg(kPortFirst).arg(kPortLast));
-        return;
+    m_port = m_server->serverPort();
+    const auto serial = m_serial;
+    const auto endpoint = QStringLiteral("localabstract:") + socketName();
+    requestTunnel(serial, false, false, endpoint, QStringLiteral("tcp:%1").arg(m_port),
+                  [self = QPointer<ScrcpyConnection>(this), gen, serial, endpoint](const QString& error, const QString&) {
+        if (!self || !self->alive(gen)) {
+            if (error.isEmpty()) requestTunnel(serial, false, true, endpoint, {}, [](const QString&, const QString&) {});
+            return;
+        }
+        if (!error.isEmpty()) {
+            self->stepForward(gen, error);
+            return;
+        }
+        self->m_tunnelCreated = true;
+        emit self->logMessage(QStringLiteral("ADB reverse 隧道就绪（本机端口 %1）").arg(self->m_port));
+        self->setState(State::Launching);
+        self->stepLaunch(gen);
+    });
+}
+
+void ScrcpyConnection::stepForward(quint64 gen, const QString& reverseError)
+{
+    if (m_server) {
+        m_server->close();
+        m_server->deleteLater();
+        m_server = nullptr;
     }
-
-    runAdb(reverseAddArgs(quint16(port)),
-           [this, gen, port](bool ok, const QByteArray& out, const QByteArray& err) {
-               if (!alive(gen))
-               {
-                   return;
-               }
-               if (!ok)
-               {
-                   emit logMessage(QStringLiteral("端口 %1：adb reverse 失败，试下一个（%2）")
-                                       .arg(port)
-                                       .arg(adbMessage(err, out)));
-                   stepTunnel(gen, port + 1);
-                   return;
-               }
-
-               m_reverseCreated = true;
-
-               // reverse 建好之后才轮到我们自己 listen —— 顺序不能换
-               // （adb_tunnel.c:16-74：listen 必须早于服务端启动，否则有启动竞态）。
-               if (!listenOnPort(quint16(port)))
-               {
-                   emit logMessage(QStringLiteral("端口 %1：本地监听失败（被占用），回滚 reverse")
-                                       .arg(port));
-                   removeReverse([this, gen, port] {
-                       if (alive(gen))
-                       {
-                           stepTunnel(gen, port + 1);
-                       }
-                   });
-                   return;
-               }
-
-               m_port = quint16(port);
-               emit logMessage(QStringLiteral("隧道就绪：设备端 %1 ←→ 本机 127.0.0.1:%2")
-                                   .arg(socketName())
-                                   .arg(port));
-               setState(State::Launching);
-               stepLaunch(gen);
-           });
+    emit logMessage(QStringLiteral("ADB reverse 失败，尝试 forward：%1").arg(reverseError));
+    const auto serial = m_serial;
+    requestTunnel(serial, true, false, QStringLiteral("tcp:0"), QStringLiteral("localabstract:") + socketName(),
+                  [self = QPointer<ScrcpyConnection>(this), gen, serial](const QString& error, const QString& output) {
+        const quint16 port = error.isEmpty() ? output.trimmed().toUShort() : 0;
+        if (!self || !self->alive(gen)) {
+            if (port) requestTunnel(serial, true, true, QStringLiteral("tcp:%1").arg(port), {}, [](const QString&, const QString&) {});
+            return;
+        }
+        if (!port) {
+            self->fail(QStringLiteral("ADB forward 建立失败：%1").arg(error.isEmpty() ? QStringLiteral("未返回有效端口") : error));
+            return;
+        }
+        self->m_forward = true;
+        self->m_tunnelCreated = true;
+        self->m_port = port;
+        emit self->logMessage(QStringLiteral("ADB forward 隧道就绪（本机端口 %1）").arg(port));
+        self->setState(State::Launching);
+        self->stepLaunch(gen);
+        self->connectForwardSocket(gen);
+        QTimer::singleShot(10000, self, [self, gen] {
+            if (self && self->alive(gen) && !self->m_controlSocket)
+                self->fail(QStringLiteral("等待 forward 投屏通道超时"));
+        });
+    });
 }
 
 bool ScrcpyConnection::listenOnPort(quint16 port)
 {
-    if (!m_server)
-    {
-        m_server = new QTcpServer(this);
-        connect(m_server, &QTcpServer::newConnection, this, &ScrcpyConnection::onNewConnection);
-    }
-    // 只听回环：隧道另一端是 adb server，只可能从本机连过来。
-    // scrcpy 用 backlog=1（adb_tunnel.c:12）；Qt 的 listen() 不接受该参数，用默认值即可 ——
-    // 我们只 accept 一个连接，没有 backlog 压力。
-    return m_server->listen(QHostAddress::LocalHost, port);
+    auto* server = new QTcpServer(this);
+    m_server = server;
+    connect(server, &QTcpServer::newConnection, this, &ScrcpyConnection::onNewConnection);
+    return server->listen(QHostAddress::LocalHost, port);
 }
 
-void ScrcpyConnection::removeReverse(const std::function<void()>& then)
+void ScrcpyConnection::removeTunnel()
 {
-    if (!m_reverseCreated)
-    {
-        if (then)
-        {
-            then();
-        }
-        return;
-    }
-    m_reverseCreated = false;
-
-    if (m_serial.isEmpty())
-    {
-        if (then)
-        {
-            then();
-        }
-        return;
-    }
-
-    runAdb(reverseRemoveArgs(),
-           [this, then](bool ok, const QByteArray& out, const QByteArray& err) {
-               if (!ok)
-               {
-                   // reverse 映射清理失败不视为致命错误：依赖 scid 随机化避免踩到残留映射。
-                   emit logMessage(QStringLiteral("回收 reverse 映射失败：%1")
-                                       .arg(adbMessage(err, out)));
-               }
-               if (then)
-               {
-                   then();
-               }
-           }, true);
+    if (!m_tunnelCreated) return;
+    m_tunnelCreated = false;
+    const QString endpoint = m_forward ? QStringLiteral("tcp:%1").arg(m_port)
+                                       : QStringLiteral("localabstract:") + socketName();
+    requestTunnel(m_serial, m_forward, true, endpoint, {},
+                  [self = QPointer<ScrcpyConnection>(this)](const QString& error, const QString&) {
+        if (self && !error.isEmpty()) emit self->logMessage(QStringLiteral("回收 ADB 隧道失败：%1").arg(error));
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -926,6 +969,8 @@ void ScrcpyConnection::stepLaunch(quint64 gen)
          << QString::fromLatin1(kServerMainClass) << QString::fromLatin1(kServerVersion)
          << QStringLiteral("scid=%1").arg(scidText()) << QStringLiteral("log_level=info");
 
+    if (m_forward) args << QStringLiteral("tunnel_forward=true");
+
     // 音频：只在桌面投屏那条连接上开（见 ServerParams::audio）。
     args << (m_params.audio ? QStringLiteral("audio=true") : QStringLiteral("audio=false"));
     if (m_params.imeBridge)
@@ -936,6 +981,8 @@ void ScrcpyConnection::stepLaunch(quint64 gen)
     {
         args << QStringLiteral("audio_source=%1").arg(m_params.audioSource);
     }
+    if (m_params.audio && m_params.audioSource == "playback")
+        args << QStringLiteral("audio_dup=%1").arg(m_params.audioDup ? "true" : "false");
     if (AppConfig::imeDebugLog)
     {
         args << QStringLiteral("d_ime=true");
@@ -1086,6 +1133,52 @@ void ScrcpyConnection::onNewConnection()
     }
 }
 
+void ScrcpyConnection::connectForwardSocket(quint64 gen)
+{
+    if (!alive(gen)) return;
+    auto* socket = new QTcpSocket(this);
+    m_forwardSocket = socket;
+    const bool first = !m_socket;
+
+    const auto retry = [this, socket, gen] {
+        if (m_forwardSocket != socket || !alive(gen)) return;
+        m_forwardSocket = nullptr;
+        socket->disconnect(this);
+        socket->abort();
+        socket->deleteLater();
+        QTimer::singleShot(120, this, [this, gen] { connectForwardSocket(gen); });
+    };
+    const auto adopt = [this, socket, gen, first] {
+        if (m_forwardSocket != socket || !alive(gen)) return;
+        socket->disconnect(this);
+        m_forwardSocket = nullptr;
+        socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
+        if (first) {
+            m_parser->setExpectDummyByte(true);
+            adoptVideoSocket(socket);
+        } else if (m_params.audio && !m_audioSocket) {
+            adoptAudioSocket(socket);
+        } else {
+            adoptControlSocket(socket);
+            return;
+        }
+        connectForwardSocket(gen);
+    };
+    connect(socket, &QTcpSocket::errorOccurred, this, retry);
+    connect(socket, &QTcpSocket::disconnected, this, retry);
+    if (first) {
+        connect(socket, &QTcpSocket::readyRead, this, [socket, adopt, retry] {
+            if (socket->peek(1) == QByteArray(1, '\0')) adopt();
+            else retry();
+        });
+        // ADB can accept the local TCP connection before the device socket is ready.
+        QTimer::singleShot(1000, socket, retry);
+    } else {
+        connect(socket, &QTcpSocket::connected, this, adopt);
+    }
+    socket->connectToHost(QHostAddress::LocalHost, m_port);
+}
+
 void ScrcpyConnection::adoptVideoSocket(QTcpSocket* socket)
 {
     m_socket = socket;
@@ -1193,6 +1286,17 @@ void ScrcpyConnection::parseControlMessages()
             return;
         }
         const quint8 type = quint8(m_controlReceiveBuffer.at(0));
+        if (type == 6) {
+            if (m_controlReceiveBuffer.size() < 5) return;
+            quint32 length = 0;
+            for (int i = 1; i < 5; ++i) length = (length << 8) | quint8(m_controlReceiveBuffer[i]);
+            if (length > 65536) { fail(QStringLiteral("音频状态消息过大")); return; }
+            if (m_controlReceiveBuffer.size() < 5 + length) return;
+            const auto status = QJsonDocument::fromJson(m_controlReceiveBuffer.mid(5, length)).object();
+            m_controlReceiveBuffer.remove(0, 5 + length);
+            emit audioStatusChanged(status);
+            continue;
+        }
         if (type == 0)
         {
             if (m_controlReceiveBuffer.size() < 5)
@@ -1338,6 +1442,14 @@ void ScrcpyConnection::parseControlMessages()
     }
 }
 
+QString ScrcpyConnection::profileContext() const
+{
+    return QStringLiteral("[device=%1 session=%2 display=%3 tunnel=%4] ")
+        .arg(m_serial, scidText())
+        .arg(m_params.newDisplay.isEmpty() ? 0 : m_virtualDisplayId)
+        .arg(m_forward ? QStringLiteral("forward") : QStringLiteral("reverse"));
+}
+
 void ScrcpyConnection::onSocketReadyRead()
 {
     for (;;)
@@ -1357,6 +1469,7 @@ void ScrcpyConnection::onSocketReadyRead()
         if (m_socketTimer.isValid())
         {
             const qint64 gap = m_socketTimer.restart();
+            if (AppConfig::framePerformanceLog) m_ioGapMax = qMax(m_ioGapMax, gap);
             if (gap >= 50)
             {
                 emit socketGapMs(gap);
@@ -1367,7 +1480,22 @@ void ScrcpyConnection::onSocketReadyRead()
             m_socketTimer.start();
         }
         m_bytesReceived += chunk.size();
+        QElapsedTimer parseTimer;
+        if (AppConfig::framePerformanceLog) parseTimer.start();
         m_parser->feed(chunk);
+        if (AppConfig::framePerformanceLog) {
+            ++m_ioReads;
+            m_ioBytes += chunk.size();
+            m_ioChunkMax = qMax(m_ioChunkMax, qint64(chunk.size()));
+            m_ioParseMax = qMax(m_ioParseMax, parseTimer.elapsed());
+            if (!m_ioProfileTimer.isValid()) m_ioProfileTimer.start();
+            if (m_ioProfileTimer.elapsed() >= 2000) {
+                emit logMessage(profileContext() + QStringLiteral("D_FRAME receive reads=%1 bytes=%2 chunkMax=%3B gapMax=%4ms parseDispatchMax=%5ms")
+                    .arg(m_ioReads).arg(m_ioBytes).arg(m_ioChunkMax).arg(m_ioGapMax).arg(m_ioParseMax));
+                m_ioReads = m_ioBytes = m_ioChunkMax = m_ioGapMax = m_ioParseMax = 0;
+                m_ioProfileTimer.restart();
+            }
+        }
     }
 }
 
@@ -1456,7 +1584,7 @@ void ScrcpyConnection::onServerOutput()
 void ScrcpyConnection::teardown(const QString& reason)
 {
     const bool hadSession = (m_state != State::Idle) || m_socket || m_controlSocket
-                            || m_serverProc || m_server || m_reverseCreated || !m_adbProcs.isEmpty();
+                            || m_serverProc || m_server || m_tunnelCreated || !m_adbProcs.isEmpty();
     if (!hadSession)
     {
         return;
@@ -1466,6 +1594,12 @@ void ScrcpyConnection::teardown(const QString& reason)
     const bool hadControl = hasControlChannel();
 
     // 1) socket
+    if (m_forwardSocket) {
+        m_forwardSocket->disconnect(this);
+        m_forwardSocket->abort();
+        m_forwardSocket->deleteLater();
+        m_forwardSocket = nullptr;
+    }
     if (m_socket)
     {
         m_socket->disconnect(this);
@@ -1546,8 +1680,8 @@ void ScrcpyConnection::teardown(const QString& reason)
     }
     m_adbProcs.clear();
 
-    // 5) reverse 映射：异步回滚，失败也不阻塞收尾
-    removeReverse(nullptr);
+    // 5) 回收本会话的隧道映射。
+    removeTunnel();
 
     m_parser->reset();
     m_deviceName.clear();
@@ -1556,6 +1690,9 @@ void ScrcpyConnection::teardown(const QString& reason)
     m_clientResized = false;
     m_frameCount = 0;
     m_bytesReceived = 0;
+    m_socketTimer.invalidate();
+    m_ioProfileTimer.invalidate();
+    m_ioReads = m_ioBytes = m_ioChunkMax = m_ioGapMax = m_ioParseMax = 0;
     m_firstPacketLogged = false;
     m_port = 0;
 

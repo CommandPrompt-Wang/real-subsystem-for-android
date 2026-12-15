@@ -1,4 +1,5 @@
 #include "mirrorsession.h"
+#include "virtualdisplaycleanup.h"
 
 #include "mirrorwindow.h"
 #include "appwindowmemory.h"
@@ -9,14 +10,10 @@
 #include "scrcpy/videodecoderfactory.h"
 #include "videodecodeworker.h"
 #include "appconfig.h"
-#include "processcleanup.h"
 #include "utils.h"
 
 #include <cstdint>
 #include <QApplication>
-#include <QDeadlineTimer>
-#include <QRegularExpression>
-#include <QProcess>
 #include <QMetaObject>
 #include <QGuiApplication>
 #include <QScreen>
@@ -191,11 +188,17 @@ MirrorSession::MirrorSession(QObject* parent)
             this, &MirrorSession::onFrameSizeChanged);
     connect(m_decodeWorker, &VideoDecodeWorker::decodeFailed,
             this, &MirrorSession::onDecodeFailed);
+    connect(m_decodeWorker, &VideoDecodeWorker::pipelineTiming, this,
+            [this](qint64 packets, qint64 queued, qint64 decoded) {
+                if (AppConfig::framePerformanceLog)
+                    emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QStringLiteral("D_FRAME pipeline packets=%1 queueMax=%2ms decodeMax=%3ms")
+                        .arg(packets).arg(queued).arg(decoded));
+            });
     connect(m_decodeWorker, &VideoDecodeWorker::submitGapMs,
             this, [this](qint64 ms) {
                 if (AppConfig::framePerformanceLog)
                 {
-                    emit logMessage(QStringLiteral("解码提交间隔：%1 ms").arg(ms));
+                    emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QStringLiteral("解码提交间隔：%1 ms").arg(ms));
                 }
             });
     connect(m_decodeWorker, &VideoDecodeWorker::decodeSubmitMs,
@@ -223,6 +226,22 @@ MirrorSession::MirrorSession(QObject* parent)
             });
 
     m_decodeThread->start();
+    if (AppConfig::framePerformanceLog) {
+        auto* heartbeat = new QTimer(this);
+        heartbeat->setInterval(10);
+        heartbeat->setTimerType(Qt::PreciseTimer);
+        connect(heartbeat, &QTimer::timeout, this,
+                [this, last = QElapsedTimer(), report = QElapsedTimer(), maxGap = qint64(0)]() mutable {
+            if (m_stopping) return;
+            if (!last.isValid()) { last.start(); report.start(); return; }
+            maxGap = qMax(maxGap, last.restart());
+            if (report.elapsed() >= 2000) {
+                emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QStringLiteral("D_FRAME GUI heartbeat gapMax=%1ms").arg(maxGap));
+                maxGap = 0; report.restart();
+            }
+        });
+        heartbeat->start();
+    }
 }
 
 void MirrorSession::bindConnection(ScrcpyConnection* connection)
@@ -244,7 +263,7 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
             this, [this](qint64 ms) {
                 if (AppConfig::framePerformanceLog)
                 {
-                    emit logMessage(QStringLiteral("网络收包间隔：%1 ms").arg(ms));
+                    emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QStringLiteral("网络收包间隔：%1 ms").arg(ms));
                 }
             });
     connect(m_conn, &ScrcpyConnection::finished, this, &MirrorSession::onConnectionFinished);
@@ -318,12 +337,48 @@ MirrorSession::~MirrorSession()
 
 void MirrorSession::bindWindow()
 {
+    m_inputRouter.setTargets(AppConfig::inputTargets);
+    m_inputRouter.output = [this](const InputRouter::Event& e) {
+        if (m_stopping || !m_conn || e.size.isEmpty()) return;
+        if (AppConfig::framePerformanceLog) ++m_profileInputEvents;
+        if (e.target == InputRouter::Pen)
+            m_conn->injectPen(e.action, e.tool, e.position, e.size, e.pressure, e.xTilt, e.yTilt, e.buttons);
+        else m_conn->injectTouch(e.action, e.id, e.position.x(), e.position.y(),
+                                e.size.width(), e.size.height(), e.pressure, e.actionButton, e.buttons);
+    };
+    connect(SessionBus::instance(), &SessionBus::inputRoutingChanged, this, [this] {
+        m_inputRouter.setTargets(AppConfig::inputTargets);
+    });
+    connect(m_window, &MirrorWindow::inputsReleased, this, [this] { m_inputRouter.releaseAll(); });
     connect(m_window, &MirrorWindow::closed, this, &MirrorSession::onWindowClosed);
     connect(m_window, &MirrorWindow::resizedTo, this, &MirrorSession::onWindowResized);
     connect(m_window, &MirrorWindow::mouseInput, this, &MirrorSession::onMouseInput);
+    connect(m_window, &MirrorWindow::penInput, this,
+            [this](quint8 action, quint8 tool, QPoint pos, QSize size, quint16 pressure,
+                   qint16 xTilt, qint16 yTilt, qint32 buttons) {
+        if (m_stopping || !m_conn) return;
+        InputRouter::Event e;
+        e.action = action; e.tool = tool; e.position = pos; e.size = size; e.pressure = pressure;
+        e.xTilt = xTilt; e.yTilt = yTilt; e.buttons = buttons;
+        m_inputRouter.route(InputRouter::Pen, e);
+        if (action == ScrcpyProtocol::kMotionActionDown)
+            QTimer::singleShot(120, this, [this] { requestImeFocus(); });
+    });
+    connect(m_window, &MirrorWindow::touchInput, this,
+            [this](quint8 action, quint64 id, quint16 pressure, QPoint pos, QSize size) {
+        if (m_stopping || !m_conn || size.isEmpty()) return;
+        InputRouter::Event e;
+        e.action = action; e.id = id; e.position = pos; e.size = size; e.pressure = pressure;
+        m_inputRouter.route(InputRouter::Touch, e);
+        if (action == ScrcpyProtocol::kMotionActionDown)
+            QTimer::singleShot(120, this, [this] { requestImeFocus(); });
+    });
     connect(m_window, &MirrorWindow::scrollInput, this, &MirrorSession::onScrollInput);
     connect(m_window, &MirrorWindow::keyInput, this, &MirrorSession::onKeyInput);
     connect(m_window, &MirrorWindow::backRequested, this, &MirrorSession::sendBack);
+    connect(m_window, &MirrorWindow::rotateRequested, this, [this] {
+        if (!m_stopping && m_conn) m_conn->rotateDevice();
+    });
     connect(m_window, &MirrorWindow::imeCommit, this, &MirrorSession::onImeCommit);
 
     // 点击可能落在子控件上或早于焦点变化，需要在窗口激活时轮询焦点。
@@ -482,12 +537,6 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
         }
     }
 
-    if (!m_audioWindowOpened)
-    {
-        m_audioWindowOpened = true;
-        AudioRouter::instance()->windowOpened(m_conn, m_audioTargetPackage);
-    }
-
     m_startAppSent = false;
     m_lifecycleTargetSent = false;
 
@@ -496,6 +545,10 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
     // 这条路径自己建连接（少数派：没有可复用的持久连接时才会走到）。
     m_ownsConnection = true;
     bindConnection(new ScrcpyConnection(this));
+    if (!m_audioWindowOpened) {
+        m_audioWindowOpened = true;
+        AudioRouter::instance()->windowOpened(m_conn, m_audioTargetPackage);
+    }
     m_conn->start(serial, m_params);
 }
 
@@ -563,6 +616,7 @@ void MirrorSession::onStreamInfoChanged(const SessionInfo& info)
         return;
     }
     
+    if (m_window) m_window->setStreamClientResized(info.clientResized);
     ++m_streamGeneration;
     if ((m_resizeAwaitingMetadata || m_resizeStreamGeneration != 0)
         && !m_resizeTimer->isActive())
@@ -709,6 +763,38 @@ void MirrorSession::onFrameArrived(quint64 pts, bool hasPts, bool keyFrame,
 {
     if (m_stopping || !m_decodeWorker)
     {
+        return;
+    }
+    if (AppConfig::framePerformanceLog) {
+        if (hasPts) {
+            if (!m_packetProfileClock.isValid()) m_packetProfileClock.start();
+            const auto arrival = m_packetProfileClock.elapsed();
+            if (m_profilePts >= 0 && qint64(pts) >= m_profilePts) {
+                const auto ptsGap = qint64(pts) - m_profilePts;
+                const auto arrivalGap = arrival - m_profileArrival;
+                m_ptsGapMax = qMax(m_ptsGapMax, ptsGap);
+                m_arrivalGapMax = qMax(m_arrivalGapMax, arrivalGap);
+                m_transitDrift += arrivalGap * 1000 - ptsGap;
+                m_transitMin = qMin(m_transitMin, m_transitDrift);
+                m_transitMax = qMax(m_transitMax, m_transitDrift);
+            }
+            m_profilePts = qint64(pts); m_profileArrival = arrival;
+            if (arrival - m_profileReport >= 2000) {
+                emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QStringLiteral("D_FRAME source ptsGapMax=%1ms arrivalGapMax=%2ms transitDrift=%3ms driftRange=%4ms inputEvents=%5")
+                    .arg(m_ptsGapMax / 1000.0, 0, 'f', 1).arg(m_arrivalGapMax)
+                    .arg(m_transitDrift / 1000.0, 0, 'f', 1).arg((m_transitMax - m_transitMin) / 1000.0, 0, 'f', 1).arg(m_profileInputEvents));
+                m_profileReport = arrival;
+                m_ptsGapMax = m_arrivalGapMax = m_transitDrift = m_transitMin = m_transitMax = 0;
+                m_profileInputEvents = 0;
+            }
+        }
+        QElapsedTimer timer;
+        timer.start();
+        const auto queuedAt = timer.msecsSinceReference();
+        auto* worker = m_decodeWorker;
+        QMetaObject::invokeMethod(worker, [worker, pts, hasPts, keyFrame, data, queuedAt] {
+            worker->submitTimed(pts, hasPts, keyFrame, data, queuedAt);
+        }, Qt::QueuedConnection);
         return;
     }
     QMetaObject::invokeMethod(m_decodeWorker, "submit", Qt::QueuedConnection,
@@ -896,10 +982,10 @@ void MirrorSession::onMouseInput(int action, int actionButton, int buttons,
         return;
     }
     const bool down = action == 0 || action == 2 || buttons != 0;
-    m_conn->injectMouse(quint8(action), ScrcpyProtocol::kPointerIdMouse,
-                        quint32(position.x()), quint32(position.y()),
-                        quint16(frameSize.width()), quint16(frameSize.height()),
-                        down, actionButton, buttons);
+    InputRouter::Event e;
+    e.action = action; e.id = ScrcpyProtocol::kPointerIdMouse; e.position = position; e.size = frameSize;
+    e.pressure = down ? 0xffff : 0; e.actionButton = actionButton; e.buttons = buttons;
+    m_inputRouter.route(InputRouter::Mouse, e);
     if (down)
     {
         // 点进输入框后，系统焦点可能还要一两帧才落到 EditText 上，稍微等一下再查。
@@ -1005,7 +1091,7 @@ void MirrorSession::onImeCommit(const QString& text)
 void MirrorSession::onScrollInput(const QPoint& position, const QSize& frameSize,
                                   float hScroll, float vScroll, int buttons)
 {
-    if (m_stopping || !m_conn || frameSize.isEmpty())
+    if (m_stopping || !m_conn || frameSize.isEmpty() || !m_inputRouter.canScroll())
     {
         return;
     }
@@ -1164,71 +1250,6 @@ void MirrorSession::stop()
     emit finished(QString());
 }
 
-void MirrorSession::cleanupVirtualDisplayTasks()
-{
-    if (!m_conn || m_params.newDisplay.isEmpty())
-    {
-        return;
-    }
-    const int displayId = m_conn->virtualDisplayId();
-    const QString serial = m_conn->serial();
-    if (displayId <= 0 || serial.isEmpty())
-    {
-        return;
-    }
-
-    const QDeadlineTimer deadline(3000);
-    QProcess list;
-    list.start(AppConfig::adbPath,
-               {QStringLiteral("-s"), serial, QStringLiteral("shell"),
-                QStringLiteral("am"), QStringLiteral("stack"), QStringLiteral("list")});
-    if (!ProcessCleanup::waitOrStop(list, int(deadline.remainingTime())))
-    {
-        if (AppConfig::deviceDebugLog)
-        {
-            emit logMessage(QStringLiteral("[D_DEVICE] 清理虚拟屏任务：am stack list 超时"));
-        }
-        return;
-    }
-
-    const QString output = QString::fromUtf8(list.readAllStandardOutput());
-    // Android 10/11 使用 Stack id，Android 12 起使用 RootTask id。
-    QRegularExpression re(QStringLiteral("(?:RootTask|Stack) id=(\\d+).*displayId=(\\d+)"));
-    auto it = re.globalMatch(output);
-    QStringList taskIds;
-    while (it.hasNext())
-    {
-        const QRegularExpressionMatch match = it.next();
-        if (match.captured(2).toInt() == displayId)
-        {
-            taskIds << match.captured(1);
-        }
-    }
-
-    for (const QString& taskId : taskIds)
-    {
-        if (deadline.hasExpired())
-        {
-            break;
-        }
-        QProcess remove;
-        remove.start(AppConfig::adbPath,
-                     {QStringLiteral("-s"), serial, QStringLiteral("shell"),
-                      QStringLiteral("am"), QStringLiteral("stack"),
-                      QStringLiteral("remove"), taskId});
-        const bool finished = ProcessCleanup::waitOrStop(remove, int(deadline.remainingTime()));
-        const int code = finished && remove.exitStatus() == QProcess::NormalExit
-                             ? remove.exitCode() : -1;
-        if (AppConfig::deviceDebugLog)
-        {
-            emit logMessage(QStringLiteral("[D_DEVICE] 清理虚拟屏任务：display=%1 task=%2 exit=%3")
-                                .arg(displayId)
-                                .arg(taskId)
-                                .arg(code));
-        }
-    }
-}
-
 int MirrorSession::s_openWindowCount = 0;
 
 int MirrorSession::openWindowCount()
@@ -1242,16 +1263,15 @@ void MirrorSession::teardown()
     {
         return;
     }
+    if (m_window) m_window->releaseTouches();
+    m_inputRouter.releaseAll();
     m_stopping = true;
 
     if (m_audioWindowOpened)
     {
         m_audioWindowOpened = false;
-        AudioRouter::instance()->windowClosed(m_audioTargetPackage);
+        AudioRouter::instance()->windowClosed(m_audioTargetPackage, m_conn);
     }
-
-    // 虚拟屏释放前清理任务，避免系统将任务迁回主屏。
-    cleanupVirtualDisplayTasks();
 
     if (m_imePollTimer)
     {
@@ -1262,11 +1282,17 @@ void MirrorSession::teardown()
     // （窗口析构会触发 closed()，那里靠 m_stopping 挡住重入）。
     if (m_conn)
     {
-        cleanupVirtualDisplayTasks();
         closeHardwareKeyboard();
         if (m_ownsConnection)
         {
-            m_conn->stop();
+            if (!m_params.newDisplay.isEmpty() && m_conn->virtualDisplayId() > 0) {
+                m_conn->disconnect(this);
+                auto* connection = m_conn;
+                VirtualDisplayCleanup::start(connection, AppConfig::adbPath, connection->serial(),
+                    connection->virtualDisplayId(), [connection] { connection->stop(); });
+            } else {
+                m_conn->stop();
+            }
         }
         else
         {
@@ -1278,6 +1304,7 @@ void MirrorSession::teardown()
 
     if (m_decodeWorker)
     {
+        QCoreApplication::removePostedEvents(m_decodeWorker, QEvent::MetaCall);
         QMetaObject::invokeMethod(m_decodeWorker, "stop", Qt::BlockingQueuedConnection);
     }
     if (m_decodeThread)

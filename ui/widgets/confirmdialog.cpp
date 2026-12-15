@@ -2,16 +2,17 @@
 #include "uistyle.h"
 
 #include "ElaContentDialog.h"
+#include "ElaPushButton.h"
 #include "ElaText.h"
 
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QWidget>
 
-bool confirmAction(QWidget* parent,
-                   const QString& title,
-                   const QString& message,
-                   const QString& confirmText)
+namespace {
+
+bool showContentDialog(QWidget* parent, const QString& title, const QString& message,
+                       const QString& cancelText, const QString& confirmText)
 {
     ElaContentDialog dialog(parent);
 
@@ -19,23 +20,47 @@ bool confirmAction(QWidget* parent,
     auto* layout = new QVBoxLayout(body);
     layout->setContentsMargins(20, 24, 20, 14);
 
-    // 字号取设置页自己的层级（标题 18 / 正文 15）：两者只差一档，
-    // 不用 ElaTextType::Title —— 那是 28px 加粗，和正文摆在一起反差过大。
     auto* titleText = new ElaText(title, UiStyle::FontDialogTitle, body);
     auto* messageText = new ElaText(message, UiStyle::FontItemTitle, body);
-    // 折行 QLabel 的 minimumSizeHint 只按“最长的词”算，长文案撑不出第二行会被裁；
-    // 关掉折行后最小宽度等于整行文本宽度，对话框会自己加宽到放得下。
-    // （mainwindow.cpp 的退出框是同一个坑，同一套解法。）
-    messageText->setWordWrap(false);
+    if (cancelText.isEmpty()) {
+        messageText->setTextFormat(Qt::RichText);
+        messageText->setTextInteractionFlags(Qt::TextBrowserInteraction);
+        messageText->setOpenExternalLinks(true);
+        messageText->setWordWrap(true);
+        constexpr int contentWidth = 480;
+        messageText->setFixedWidth(contentWidth);
+        messageText->setMinimumHeight(messageText->heightForWidth(contentWidth));
+    } else {
+        messageText->setWordWrap(false);
+    }
     layout->addWidget(titleText);
     layout->addSpacing(10);
     layout->addWidget(messageText);
     layout->addStretch();
     dialog.setCentralWidget(body);
 
-    dialog.setLeftButtonText(QStringLiteral("取消"));
+    dialog.setLeftButtonText(cancelText);
     dialog.setMiddleButtonText(QString());
     dialog.setRightButtonText(confirmText);
+    if (cancelText.isEmpty()) {
+        for (auto* button : dialog.findChildren<ElaPushButton*>()) {
+            if (button->text().isEmpty()) button->hide();
+        }
+        dialog.adjustSize();
+    }
 
     return dialog.exec() == QDialog::Accepted;
+}
+
+} // namespace
+
+bool confirmAction(QWidget* parent, const QString& title, const QString& message,
+                   const QString& confirmText)
+{
+    return showContentDialog(parent, title, message, QStringLiteral("取消"), confirmText);
+}
+
+void showInformationDialog(QWidget* parent, const QString& title, const QString& richText)
+{
+    showContentDialog(parent, title, richText, {}, QStringLiteral("关闭"));
 }

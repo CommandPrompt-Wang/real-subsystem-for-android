@@ -33,7 +33,7 @@ MainWindow::MainWindow(QWidget *parent)
     initCloseDialog();
     initTaskCenter();
 
-    // 设备树变化（USB 插拔）→ 主动查一次状态；变化后顺手刷新设备列表。
+    // ADB 设备状态变化后刷新设备列表。
     DeviceWatcher::instance()->start();
     connect(DeviceWatcher::instance(), &DeviceWatcher::devicesChanged, this, [this]() {
         if (m_homePage)

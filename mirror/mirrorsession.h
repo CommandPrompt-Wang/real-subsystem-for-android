@@ -1,5 +1,6 @@
 #ifndef MIRRORSESSION_H
 #define MIRRORSESSION_H
+#include "inputrouter.h"
 
 #include <QObject>
 #include <QIcon>
@@ -135,7 +136,6 @@ private:
 
     /// 虚拟屏销毁前移除其根任务，避免系统将任务迁回主屏。
     /// MIUI 上 FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS 不足以避免任务出现在最近列表中。
-    void cleanupVirtualDisplayTasks();
 
     /// 记一条错误日志并结束会话。
     void fail(const QString& reason);
@@ -195,6 +195,11 @@ private:
     quint64 m_framesDecoded = 0;
     bool m_firstFrameLogged = false;
     QElapsedTimer m_frameGapTimer;
+    QElapsedTimer m_packetProfileClock;
+    qint64 m_profilePts = -1, m_profileArrival = 0, m_profileReport = 0;
+    qint64 m_ptsGapMax = 0, m_arrivalGapMax = 0, m_transitDrift = 0;
+    qint64 m_transitMin = 0, m_transitMax = 0;
+    qint64 m_profileInputEvents = 0;
 
     /// PC 输入法桥：设备端最后一个焦点输入框是否可编辑（不可编辑时不转发提交）。
     bool m_imeEditable = false;
@@ -209,6 +214,7 @@ private:
 
     /// 防止连接结束和窗口关闭回调在收尾期间重入。
     bool m_stopping = false;
+    InputRouter m_inputRouter;
 };
 
 #endif // MIRRORSESSION_H

@@ -2,6 +2,7 @@
 #define SCRCPYCONNECTION_H
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QProcess>
@@ -26,29 +27,9 @@ class AudioStreamParser;
  * 这一层只管**连接与取流**，不碰解码和渲染：媒体包通过 frameArrived() 原样交出去，
  * 谁要显示谁去接。
  *
- * ## 为什么要 fork 三次 adb.exe
- *
- * 短期用 QProcess 调 adb.exe 是刻意的取舍 —— 一次会话只有 push / reverse / shell 三条
- * 一次性命令，跑完就退。自己实现 smartsocket 协议是另一条独立的线，不该在
- * "先跑通"阶段就背上。真要换掉时，runAdb() 是唯一需要改的地方。
- *
- * ## 时序（不可颠倒）
- *
- *   1. push jar
- *   2. adb reverse 建隧道，**然后**本地 listen     ← listen 必须早于 server 启动
- *   3. 启动设备端 server
- *   4. accept 服务端连过来的 socket
- *   5. 读流头：64B 设备名 → 4B codec id → 12B session
- *
- * 第 2 步的顺序来自 app/src/adb/adb_tunnel.c:16-74：先 reverse 再 listen；
- * listen 失败则 `reverse --remove` 回滚后换端口重试。这样服务端一连过来我们就已经
- * 准备好了，既不需要轮询也没有启动竞态。
- *
- * ## 模式
- *
- * 目前只实现 **reverse 模式**（PC 监听、设备连入）—— scrcpy 的默认模式，对 USB 设备
- * 恒可用。forward 模式（`adb connect` 网络设备上 reverse 可能不可用时的兜底）尚未实现；
- * 解析器侧已支持（setExpectDummyByte），差的只是把 listen 换成 connect。
+ * 优先在电脑上监听并建立 reverse 映射，由设备连入。reverse 建立失败时，
+ * 改用 forward，让 ADB 分配回环端口，启动设备端 server 后由电脑连入。
+ * 隧道管理直接使用本机 ADB server 协议，推送 JAR 和启动 server 通过 adb CLI。
  */
 class ScrcpyConnection : public QObject
 {
@@ -59,7 +40,7 @@ public:
     {
         Idle,        ///< 未连接
         Pushing,     ///< 正在推 server jar
-        Tunneling,   ///< 正在选端口并建立 adb reverse
+        Tunneling,   ///< 正在建立 ADB 隧道
         Launching,   ///< 正在拉起设备端 server
         Handshaking, ///< socket 已连上，正在读设备名 / codec / 首个 session
         Streaming,   ///< 正在收媒体包
@@ -76,9 +57,12 @@ public:
     /// 默认值，所以不传参时行为与从前完全一致。
     void start(const QString& serial, const Scrcpy::ServerParams& params = {});
 
-    /// 停止并清理：关 socket、杀设备端 server、删 reverse 映射。重复调用安全。
+    /// 停止并清理：关 socket、杀设备端 server、删除本会话的映射。重复调用安全。
     /// 在途的异步回调靠 generation 计数作废，绝不会打到新会话上。
     void stop();
+
+    /// 应用退出时，在销毁所有会话后等待在途映射操作和回收请求完成。
+    static void waitForTunnelCleanup();
 
     State state() const { return m_state; }
 
@@ -86,6 +70,8 @@ public:
     bool isActive() const;
 
     QString serial() const { return m_serial; }
+    QString profileContext() const;
+
 
     /// 本会话实际使用的设备端启动参数（码率等），只读。
     ///
@@ -121,6 +107,7 @@ public:
     ///
     /// 返回 false 表示控制通道还没就绪 —— 此时什么都不会发出去。
     bool setDisplayPower(bool on);
+    bool rotateDevice();
 
     /// 注入一次按键（INJECT_KEYCODE：DOWN + UP）。
     ///
@@ -175,16 +162,21 @@ public:
     /// 设置音频采集的目标应用（发 AUDIO_TARGET，包名；空串 = 所有应用）。
     /// 用于应用窗口：只抓该应用的音频，避免把主屏上别的应用声音一起带过来。
     bool setAudioTarget(const QString& package);
+    bool configureAudio(const QString& package, const QStringList& excluded, bool keepLocal, bool enabled);
+    void requestAudioStatus();
+    bool hasNativeAudio() const { return m_params.audio; }
 
     /// 启用计算机剪贴板变化自动同步到设备。
     /// 通常只在桌面持久连接上开启，虚拟屏会复用设备剪贴板全局状态。
     void setClipboardSyncEnabled(bool enabled);
 
     bool injectText(const QString& text);
-    bool injectMouse(quint8 action, quint64 pointerId,
+    bool injectTouch(quint8 action, quint64 pointerId,
                      quint32 x, quint32 y,
                      quint16 screenWidth, quint16 screenHeight,
-                     bool down, qint32 actionButton, qint32 buttons);
+                     quint16 pressure, qint32 actionButton, qint32 buttons);
+    bool injectPen(quint8 action, quint8 tool, QPoint position, QSize size,
+                   quint16 pressure, qint16 xTilt, qint16 yTilt, qint32 buttons);
     bool injectScroll(quint32 x, quint32 y,
                       quint16 screenWidth, quint16 screenHeight,
                       float hScroll, float vScroll, qint32 buttons);
@@ -260,6 +252,7 @@ signals:
 
     /// 一段裸 PCM（48000Hz / 立体声 / 16-bit LE），直接交给 AudioPlayer。
     void audioPcmArrived(const QByteArray& pcm);
+    void audioStatusChanged(const QJsonObject& status);
     /// Android 剪贴板变化同步到计算机。
     void deviceClipboardChanged(const QString& text);
     /// 焦点输入框信息回包（GET_FOCUS_INFO 的响应）。
@@ -289,7 +282,7 @@ private:
     /// 允许同时存在多条在途命令（收尾时要用 `reverse --remove`，而紧接着的新会话
     /// 已经在跑 push 了）。回调至多触发一次 —— FailedToStart 与 finished 都可能来，
     /// 用共享标志去重。
-    void runAdb(const QStringList& args, AdbCallback done, bool reverseCleanup = false);
+    void runAdb(const QStringList& args, AdbCallback done);
 
     void setState(State state, const QString& detail = QString());
 
@@ -297,14 +290,16 @@ private:
     void fail(const QString& reason);
 
     void stepPush(quint64 gen);
-    void stepTunnel(quint64 gen, int port);
+    void stepTunnel(quint64 gen);
+    void stepForward(quint64 gen, const QString& reverseError);
+    void connectForwardSocket(quint64 gen);
     void stepLaunch(quint64 gen);
 
     /// 只在指定端口成功 listen 时返回 true。
     bool listenOnPort(quint16 port);
 
     /// 回滚 reverse 映射，完成后调用 then（可为空）。调用即视为映射已不存在。
-    void removeReverse(const std::function<void()>& then);
+    void removeTunnel();
 
     void onNewConnection();
     void onSocketReadyRead();
@@ -329,8 +324,6 @@ private:
     /// scid 的 %08x 形式，同时也是服务端参数 scid= 的取值。
     QString scidText() const;
 
-    QStringList reverseAddArgs(quint16 port) const;
-    QStringList reverseRemoveArgs() const;
 
     /// 异步回调是否仍然属于当前会话。
     bool alive(quint64 generation) const { return generation == m_generation; }
@@ -344,7 +337,9 @@ private:
     QString m_serial;
     quint32 m_scid = 0;
     quint16 m_port = 0;
-    bool m_reverseCreated = false;
+    bool m_tunnelCreated = false;
+    bool m_forward = false;
+    QTcpSocket* m_forwardSocket = nullptr;
 
     /// 本会话的采集/编码参数，由 start() 传入，stepLaunch() 拿来拼命令行。
     Scrcpy::ServerParams m_params;
@@ -369,6 +364,9 @@ private:
     qint64 m_bytesReceived = 0;
     bool m_firstPacketLogged = false;
     QElapsedTimer m_socketTimer;
+    QElapsedTimer m_ioProfileTimer;
+    qint64 m_ioReads = 0, m_ioBytes = 0, m_ioChunkMax = 0, m_ioGapMax = 0, m_ioParseMax = 0;
+
 
     // ---- 对象 ----
     QTcpServer* m_server = nullptr;
@@ -399,7 +397,6 @@ private:
     bool m_displayForcedOff = false;
     ScrcpyStreamParser* m_parser = nullptr;
     QList<QProcess*> m_adbProcs;      ///< 在途的一次性 adb 命令
-    QList<QProcess*> m_reverseCleanupProcs;
     QProcess* m_serverProc = nullptr; ///< 设备端 server 本体（adb shell 长期存活）
 };
 

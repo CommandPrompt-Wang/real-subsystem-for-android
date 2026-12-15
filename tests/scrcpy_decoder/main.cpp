@@ -46,6 +46,7 @@ using namespace ScrcpyProtocol;
 namespace {
 
 int g_failures = 0;
+bool g_preferHardware = false;
 int g_checks = 0;
 
 /// 自己接管 Qt 的消息输出 —— 理由与 tests/scrcpy_parser 里相同：
@@ -275,6 +276,7 @@ DecodeRun runProductionPath(const QByteArray& stream, quint32 codecId, const QSi
     SessionInfo info;
     info.codecId = codecId;
     info.videoSize = size;
+    info.preferHardware = g_preferHardware;
 
     FfmpegVideoDecoder dec;
     run.openOk = dec.open(info);
@@ -285,6 +287,7 @@ DecodeRun runProductionPath(const QByteArray& stream, quint32 codecId, const QSi
     }
 
     feedStream(dec, stream, codecId, useMerger, run);
+    if (g_preferHardware) qInfo().noquote() << dec.backendName();
     return run;
 }
 
@@ -516,6 +519,21 @@ void testConfigMustBeMerged()
     CHECK(merged.frames.size() == 10);
 }
 
+void testHevcNormalSize()
+{
+    qInfo("== 256x256 HEVC（正常硬解尺寸与 NV12 颜色）==");
+    const auto run = runProductionPath(readAsset("solid_green_256x256.h265"), kCodecH265, QSize(256, 256), true);
+    CHECK(run.openOk && !run.submitFailed);
+    CHECK(run.frames.size() == 10);
+    if (run.frames.isEmpty()) return;
+    const auto image = toImage(run.frames.first());
+    CHECK(image.size() == QSize(256, 256));
+    if (!image.isNull()) {
+        CHECK(looksGreen(pixelAt(image, 8, 8)));
+        CHECK(looksGreen(pixelAt(image, 240, 240)));
+    }
+}
+
 void testErrorPaths()
 {
     qInfo("== 错误路径 ==");
@@ -603,6 +621,7 @@ int main(int argc, char** argv)
     qInstallMessageHandler(messageHandler);
 
     QCoreApplication app(argc, argv);
+    g_preferHardware = app.arguments().contains(QStringLiteral("--hardware"));
     qInfo("素材目录：%s", TEST_DATA_DIR);
 
     // 先把素材结构打出来 —— 后面所有失败都能对照它判断"是码流的问题还是解码的问题"。
@@ -612,6 +631,7 @@ int main(int argc, char** argv)
     testSolidRed();
     testHalfRedBlue();
     testHevcGreen();
+    testHevcNormalSize();
     testConfigMustBeMerged();
     testErrorPaths();
     testSessionRebuild();

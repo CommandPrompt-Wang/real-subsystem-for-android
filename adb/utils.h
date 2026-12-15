@@ -442,6 +442,7 @@ public:
 
     /// 中止并丢弃结果（不发任何信号）。
     void cancel();
+    void cancelAsync();
 
 Q_SIGNALS:
     /// ok=true 时 output 是 stdout（已解码）；ok=false 时 errorMessage 说明原因。

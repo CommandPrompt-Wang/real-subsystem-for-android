@@ -100,6 +100,7 @@ public:
     /// **必须能说清为什么**。"未找到解码器"、"这个编码不支持"、"码流坏了"
     /// 对用户是三件要做的事完全不同的事，不能都塌成一句"失败"。
     virtual QString lastError() const { return {}; }
+    virtual QString backendName() const { return {}; }
 };
 
 } // namespace Scrcpy

@@ -142,17 +142,20 @@ public static class Rs4aLinkProbe {
 }
 
 function Build-Probes {
-    $previousEnv = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
+    $previousEnv = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED; GOARM = $env:GOARM; GOAMD64 = $env:GOAMD64; GOARM64 = $env:GOARM64 }
     Push-Location -LiteralPath $base
     try {
         $env:GOOS = 'linux'
-        $env:GOARCH = 'arm64'
+        $env:GOARCH = $deviceGoArch
+        $env:GOARM = '7'
+        $env:GOAMD64 = 'v1'
+        $env:GOARM64 = 'v8.0'
         $env:CGO_ENABLED = '0'
         go build -trimpath -o "$buildDir/server" .
         if ($LASTEXITCODE -ne 0) { throw 'Android SMB server build failed' }
 
         $env:GOOS = 'windows'
-        Remove-Item Env:GOARCH
+        $env:GOARCH = 'amd64'
         go build -trimpath -o "$buildDir/proxy.exe" ./proxy
         if ($LASTEXITCODE -ne 0) { throw 'Windows SMB proxy build failed' }
     } finally {
@@ -311,8 +314,13 @@ function Test-RootExport {
 try {
     if (@(Get-SmbMapping | Where-Object { $_.RemotePath -ieq $share }).Count) { throw 'Test share already mapped' }
     if (Get-NetTCPConnection -LocalPort $ProxyPort -State Listen -ErrorAction SilentlyContinue) { throw 'Test proxy port already in use' }
-    if ((Invoke-Adb @('shell', 'getprop ro.product.cpu.abi')).Trim() -ne 'arm64-v8a') {
-        throw 'The Android SMB link test currently targets arm64-v8a.'
+    $deviceAbi = ((Invoke-Adb @('shell', 'getprop ro.product.cpu.abi')) -join '').Trim()
+    $deviceGoArch = switch ($deviceAbi) {
+        'arm64-v8a' { 'arm64' }
+        'armeabi-v7a' { 'arm' }
+        'x86' { '386' }
+        'x86_64' { 'amd64' }
+        default { throw "Unsupported Android ABI: $deviceAbi" }
     }
     $buildDir = (New-Item -Path (Join-Path ([IO.Path]::GetTempPath()) "rs4a-smb-links-$([guid]::NewGuid().ToString('N'))") -ItemType Directory).FullName
     Build-Probes

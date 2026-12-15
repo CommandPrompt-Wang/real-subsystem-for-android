@@ -2,6 +2,7 @@
 #define MIRRORWINDOW_H
 
 #include <QImage>
+#include <QMap>
 #include <QString>
 #include "ElaWidget.h"
 #include "ElaAppBar.h"
@@ -54,6 +55,7 @@ public:
 
     /// 启用 flex display 后，窗口客户区尺寸变化时通知会话同步虚拟屏尺寸。
     void setFlexDisplay(bool flex);
+    void setStreamClientResized(bool resized) { m_streamClientResized = resized; }
     void finishResizeMask();
     /// 扣除标题栏后的客户区物理像素尺寸，用于同步 flex 虚拟屏。
     QSize physicalContentSize() const;
@@ -62,8 +64,13 @@ public:
     /// 传空矩形 = 当前没有输入框（失焦 / 非输入框）。
     void setImeFocusRect(const QRect& deviceRect);
     void setLocalImeEnabled(bool enabled);
+    void releaseTouches();
 
 signals:
+    void inputsReleased();
+    void penInput(quint8 action, quint8 tool, QPoint position, QSize size,
+                  quint16 pressure, qint16 xTilt, qint16 yTilt, qint32 buttons);
+    void touchInput(quint8 action, quint64 id, quint16 pressure, QPoint pos, QSize frameSize);
     void resizedTo(const QSize& size);
     void mouseInput(int action, int actionButton, int buttons,
                     const QPoint& position, const QSize& frameSize);
@@ -72,12 +79,16 @@ signals:
     void textInput(const QString& text);
     void keyInput(bool down, int qtKey, Qt::KeyboardModifiers modifiers, const QString& text);
     void backRequested();
+    void rotateRequested();
     /// PC 输入法组字提交（commitString）。会话应把它写进设备端焦点输入框。
     void imeCommit(const QString& text);
     /// 用户关掉了窗口 —— 会话应据此收尾，而不是留一个没有出口的流在跑。
     void closed();
 
 protected:
+    bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void tabletEvent(QTabletEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
@@ -92,6 +103,9 @@ protected:
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 private:
+    void releaseTouchContacts();
+    bool suppressSynthesizedMouse(QMouseEvent* event);
+    void releasePen();
     void updateResizeMask();
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
     QWidget* m_resizeMask{nullptr};
@@ -111,7 +125,16 @@ private:
     ElaAppBar* m_appBar{nullptr};
     QImage m_image;
     QString m_status;     ///< 无画面时的提示文字
+    void adjustForFrameRotation(const QSize& next);
+    bool m_streamClientResized = false;
+    bool m_adjustingFrameGeometry = false;
     QSize m_frameSize;
+    QMap<int, QPoint> m_touches;
+    Qt::MouseButtons m_suppressedMouseButtons = Qt::NoButton;
+    bool m_penDown = false;
+    bool m_penHover = false;
+    quint8 m_penTool = 2;
+    QPoint m_penPosition;
     bool m_flexDisplay = false;
     bool m_taskbarAppIdSet = false;
     ElaThemeType::ThemeMode m_themeMode{ElaThemeType::Light};

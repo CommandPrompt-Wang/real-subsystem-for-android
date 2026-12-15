@@ -7,6 +7,8 @@ extern "C" {
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/pixfmt.h>
+#include <libavutil/pixdesc.h>
+#include <libavutil/hwcontext.h>
 }
 
 #include <cerrno>
@@ -18,6 +20,18 @@ extern "C" {
 using namespace Scrcpy;
 
 namespace {
+AVPixelFormat chooseHardwareFormat(AVCodecContext* ctx, const AVPixelFormat* formats)
+{
+    auto* requested = static_cast<int*>(ctx->opaque);
+    for (auto* format = formats; *format != AV_PIX_FMT_NONE; ++format)
+        if (int(*format) == *requested) return *format;
+    *requested = AV_PIX_FMT_NONE;
+    for (auto* format = formats; *format != AV_PIX_FMT_NONE; ++format) {
+        const auto* desc = av_pix_fmt_desc_get(*format);
+        if (desc && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL)) return *format;
+    }
+    return AV_PIX_FMT_NONE;
+}
 
 /// scrcpy 的 codec id（4 个 ASCII 字符按大端读出的 uint32）→ FFmpeg 的 AVCodecID。
 ///
@@ -97,12 +111,43 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     // FAST 允许跳过某些非必要的规范检查。两者都与 scrcpy 的 decoder 设置对齐。
     m_ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
     m_ctx->flags2 |= AV_CODEC_FLAG2_FAST;
+    m_ctx->thread_count = 0;
+    m_ctx->thread_type = FF_THREAD_SLICE;
+    m_hwPixelFormat = AV_PIX_FMT_NONE;
+    m_hardwareUsed = false;
+    if (info.preferHardware) {
+        for (int index = 0; const auto* config = avcodec_get_hw_config(codec, index); ++index) {
+            if (config->device_type != AV_HWDEVICE_TYPE_D3D11VA
+                || !(config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) continue;
+            AVBufferRef* device = nullptr;
+            if (av_hwdevice_ctx_create(&device, config->device_type, nullptr, nullptr, 0) >= 0) {
+                m_ctx->hw_device_ctx = device;
+                m_hwPixelFormat = config->pix_fmt;
+                m_ctx->opaque = &m_hwPixelFormat;
+                m_ctx->get_format = chooseHardwareFormat;
+                m_ctx->thread_count = 1;
+            }
+            break;
+        }
+    }
 
     // 我们的 pts 一律是**微秒**（scrcpy 流的时间基）。不告诉解码器的话，
     // 它按默认时间基理解，AVFrame::pts 换算出来就是错的。
     m_ctx->pkt_timebase = AVRational{1, 1000000};
 
-    const int openRet = avcodec_open2(m_ctx, codec, nullptr);
+    int openRet = avcodec_open2(m_ctx, codec, nullptr);
+    if (openRet < 0 && m_ctx->hw_device_ctx) {
+        avcodec_free_context(&m_ctx);
+        m_ctx = avcodec_alloc_context3(codec);
+        if (!m_ctx) { m_lastError = QStringLiteral("分配软件解码上下文失败"); return false; }
+        m_ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        m_ctx->flags2 |= AV_CODEC_FLAG2_FAST;
+        m_ctx->thread_count = 0;
+        m_ctx->thread_type = FF_THREAD_SLICE;
+        m_ctx->pkt_timebase = AVRational{1, 1000000};
+        m_hwPixelFormat = AV_PIX_FMT_NONE;
+        openRet = avcodec_open2(m_ctx, codec, nullptr);
+    }
     if (openRet < 0)
     {
         m_lastError = QStringLiteral("打开 %1 解码器失败：%2")
@@ -112,8 +157,9 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     }
 
     m_frame = av_frame_alloc();
+    m_download = av_frame_alloc();
     m_packet = av_packet_alloc();
-    if (!m_frame || !m_packet)
+    if (!m_frame || !m_download || !m_packet)
     {
         m_lastError = QStringLiteral("分配解码缓冲失败");
         releaseCodec();
@@ -137,6 +183,7 @@ void FfmpegVideoDecoder::close()
 
 void FfmpegVideoDecoder::releaseCodec()
 {
+    av_frame_free(&m_download);
     // av*_free 接受二级指针并把原指针置空，且对 nullptr 安全 —— 因此本函数可重复调用。
     if (m_packet)
     {
@@ -201,15 +248,18 @@ bool FfmpegVideoDecoder::submit(qint64 pts, bool keyFrame, const QByteArray& dat
         m_packet->flags |= AV_PKT_FLAG_KEY;
     }
 
-    const int sendRet = avcodec_send_packet(m_ctx, m_packet);
-    if (sendRet < 0 && sendRet != AVERROR(EAGAIN))
+    int sendRet = avcodec_send_packet(m_ctx, m_packet);
+    if (sendRet == AVERROR(EAGAIN)) {
+        if (!drainFrames()) return false;
+        sendRet = avcodec_send_packet(m_ctx, m_packet);
+    }
+    if (sendRet < 0)
     {
         m_lastError = QStringLiteral("送包给解码器失败：%1").arg(avErrorString(sendRet));
         return false;
     }
 
-    // sendRet == AVERROR(EAGAIN) 表示解码器还没吐完上一批帧、拒收了这一包。
-    // 这是可恢复的：先把已有的帧收完再说（真实码流下极少走到）。
+    // EAGAIN 已在上面先排空输出并重送，不能丢弃被拒收的输入包。
     return drainFrames();
 }
 
@@ -250,27 +300,35 @@ bool FfmpegVideoDecoder::drainFrames()
 VideoFrame FfmpegVideoDecoder::convertFrame()
 {
     VideoFrame out;
-
-    const int format = m_frame->format;
-    if (format != AV_PIX_FMT_YUV420P && format != AV_PIX_FMT_YUVJ420P)
+    AVFrame* source = m_frame;
+    m_hardwareUsed = m_frame->hw_frames_ctx != nullptr;
+    if (m_frame->hw_frames_ctx) {
+        av_frame_unref(m_download);
+        const int result = av_hwframe_transfer_data(m_download, m_frame, 0);
+        if (result < 0) {
+            m_lastError = QStringLiteral("硬件解码帧传输失败：%1").arg(avErrorString(result));
+            return out;
+        }
+        m_download->pts = m_frame->pts;
+        source = m_download;
+    }
+    const int format = source->format;
+    if (format != AV_PIX_FMT_YUV420P && format != AV_PIX_FMT_YUVJ420P && format != AV_PIX_FMT_NV12)
     {
-        // 接口只承诺 YUV420P。软解 H.264/H.265 出来的就是这个格式；
-        // 真遇到别的（10bit、NV12…），说明这条路径要扩展 —— 明确报错，
-        // 比悄悄按错误的格式去解释内存、渲染出一片错色好。
-        m_lastError = QStringLiteral("解码输出不是 YUV420P（FFmpeg 格式号 %1）").arg(format);
+        m_lastError = QStringLiteral("不支持的解码像素格式：%1（支持 8 位 YUV420P / NV12）").arg(format);
         return out;
     }
 
-    const int w = m_frame->width;
-    const int h = m_frame->height;
+    const int w = source->width;
+    const int h = source->height;
     if (w <= 0 || h <= 0)
     {
         return out; // 尺寸无效，静默跳过（不是"失败"，等下一帧）
     }
 
-    out.strideY = m_frame->linesize[0];
-    out.strideU = m_frame->linesize[1];
-    out.strideV = m_frame->linesize[2];
+    out.strideY = source->linesize[0];
+    out.strideU = source->linesize[1];
+    out.strideV = source->linesize[2];
 
     // 负 stride = 画面上下翻转的布局（某些硬解路径会这样）。YUV420P 软解不会，
     // 真遇到了要按行倒着拷 —— 先明确拒绝，免得渲染出镜像画面还以为是编码问题。
@@ -294,23 +352,31 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
     out.u.resize(chromaWidth * chromaHeight);
     out.v.resize(chromaWidth * chromaHeight);
 
-    const auto* srcY = m_frame->data[0];
-    const auto* srcU = m_frame->data[1];
-    const auto* srcV = m_frame->data[2];
+    const auto* srcY = source->data[0];
+    const auto* srcU = source->data[1];
+    const auto* srcV = source->data[2];
     char* dstY = out.y.data();
     char* dstU = out.u.data();
     char* dstV = out.v.data();
 
     for (int y = 0; y < h; ++y)
     {
-        std::memcpy(dstY + y * w, srcY + y * m_frame->linesize[0],
+        std::memcpy(dstY + y * w, srcY + y * source->linesize[0],
                     static_cast<size_t>(w));
     }
     for (int y = 0; y < chromaHeight; ++y)
     {
-        std::memcpy(dstU + y * chromaWidth, srcU + y * m_frame->linesize[1],
+        if (format == AV_PIX_FMT_NV12) {
+            const auto* uv = srcU + y * source->linesize[1];
+            for (int x = 0; x < chromaWidth; ++x) {
+                dstU[y * chromaWidth + x] = char(uv[x * 2]);
+                dstV[y * chromaWidth + x] = char(uv[x * 2 + 1]);
+            }
+            continue;
+        }
+        std::memcpy(dstU + y * chromaWidth, srcU + y * source->linesize[1],
                     static_cast<size_t>(chromaWidth));
-        std::memcpy(dstV + y * chromaWidth, srcV + y * m_frame->linesize[2],
+        std::memcpy(dstV + y * chromaWidth, srcV + y * source->linesize[2],
                     static_cast<size_t>(chromaWidth));
     }
 
@@ -336,4 +402,9 @@ VideoFrame FfmpegVideoDecoder::takeFrame()
     }
     // VideoFrame 里是 QByteArray（隐式共享），出队是移动而非深拷贝。
     return m_ready.dequeue();
+}
+
+QString FfmpegVideoDecoder::backendName() const
+{
+    return m_hardwareUsed ? QStringLiteral("FFmpeg / D3D11VA 硬件解码") : QStringLiteral("FFmpeg / CPU 软件解码");
 }

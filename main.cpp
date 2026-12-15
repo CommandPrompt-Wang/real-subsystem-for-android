@@ -22,6 +22,7 @@
 #include "ElaToggleSwitch.h"
 #include "appconfig.h"
 #include "logbus.h"
+#include "scrcpy/scrcpyconnection.h"
 #include "themecontroller.h"
 
 namespace {
@@ -255,6 +256,7 @@ int main(int argc, char *argv[])
         ThemeController::instance()->reapplyAfterShow();
         result = a.exec();
     }
+    ScrcpyConnection::waitForTunnelCleanup();
     LogBus::instance()->stopFileSync();
     return result;
 }

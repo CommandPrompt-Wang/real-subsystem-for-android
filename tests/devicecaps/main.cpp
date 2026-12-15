@@ -1,3 +1,6 @@
+#include "adb/androidabi.h"
+#include <QTemporaryDir>
+#include <QFile>
 // =============================================================================
 //  “功能完整性”能力判定测试
 //
@@ -191,10 +194,18 @@ void testScreenInfo()
     CHECK(rowAbility(DeviceCaps::evaluate(filesystem), phone).contains(QStringLiteral("已挂载")));
     filesystem.filesystemMounted = false;
     filesystem.primaryAbi = QStringLiteral("x86_64");
-    CHECK(rowLevel(DeviceCaps::evaluate(filesystem), phone) == DeviceCaps::Level::Bad);
+    CHECK(rowLevel(DeviceCaps::evaluate(filesystem), phone) == DeviceCaps::Level::Ok);
     const QString computer = QStringLiteral("电脑文件系统挂载");
     CHECK(rowAbility(DeviceCaps::evaluate(filesystem), computer).contains(QStringLiteral("组件不可用")));
     filesystem.pcStorageHostAvailable = true;
+    CHECK(rowLevel(DeviceCaps::evaluate(filesystem), computer) == DeviceCaps::Level::Ok);
+    for (const auto& abi : {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}) {
+        filesystem.primaryAbi = QLatin1String(abi);
+        CHECK(rowLevel(DeviceCaps::evaluate(filesystem), phone) == DeviceCaps::Level::Ok);
+        CHECK(rowLevel(DeviceCaps::evaluate(filesystem), computer) == DeviceCaps::Level::Ok);
+    }
+    filesystem.primaryAbi = QStringLiteral("mips");
+    CHECK(rowLevel(DeviceCaps::evaluate(filesystem), phone) == DeviceCaps::Level::Bad);
     CHECK(rowLevel(DeviceCaps::evaluate(filesystem), computer) == DeviceCaps::Level::Bad);
     filesystem.primaryAbi = QStringLiteral("arm64-v8a");
     CHECK(rowAbility(DeviceCaps::evaluate(filesystem), computer) == QStringLiteral("✅ 支持"));
@@ -254,6 +265,19 @@ int main()
     testVirtualDisplayAndIme();
     testScreenInfo();
     testParseProbe();
+    CHECK(AndroidAbi::payloadName("server", "arm64-v8a") == "server-arm64");
+    CHECK(AndroidAbi::payloadName("server", "armeabi-v7a") == "server-arm");
+    CHECK(AndroidAbi::payloadName("server", "x86") == "server-x86");
+    CHECK(AndroidAbi::payloadName("server", " x86_64\n") == "server-x86_64");
+    CHECK(AndroidAbi::payloadName("server", "").isEmpty());
+    CHECK(AndroidAbi::payloadName("server", "../../arm64").isEmpty());
+    QTemporaryDir payloads;
+    CHECK(!AndroidAbi::hasAnyPayload(QDir(payloads.path()), "server"));
+    QFile fixture(payloads.filePath("server-x86"));
+    CHECK(fixture.open(QIODevice::WriteOnly));
+    fixture.close();
+    CHECK(AndroidAbi::hasAnyPayload(QDir(payloads.path()), "server"));
+
 
     qInfo().noquote() << QStringLiteral("%1 项断言，%2 项失败")
                              .arg(g_checks)
