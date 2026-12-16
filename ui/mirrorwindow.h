@@ -13,6 +13,7 @@
 #include "scrcpy/videodecoder.h"
 
 class QLineEdit;
+class ElaToolButton;
 
 class GpuMirrorView;
 class CpuMirrorView;
@@ -65,6 +66,8 @@ public:
     void setImeFocusRect(const QRect& deviceRect);
     void setLocalImeEnabled(bool enabled);
     void releaseTouches();
+    void setBackgroundAvailable(bool available);
+    int minimizeForBackground();
 
 signals:
     void inputsReleased();
@@ -80,6 +83,7 @@ signals:
     void keyInput(bool down, int qtKey, Qt::KeyboardModifiers modifiers, const QString& text);
     void backRequested();
     void rotateRequested();
+    void backgroundRequested();
     /// PC 输入法组字提交（commitString）。会话应把它写进设备端焦点输入框。
     void imeCommit(const QString& text);
     /// 用户关掉了窗口 —— 会话应据此收尾，而不是留一个没有出口的流在跑。
@@ -123,6 +127,8 @@ private:
     CpuMirrorView* m_cpuView{nullptr};
     QWidget* m_contentHost{nullptr};
     ElaAppBar* m_appBar{nullptr};
+    ElaToolButton* m_backgroundButton{nullptr};
+    QWidget* m_backgroundButtonHost{nullptr};
     QImage m_image;
     QString m_status;     ///< 无画面时的提示文字
     void adjustForFrameRotation(const QSize& next);

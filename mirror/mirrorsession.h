@@ -38,6 +38,8 @@ public:
 
     /// 主动停止并收尾（关窗口、关解码器、断连接）。重复调用安全。
     void stop();
+    void setBackgroundTransition(bool pending, bool minimize = false);
+    void finishBackground();
 
     void setWindowTitleText(const QString& title);
     void setWindowIcon(const QIcon& icon);
@@ -84,6 +86,7 @@ signals:
 
     /// 服务端编码器已启动并发送首个视频会话信息。
     void videoSessionReady();
+    void backgroundRequested();
 
 private:
     void applyLifecycleTarget();
@@ -149,6 +152,10 @@ private:
 
     /// 借用的常驻连接仍供屏幕控制使用，收尾时只能断开信号。
     bool m_ownsConnection = true;
+    bool m_backgroundTransition = false;
+    QElapsedTimer m_backgroundMinimizeClock;
+    int m_backgroundAnimationTime = 0;
+    bool m_preserveTasks = false;
 
     QPointer<MirrorWindow> m_window;
     QString m_windowTitle;

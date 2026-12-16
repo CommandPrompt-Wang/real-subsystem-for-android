@@ -1,5 +1,8 @@
 #include "adb/utils.h"
 #include <QEventLoop>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "app/applauncher.h"
 // 真机回归：先占用本次会话的 reverse 端点，验证 forward 建链和回收。
 #include "appconfig.h"
@@ -17,8 +20,9 @@
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    const bool backgroundTest = app.arguments().contains("--background");
     const bool normalLayoutTest = app.arguments().contains("--app-layout");
-    const bool admLayoutTest = app.arguments().contains("--shortcut-adm") || normalLayoutTest;
+    const bool admLayoutTest = app.arguments().contains("--shortcut-adm") || normalLayoutTest || backgroundTest;
     const bool shortcutTest = app.arguments().contains("--shortcut") || admLayoutTest;
     const bool penTest = app.arguments().contains("--pen");
     const bool routingTest = app.arguments().contains("--routing");
@@ -27,7 +31,7 @@ int main(int argc, char** argv)
     const bool mixedTouch = app.arguments().contains("--mixed-touch-main");
     const bool mainPen = app.arguments().contains("--pen-main");
     if (argc != 3 && !(argc == 4 && (penTest || mainTouch || mainPen || mixedTouch || routingTest || audioTest || shortcutTest))) {
-        qCritical() << "Usage: scrcpy_tunnel_test <adb.exe> <serial> [--audio|--pen|--routing|--touch-main|--pen-main|--mixed-touch-main|--shortcut|--shortcut-adm|--app-layout]";
+        qCritical() << "Usage: scrcpy_tunnel_test <adb.exe> <serial> [--audio|--pen|--routing|--touch-main|--pen-main|--mixed-touch-main|--shortcut|--shortcut-adm|--app-layout|--background]";
         return 1;
     }
     AppConfig::adbPath = app.arguments().at(1);
@@ -176,6 +180,50 @@ int main(int argc, char** argv)
                 qInfo() << "fullscreen / resized" << fullscreen << resized << frame;
                 if (!fullscreen || !resized) penFailed = true;
                 if (!listed || !parsed || !found) penFailed = true;
+                if (backgroundTest && found) {
+                    const QString prefix = "CLASSPATH=/data/local/tmp/rs4a-launch.jar app_process / com.genymobile.scrcpy.TaskLifecycle ";
+                    const auto operation = [&](const QString& arguments) {
+                        QByteArray probe;
+                        const bool ok = adb({"shell", "su 2000 -c " + AppLaunch::quote(prefix + arguments)}, &probe);
+                        const QString text = QString::fromUtf8(probe);
+                        const QString marker = "RSA_TASK_RESULT ";
+                        const int start = text.lastIndexOf(marker);
+                        const auto result = start >= 0 ? QJsonDocument::fromJson(text.mid(start + marker.size()).trimmed().toUtf8()).object() : QJsonObject();
+                        qInfo() << "TASK OPERATION" << arguments.section(' ', 0, 0) << ok << text;
+                        if (!ok || result.isEmpty()) penFailed = true;
+                        return result;
+                    };
+                    for (int pass = 0; pass < 2; ++pass) {
+                        auto record = operation("background " + QString::number(display));
+                        if (record.isEmpty()) break;
+                        record.insert("id", "regression");
+                        const auto saved = record.value("tasks").toArray();
+                        bool preserved = false;
+                        QByteArray primary;
+                        adb({"shell", "am stack list"}, &primary);
+                        const auto mainTasks = Utils::parseDisplayTasks(QString::fromUtf8(primary), 0);
+                        for (const auto& task : mainTasks)
+                            for (const auto& expected : saved) preserved |= task.id == expected.toObject().value("task").toInt();
+                        if (!preserved) penFailed = true;
+                        auto wrongDevice = record;
+                        if (pass == 0) wrongDevice.insert("identity", "different-device");
+                        else wrongDevice.insert("boot", "different-boot");
+                        const auto wrong = operation("restore " + QString::number(display) + " "
+                            + AppLaunch::quote(QString::fromUtf8(QJsonDocument(QJsonArray{wrongDevice}).toJson(QJsonDocument::Compact))));
+                        if (wrong.value("restored").toBool()) penFailed = true;
+                        const auto restored = operation("restore " + QString::number(display) + " "
+                            + AppLaunch::quote(QString::fromUtf8(QJsonDocument(QJsonArray{record}).toJson(QJsonDocument::Compact))));
+                        if (!restored.value("restored").toBool()) penFailed = true;
+                        QByteArray current;
+                        adb({"shell", "am stack list"}, &current);
+                        const auto again = Utils::parseDisplayTasks(QString::fromUtf8(current), display);
+                        bool sameId = false;
+                        for (const auto& task : again)
+                            for (const auto& expected : saved) sameId |= task.id == expected.toObject().value("task").toInt();
+                        if (!sameId) penFailed = true;
+                        qInfo() << "BACKGROUND ROUNDTRIP" << pass << "same task" << sameId;
+                    }
+                }
                 // Remove only tasks in our own temporary display before stopping it.
                 auto matches = QRegularExpression("(?:RootTask|Stack) id=(\\d+).*displayId=(\\d+)").globalMatch(text);
                 while (matches.hasNext()) { auto match = matches.next(); if (match.captured(2).toInt() == display) adb({"shell","am","stack","remove",match.captured(1)}); }

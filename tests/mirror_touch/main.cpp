@@ -31,7 +31,30 @@ int main(int argc, char** argv)
     MirrorWindow window;
     auto* rotate = window.findChild<QToolButton*>("RotateScreenButton");
     CHECK(rotate && rotate->accessibleName() == QStringLiteral("旋转屏幕"));
-    CHECK(rotate->text() == QString(QChar(0xe895)));
+    CHECK(rotate->toolButtonStyle() == Qt::ToolButtonIconOnly && !rotate->icon().isNull());
+    const auto rotationIcon = rotate->icon().pixmap(QSize(22, 22)).toImage();
+    CHECK(rotationIcon.hasAlphaChannel());
+    CHECK(rotationIcon.pixelColor(0, 0).alpha() == 0);
+    CHECK(rotationIcon.pixelColor(21, 21).alpha() == 0);
+    {
+        MirrorWindow titleWindow;
+        titleWindow.setBackgroundAvailable(true);
+        titleWindow.show();
+        app.processEvents();
+        auto* background = titleWindow.findChild<QToolButton*>("BackgroundTaskButton");
+        QToolButton* minimize = nullptr;
+        for (auto* button : titleWindow.findChildren<QToolButton*>())
+            if (button->property("ElaIconType").toString() == QString(QChar(static_cast<char32_t>(ElaIconType::Dash)))) minimize = button;
+        CHECK(background && minimize);
+        CHECK(background->size() == minimize->size());
+        CHECK(background->mapTo(&titleWindow, QPoint()).y() == minimize->mapTo(&titleWindow, QPoint()).y());
+        CHECK(background->mapTo(&titleWindow, QPoint()).x() + background->width() == minimize->mapTo(&titleWindow, QPoint()).x());
+        CHECK(background->toolButtonStyle() == Qt::ToolButtonIconOnly && !background->icon().isNull());
+        const auto backgroundIcon = background->icon().pixmap(QSize(22, 22)).toImage();
+        CHECK(backgroundIcon.hasAlphaChannel());
+        CHECK(backgroundIcon.pixelColor(0, 0).alpha() == 0);
+        CHECK(backgroundIcon.pixelColor(21, 21).alpha() == 0);
+    }
     int rotations = 0;
     QObject::connect(&window, &MirrorWindow::rotateRequested, &window, [&] { ++rotations; });
     rotate->click();

@@ -36,6 +36,9 @@
 #include <QApplication>
 #include <QCursor>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUuid>
 #include <QHBoxLayout>
 #include <QGuiApplication>
 #include <QImage>
@@ -1068,7 +1071,8 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
     int forkDisplayId = -1;
     for (const AppDisplay& display : std::as_const(m_appDisplays))
     {
-        if (display.displayId <= 0 || !display.session || display.package.isEmpty())
+        if (display.displayId <= 0 || !display.session || display.package.isEmpty()
+            || display.backgrounding || display.restoring || !display.restoreCandidates.isEmpty())
         {
             continue;
         }
@@ -1234,6 +1238,14 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
         }
         updateTaskWatch();
 
+        if (!display.restoreCandidates.isEmpty()) {
+            if (!display.videoReady) return;
+            if (!display.restoring) {
+                display.restoring = true;
+                restoreAppSession(session, displayId);
+            }
+            return;
+        }
         if (display.moveRootTaskId > 0)
         {
             startNextTaskMove();
@@ -1289,6 +1301,10 @@ void MirrorPage::onAppVideoReady(MirrorSession* session)
         if (display.session == session)
         {
             display.videoReady = true;
+            if (!display.restoreCandidates.isEmpty() && display.displayId > 0) {
+                onAppDisplayIdReady(session, display.displayId);
+                return;
+            }
             startNextTaskMove();
             return;
         }
@@ -1304,7 +1320,8 @@ void MirrorPage::startNextTaskMove()
     for (AppDisplay& display : m_appDisplays)
     {
         if (!display.session || display.displayId <= 0 || !display.videoReady
-            || display.moveRootTaskId <= 0)
+            || display.moveRootTaskId <= 0 || display.restoring || display.backgrounding
+            || !display.restoreCandidates.isEmpty())
         {
             continue;
         }
@@ -2449,6 +2466,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                           ? QGuiApplication::primaryScreen()->devicePixelRatio()
                           : 1.0;
     const int virtualDpi = qBound(120, qRound(160.0 * dpr), 640);
+    const QJsonArray restoreCandidates = forked ? QJsonArray() : m_backgroundTasks.value(key);
     const QSize displaySize = m_deviceSize;
     params.newDisplay = QStringLiteral("%1x%2/%3")
                             .arg(displaySize.width())
@@ -2496,6 +2514,11 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                 .arg(moveRootTaskId)
                 .arg(params.newDisplay));
     }
+    else if (!restoreCandidates.isEmpty())
+    {
+        session->setVirtualBackTarget(backTargetPackage(package, intentArgs));
+        log(QStringLiteral("正在恢复 %1 的后台任务…").arg(windowTitle));
+    }
     else if (intentArgs.isEmpty())
     {
         // 常规启动：由 scrcpy 协议启动应用
@@ -2512,6 +2535,9 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                                     moveRootTaskId, moveRootTaskId > 0 ? moveRootTaskId : -1,
                                     sourceDisplayId});
     m_appDisplays.last().shortcutId = shortcutId;
+    m_appDisplays.last().restoreCandidates = restoreCandidates;
+    connect(session, &MirrorSession::backgroundRequested, this,
+            [this, session] { backgroundAppSession(session); });
     // 音频定向：应用窗口只抓这个应用的音频，主屏其他应用的声音不会被带过来。
     session->setAudioTargetPackage(package);
     session->start(conn->serial(), params);
@@ -2861,4 +2887,134 @@ void MirrorPage::showAppMenu(const DeviceApp& app, ElaPushButton* opener)
         return;
     }
     menu->popup(openerGuard->mapToGlobal(QPoint(0, openerGuard->height())));
+}
+
+namespace {
+QString taskOperationError(const QString& error)
+{
+    if (error.contains(QStringLiteral("Task is excluded from recent apps")))
+        return QStringLiteral("该任务排除了最近任务。请使用新版重新打开；应用自身排除最近任务时无法切到后台。");
+    if (error.contains(QStringLiteral("Task is not present in Android recent apps")))
+        return QStringLiteral("系统未将该任务纳入最近任务列表。");
+    if (error.contains(QStringLiteral("No tasks on the virtual display")))
+        return QStringLiteral("当前虚拟屏没有可以转入后台的任务。");
+    if (error.contains(QStringLiteral("SecurityException")))
+        return QStringLiteral("当前 Shell 身份没有执行该任务操作所需的系统权限。");
+    if (error.contains(QStringLiteral("ClassNotFoundException: android.window")))
+        return QStringLiteral("此功能需要 Android 11 及以上的任务事务接口。");
+    return QStringLiteral("任务操作未完成，具体原因已记录到程序日志。");
+}
+using TaskOperationDone = std::function<void(bool, QJsonObject, QString)>;
+void runTaskOperation(QObject* owner, const QString& serial, const QString& operation, int display,
+                      const QJsonArray& candidates, TaskOperationDone done)
+{
+    auto* command = new AdbCommand(owner);
+    QObject::connect(command, &AdbCommand::finished, owner,
+                     [command, done = std::move(done)](bool ok, const QString& output, const QString& error) {
+        command->deleteLater();
+        const QString marker = QStringLiteral("RSA_TASK_RESULT ");
+        const int start = output.lastIndexOf(marker);
+        const QJsonObject result = start >= 0
+            ? QJsonDocument::fromJson(output.mid(start + marker.size()).trimmed().toUtf8()).object()
+            : QJsonObject();
+        const bool completed = ok && !result.isEmpty();
+        done(completed, result, completed ? QString() : error.isEmpty() ? output.trimmed() : error);
+    });
+    QString shell = QStringLiteral("CLASSPATH=/data/local/tmp/rs4a-launch.jar app_process / com.genymobile.scrcpy.TaskLifecycle ")
+        + AppLaunch::quote(operation) + QLatin1Char(' ') + QString::number(display);
+    if (operation == QStringLiteral("restore"))
+        shell += QLatin1Char(' ') + AppLaunch::quote(QString::fromUtf8(QJsonDocument(candidates).toJson(QJsonDocument::Compact)));
+    command->start({QStringLiteral("-s"), serial, QStringLiteral("shell"), shell}, 15000);
+}
+}
+
+void MirrorPage::backgroundAppSession(MirrorSession* session)
+{
+    for (AppDisplay& display : m_appDisplays) {
+        if (display.session != session) continue;
+        if (display.backgrounding || display.restoring || display.displayId <= 0 || !display.videoReady
+            || display.moveRootTaskId > 0 || m_moveSession == session) return;
+        display.backgrounding = true;
+        ++m_taskWatchGeneration;
+        const int id = display.displayId;
+        const QString label = display.label.isEmpty() ? display.package : display.label;
+        const QString key = display.key.section(QStringLiteral("\n#task:"), 0, 0);
+        const QPointer<MirrorSession> guarded(session);
+        session->setBackgroundTransition(true, true);
+        log(QStringLiteral("正在将 %1 切到 Android 后台…").arg(label));
+        runTaskOperation(this, session->serial(), QStringLiteral("background"), id, {},
+            [this, guarded, key, label](bool ok, QJsonObject result, const QString& error) {
+                if (ok) {
+                    result.insert(QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces));
+                    QJsonArray records;
+                    records.append(result);
+                    for (const QJsonValue& old : m_backgroundTasks.value(key)) records.append(old);
+                    m_backgroundTasks.insert(key, records);
+                    log(QStringLiteral("%1 已切到 Android 后台；再次打开将恢复原任务。").arg(label));
+                    if (guarded) guarded->finishBackground();
+                    return;
+                }
+                if (guarded) {
+                    guarded->setBackgroundTransition(false);
+                    for (AppDisplay& display : m_appDisplays)
+                        if (display.session == guarded) display.backgrounding = false;
+                }
+                log(LogLevel::Error, QStringLiteral("切到后台失败：%1").arg(error));
+                notifyError(this, QStringLiteral("切到后台失败"), taskOperationError(error));
+            });
+        return;
+    }
+}
+
+void MirrorPage::restoreAppSession(MirrorSession* session, int displayId)
+{
+    for (const AppDisplay& display : std::as_const(m_appDisplays)) {
+        if (display.session != session) continue;
+        const QString key = display.key;
+        const QPointer<MirrorSession> guarded(session);
+        session->setBackgroundTransition(true);
+        runTaskOperation(this, session->serial(), QStringLiteral("restore"), displayId, display.restoreCandidates,
+            [this, guarded, key, displayId](bool ok, const QJsonObject& result, const QString& error) {
+                if (!guarded) return;
+                AppDisplay* target = nullptr;
+                for (AppDisplay& display : m_appDisplays) if (display.session == guarded) { target = &display; break; }
+                if (!target) return;
+                target->restoring = false;
+                target->restoreCandidates = {};
+                if (!ok) {
+                    target->pendingIntent.clear();
+                    target->moveRootTaskId = 0;
+                    guarded->setBackgroundTransition(false);
+                    notifyError(this, QStringLiteral("恢复后台任务失败"), taskOperationError(error));
+                    log(LogLevel::Error, QStringLiteral("恢复后台任务失败：%1").arg(error));
+                    return;
+                }
+                const bool restored = result.value(QStringLiteral("restored")).toBool();
+                QJsonArray remaining;
+                for (const QJsonValue& value : m_backgroundTasks.value(key)) {
+                    const auto record = value.toObject();
+                    const bool sameDevice = record.value(QStringLiteral("identity")) == result.value(QStringLiteral("identity"));
+                    const bool sameBoot = record.value(QStringLiteral("boot")) == result.value(QStringLiteral("boot"));
+                    if (sameDevice && (!sameBoot || !restored || record.value(QStringLiteral("id")) == result.value(QStringLiteral("id")))) continue;
+                    remaining.append(value);
+                }
+                if (remaining.isEmpty()) m_backgroundTasks.remove(key); else m_backgroundTasks.insert(key, remaining);
+                if (restored) {
+                    target->pendingIntent.clear();
+                    target->moveRootTaskId = 0;
+                    guarded->setVirtualBackTarget(result.value(QStringLiteral("package")).toString(target->package));
+                    guarded->setBackgroundTransition(false);
+                    ++m_taskWatchGeneration;
+                    m_taskWatch.remove(displayId);
+                    log(QStringLiteral("已恢复 %1 的原任务。").arg(target->label));
+                    updateTaskWatch();
+                    return;
+                }
+                guarded->setBackgroundTransition(false);
+                log(QStringLiteral("原后台任务已不存在，按当前请求重新打开。"));
+                if (target->moveRootTaskId <= 0 && target->pendingIntent.isEmpty()) guarded->setStartApp(target->package);
+                onAppDisplayIdReady(guarded, displayId);
+            });
+        return;
+    }
 }

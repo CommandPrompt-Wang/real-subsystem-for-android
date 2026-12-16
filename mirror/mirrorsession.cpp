@@ -311,7 +311,8 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
     connect(m_conn, &ScrcpyConnection::virtualDisplayEnded, this,
             &MirrorSession::onVirtualDisplayEnded);
     connect(m_conn, &ScrcpyConnection::virtualDisplayIdChanged, this,
-            [this](int) {
+            [this](int id) {
+                if (m_window) m_window->setBackgroundAvailable(id > 0 && m_ownsConnection);
                 applyLifecycleTarget();
                 // START_APP 可能在新虚拟屏建立前就收到控制通道就绪信号。
                 // 等 display id 到达后重试，避免被服务端忽略而窗口一直是空/桌面。
@@ -351,6 +352,7 @@ void MirrorSession::bindWindow()
     });
     connect(m_window, &MirrorWindow::inputsReleased, this, [this] { m_inputRouter.releaseAll(); });
     connect(m_window, &MirrorWindow::closed, this, &MirrorSession::onWindowClosed);
+    connect(m_window, &MirrorWindow::backgroundRequested, this, &MirrorSession::backgroundRequested);
     connect(m_window, &MirrorWindow::resizedTo, this, &MirrorSession::onWindowResized);
     connect(m_window, &MirrorWindow::mouseInput, this, &MirrorSession::onMouseInput);
     connect(m_window, &MirrorWindow::penInput, this,
@@ -466,6 +468,8 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
 
     // 参数留给本会话用：powerOn == false 时起流后要补发熄屏（applyKeepScreenOff）。
     m_params = params;
+    m_preserveTasks = false;
+    m_backgroundTransition = false;
     m_keepScreenOffSent = false;
 
     m_window = new MirrorWindow(nullptr, AppConfig::gpuRendering);
@@ -685,7 +689,7 @@ void MirrorSession::applyLifecycleTarget()
 
 void MirrorSession::onVirtualDisplayEnded(int displayId, quint8 reason)
 {
-    if (m_stopping || m_conn == nullptr)
+    if (m_stopping || m_backgroundTransition || m_conn == nullptr)
     {
         return;
     }
@@ -1285,7 +1289,7 @@ void MirrorSession::teardown()
         closeHardwareKeyboard();
         if (m_ownsConnection)
         {
-            if (!m_params.newDisplay.isEmpty() && m_conn->virtualDisplayId() > 0) {
+            if (!m_preserveTasks && !m_params.newDisplay.isEmpty() && m_conn->virtualDisplayId() > 0) {
                 m_conn->disconnect(this);
                 auto* connection = m_conn;
                 VirtualDisplayCleanup::start(connection, AppConfig::adbPath, connection->serial(),
@@ -1349,4 +1353,38 @@ void MirrorSession::fail(const QString& reason)
     {
         emit finished(text);
     }
+}
+
+void MirrorSession::setBackgroundTransition(bool pending, bool minimize)
+{
+    m_backgroundTransition = pending;
+    if (pending) {
+        if (m_window) m_window->releaseTouches();
+        m_inputRouter.releaseAll();
+        m_hardwareKeys.clear();
+        m_hardwareModifiers = 0;
+        sendHardwareKeyboardReport();
+    }
+    if (m_window) {
+        if (pending && minimize) {
+            m_backgroundMinimizeClock.start();
+            m_backgroundAnimationTime = m_window->minimizeForBackground();
+        } else if (!pending && m_backgroundMinimizeClock.isValid()) {
+            m_backgroundMinimizeClock.invalidate();
+            m_window->showNormal();
+            m_window->raise();
+            m_window->activateWindow();
+        }
+        m_window->setProperty("rsaBackgroundBusy", pending);
+        m_window->setEnabled(!pending);
+    }
+}
+
+void MirrorSession::finishBackground()
+{
+    // The device operation already verified that all owned tasks left this display.
+    m_preserveTasks = true;
+    const int remaining = m_backgroundMinimizeClock.isValid()
+        ? qMax(0, m_backgroundAnimationTime - int(m_backgroundMinimizeClock.elapsed())) : 0;
+    QTimer::singleShot(remaining, this, [this] { stop(); });
 }

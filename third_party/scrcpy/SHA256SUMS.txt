@@ -1,1 +1,1 @@
-aa05a3a06ecfdc8e69a2f5f8dc3a10e1de6c6944c1be9c4873c0912fb6c8b76d  scrcpy-server-v4.1
+f3858b4cd8c197082711f0fa421ccef11f6e416f23b6517d44befd6d45461237  scrcpy-server-v4.1

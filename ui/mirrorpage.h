@@ -2,6 +2,7 @@
 #define MIRRORPAGE_H
 
 #include <QHash>
+#include <QJsonArray>
 #include <QIcon>
 #include <QList>
 #include <QPoint>
@@ -329,6 +330,8 @@ private:
     /// 某一路虚拟屏报出了 display id：记下来，并把它欠着的 intent 发出去。
     void onAppDisplayIdReady(MirrorSession* session, int displayId);
     void onAppVideoReady(MirrorSession* session);
+    void backgroundAppSession(MirrorSession* session);
+    void restoreAppSession(MirrorSession* session, int displayId);
     void startNextTaskMove();
     void onTaskMoveVerified(bool ok, const QString& output, const QString& errorMessage);
 
@@ -538,8 +541,12 @@ private:
         int sourceDisplayId{0};
         bool videoReady{false};
         QString shortcutId;
+        QJsonArray restoreCandidates;
+        bool backgrounding{false};
+        bool restoring{false};
     };
     QList<AppDisplay> m_appDisplays;
+    QHash<QString, QJsonArray> m_backgroundTasks;
 
     QTimer* m_taskWatchTimer{nullptr};
     AdbCommand* m_taskWatchCommand{nullptr};

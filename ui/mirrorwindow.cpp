@@ -1,4 +1,6 @@
 #include <QScopedValueRollback>
+#include <QVBoxLayout>
+#include <QIconEngine>
 #include <QFontInfo>
 #include "ElaToolButton.h"
 #include "mirrorwindow.h"
@@ -41,6 +43,43 @@
 #include <QtMath>
 
 namespace {
+// Fluent glyphs use the icon path: Ela's TextOnly path is deliberately left aligned.
+class FluentTitleIcon final : public QIconEngine {
+public:
+    explicit FluentTitleIcon(char16_t glyph) : m_glyph(glyph) { }
+    QIconEngine* clone() const override { return new FluentTitleIcon(m_glyph); }
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
+        QPixmap result(size);
+        result.fill(Qt::transparent);
+        QPainter painter(&result);
+        paint(&painter, QRect(QPoint(), size), mode, state);
+        return result;
+    }
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override {
+        painter->save();
+        QFont font(QStringLiteral("Segoe Fluent Icons"));
+        if (QFontInfo(font).family().compare(font.family(), Qt::CaseInsensitive) != 0)
+            font.setFamily(QStringLiteral("Segoe MDL2 Assets"));
+        font.setPixelSize(qMax(1, qRound(rect.height() * 16.0 / 22.0)));
+        painter->setFont(font);
+        painter->setPen(eTheme->getThemeColor(eTheme->getThemeMode(), mode == QIcon::Disabled
+            ? ElaThemeType::BasicTextDisable : ElaThemeType::BasicText));
+        painter->drawText(rect, Qt::AlignCenter, QString(QChar(m_glyph)));
+        painter->restore();
+    }
+private:
+    char16_t m_glyph;
+};
+void setFluentTitleIcon(ElaToolButton* button, char16_t glyph)
+{
+    button->setProperty("ElaIconType", QVariant());
+    button->setText(QString());
+    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    button->setIcon(QIcon(new FluentTitleIcon(glyph)));
+    QObject::connect(eTheme, &ElaTheme::themeModeChanged, button, [button, glyph] {
+        button->setIcon(QIcon(new FluentTitleIcon(glyph)));
+    });
+}
 // Opt-in diagnostic capture. No files are opened during normal execution.
 void traceInput(const QString& line)
 {
@@ -393,19 +432,31 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
             button->setObjectName(QStringLiteral("RotateScreenButton"));
             button->setAccessibleName(QStringLiteral("旋转屏幕"));
             button->setToolTip(QStringLiteral("旋转屏幕"));
-            button->setProperty("ElaIconType", QVariant());
-            button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-            QFont font(QStringLiteral("Segoe Fluent Icons"));
-            if (QFontInfo(font).family().compare(font.family(), Qt::CaseInsensitive) != 0)
-                font.setFamily(QStringLiteral("Segoe MDL2 Assets"));
-            font.setPixelSize(16);
-            button->setFont(font);
-            button->setText(QString(QChar(0xe895)));
+            button->setStyleSheet(QStringLiteral("#RotateScreenButton{background-color:transparent;}"));
+            setFluentTitleIcon(button, 0xe895);
         }
     }
     connect(this, &ElaWidget::routeBackButtonClicked,
             this, &MirrorWindow::backRequested);
     connect(m_appBar, &ElaAppBar::routeForwardButtonClicked, this, &MirrorWindow::rotateRequested);
+    m_backgroundButtonHost = new QWidget(m_appBar);
+    m_backgroundButtonHost->setFixedWidth(40);
+    auto* backgroundLayout = new QVBoxLayout(m_backgroundButtonHost);
+    backgroundLayout->setContentsMargins(0, 0, 0, 0);
+    backgroundLayout->setSpacing(0);
+    m_backgroundButton = new ElaToolButton(m_backgroundButtonHost);
+    m_backgroundButton->setObjectName(QStringLiteral("BackgroundTaskButton"));
+    m_backgroundButton->setStyleSheet(QStringLiteral("#BackgroundTaskButton{background-color:transparent;}"));
+    setFluentTitleIcon(m_backgroundButton, 0xe972);
+    m_backgroundButton->setAccessibleName(QStringLiteral("切到 Android 后台"));
+    m_backgroundButton->setToolTip(QStringLiteral("切至后台"));
+    m_backgroundButton->setFixedSize(40, 30);
+    // Match ElaAppBarPrivate::_createVLayout(): top aligned with stretch below.
+    backgroundLayout->addWidget(m_backgroundButton);
+    backgroundLayout->addStretch();
+    m_appBar->setCustomWidget(ElaAppBarType::RightArea, m_backgroundButtonHost);
+    m_backgroundButtonHost->hide();
+    connect(m_backgroundButton, &ElaToolButton::clicked, this, &MirrorWindow::backgroundRequested);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
     setAutoFillBackground(false);
     resize(640, 400);
@@ -921,6 +972,8 @@ void MirrorWindow::releasePen()
 
 void MirrorWindow::releaseTouches()
 {
+    m_pressedMouseButtons = Qt::NoButton;
+    m_suppressedMouseButtons = Qt::NoButton;
     releasePen();
     releaseTouchContacts();
     emit inputsReleased();
@@ -1199,8 +1252,26 @@ void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
 
 void MirrorWindow::closeEvent(QCloseEvent* event)
 {
+    if (property("rsaBackgroundBusy").toBool()) { event->ignore(); return; }
     clearTaskbarAppId();
     emit closed();
     QWidget::closeEvent(event);
 }
 
+
+void MirrorWindow::setBackgroundAvailable(bool available)
+{
+    m_backgroundButtonHost->setVisible(available);
+}
+
+int MirrorWindow::minimizeForBackground()
+{
+    int animationTime = 300;
+#ifdef Q_OS_WIN
+    ANIMATIONINFO animation{sizeof(ANIMATIONINFO)};
+    if (SystemParametersInfoW(SPI_GETANIMATION, sizeof(animation), &animation, 0) && !animation.iMinAnimate)
+        animationTime = 0;
+#endif
+    showMinimized(); // Same native minimize path as ElaAppBar's minimize button.
+    return animationTime;
+}
