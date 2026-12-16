@@ -34,6 +34,7 @@ class AdbDeviceRow;
 class QTimer;
 class QProcess;
 class PcDiskSession;
+class OpenShellLauncher;
 class QShowEvent;
 class QHideEvent;
 
@@ -127,6 +128,8 @@ private:
     /// 失败原因是残留卷时提示用户检查并强制清理；返回 true 表示已经提示过。
     bool promptPcDiskForceCleanup(const QString& error);
     void mountPcDirectory(bool automatic = false);
+    /// 停止模拟磁盘前先处理关联的映射 Shell。
+    void requestStopPcDisk();
     void maybeAutoStartPcStorage();    void scheduleCapabilityProbe(const QString& serial);
     void onCapabilityProbeFinished(bool ok, const QString& output, const QString& errorMessage);
     void applyCapabilityInfo(const DeviceCaps::Info& info);
@@ -177,6 +180,7 @@ private:
     void onRemoveFinished(bool ok, const QString& output, const QString& errorMessage);
 
     void onConnectClicked();
+    void onStartShellClicked();
     void onReconnectClicked();
     void onDisconnectClicked();
     void onTestFinished(bool ok, const QString& output, const QString& errorMessage);
@@ -293,6 +297,9 @@ private:
     /// 选中设备的可用性测试（只执行 adb shell，不建立投屏会话）。
     AdbCommand *m_test{nullptr};
 
+    /// 独立控制台里的 ADB Shell；映射 Shell 与模拟磁盘会话关联。
+    OpenShellLauncher *m_openShell{nullptr};
+
     /// “连接”按钮空闲态的外观，转圈期间要换掉、结束后要还原。
     QString m_remoteIdleText;
     QFont m_remoteIdleFont;
@@ -369,6 +376,7 @@ private:
     ElaDrawerArea *m_deviceDrawer{nullptr};
     ElaPushButton *m_btDeviceRefresh{nullptr};
     ElaPushButton *m_btDeviceTest{nullptr};
+    ElaPushButton *m_btStartShell{nullptr};
     ElaPushButton *m_btFilesystemMount{nullptr};
     ElaPushButton* m_btPcStorage{nullptr};
     ElaPushButton* m_btPcDiskReset{nullptr};

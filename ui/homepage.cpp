@@ -59,6 +59,7 @@
 #include "utils.h"
 #include "appconfig.h"
 #include "bandwidth.h"
+#include "shell/openshelllauncher.h"
 
 namespace {
 
@@ -437,6 +438,10 @@ HomePage::HomePage(QWidget *parent)
 
 HomePage::~HomePage()
 {
+    if (m_openShell)
+    {
+        m_openShell->shutdown();
+    }
     stopPcStorageForward();
     if (m_pcDisk) {
         m_pcDisk->disconnect(this);
@@ -531,6 +536,37 @@ void HomePage::initStatus()
 
     m_test = new AdbCommand(this);
     connect(m_test, &AdbCommand::finished, this, &HomePage::onTestFinished);
+
+    m_openShell = new OpenShellLauncher(this);
+    connect(m_openShell, &OpenShellLauncher::busyChanged, this, [this](bool) {
+        updateActionState();
+    });
+    connect(m_openShell, &OpenShellLauncher::launchFailed, this,
+            [this](const QString& title, const QString& message) {
+                log(LogLevel::Error, QStringLiteral("%1：%2").arg(title, message));
+                notifyError(this, title, message);
+                updateActionState();
+            });
+    connect(m_openShell, &OpenShellLauncher::shellStarted, this,
+            [this](const QString& serial, bool mapped, int nodeCount) {
+                if (mapped)
+                {
+                    log(LogLevel::Success,
+                        QStringLiteral("已打开设备 Shell（含 pcpath，%1 个节点）：%2")
+                            .arg(nodeCount)
+                            .arg(serial));
+                }
+                else
+                {
+                    log(LogLevel::Success, QStringLiteral("已打开设备 Shell：%1").arg(serial));
+                }
+                updateActionState();
+            });
+    connect(m_openShell, &OpenShellLauncher::preparationCancelled, this,
+            [this](const QString& reason) {
+                log(LogLevel::Warn, QStringLiteral("打开设备 Shell 已取消：%1").arg(reason));
+                updateActionState();
+            });
 
     // ---- 声音 ----
     // 原生链路：scrcpy 的音频 socket 直接送 PCM。默认静音，桌面窗口起来才出声
@@ -637,6 +673,10 @@ void HomePage::initDeviceDrawer()
     m_currentLabel->setTextPixelSize(12);
     headerLayout->addWidget(m_currentLabel);
     headerLayout->addStretch();
+
+    m_btStartShell = new ElaPushButton(QStringLiteral("打开 Shell"), header);
+    m_btStartShell->setFixedWidth(90);
+    headerLayout->addWidget(m_btStartShell, 0, Qt::AlignVCenter);
 
     // 测试按钮留在头部；刷新键已移到内容区顶部。
     m_btDeviceTest = new ElaPushButton(QStringLiteral("测试"), header);
@@ -1029,7 +1069,7 @@ void HomePage::initPcStorageDrawer()
     m_pcStorageRelay = new QProcess(this);
     m_pcStorageRelay->setProcessChannelMode(QProcess::MergedChannels);
     connect(disk, &ElaRadioButton::toggled, this, [this](bool checked) {
-        if (!checked && m_pcDisk) m_pcDisk->requestInterruption();
+        if (!checked && m_pcDisk) requestStopPcDisk();
         if (!checked) {
             if (m_pcDiskWaitTimer) m_pcDiskWaitTimer->stop();
             if (m_pcDiskWaitProbe) m_pcDiskWaitProbe->cancel();
@@ -1137,7 +1177,7 @@ void HomePage::initPcStorageDrawer()
         if (!SessionBus::instance()->onlineAdbSerials().contains(m_pcStorageAttemptedSerial))
             m_pcStorageAttemptedSerial.clear();
         if (m_pcDisk && !SessionBus::instance()->onlineAdbSerials().contains(m_pcDisk->serial))
-            m_pcDisk->requestInterruption();
+            requestStopPcDisk();
         if (!m_pcStorageName.isEmpty() && !m_pcStorageCommand->isRunning()
             && !SessionBus::instance()->onlineAdbSerials().contains(m_pcStorageSerial)) {
             stopPcStorageForward();
@@ -1244,7 +1284,7 @@ void HomePage::stopPcDiskForNodeChanges()
     if (m_pcDisk) {
         if (m_pcDisk->action == PcDiskSession::Action::Mount && (m_pcDisk->nodes != AppConfig::pcStorageNodes
             || m_pcDisk->writable == AppConfig::pcStorageReadOnly)) {
-            m_pcDisk->requestInterruption();
+            requestStopPcDisk();
             updatePcStorageDrawer();
         } else {
             m_pcStorageAttemptedSerial = m_pcDisk->serial;
@@ -1323,12 +1363,51 @@ bool HomePage::promptPcDiskForceCleanup(const QString& error)
     return true;
 }
 
+void HomePage::requestStopPcDisk()
+{
+    if (!m_pcDisk)
+    {
+        return;
+    }
+    PcDiskSession* disk = m_pcDisk;
+    if (m_openShell)
+    {
+        if (m_openShell->isPreparingForMount(disk))
+        {
+            m_openShell->cancelPreparation(QStringLiteral("模拟磁盘正在停止"));
+        }
+        const int count = m_openShell->mountedShellCountFor(disk);
+        if (count > 0)
+        {
+            log(LogLevel::Warn,
+                QStringLiteral("模拟磁盘正在停止，先关闭 %1 个关联的映射 Shell。").arg(count));
+            notifyWarning(this, QStringLiteral("关闭关联的 Shell"),
+                          QStringLiteral("模拟磁盘正在停止，正在关闭 %1 个使用 pcpath 映射的 Shell。")
+                              .arg(count));
+            int closed = 0;
+            if (!m_openShell->stopMountedShellsFor(disk, &closed))
+            {
+                log(LogLevel::Error,
+                    QStringLiteral("无法关闭关联的映射 Shell，已取消停止模拟磁盘。"));
+                notifyError(this, QStringLiteral("无法关闭 Shell"),
+                            QStringLiteral("关联的映射 Shell 未能退出，请手动关闭后再试。"));
+                return;
+            }
+            log(QStringLiteral("已关闭 %1 个关联的映射 Shell。").arg(closed));
+        }
+    }
+    if (!disk->isInterruptionRequested())
+    {
+        disk->requestInterruption();
+    }
+}
+
 void HomePage::mountPcDirectory(bool automatic)
 {
     if (m_pcStorageStopping) return;
     if (m_pcDisk) {
         m_pcStorageAttemptedSerial = m_pcDisk->serial;
-        m_pcDisk->requestInterruption();
+        requestStopPcDisk();
         updatePcStorageDrawer();
         return;
     }
@@ -1368,6 +1447,17 @@ void HomePage::mountPcDirectory(bool automatic)
     connect(m_pcDisk, &QThread::finished, this, [this]() {
         const QString error = m_pcDisk->failure();
         const bool intentional = error.isEmpty() || m_pcStorageClosing;
+        if (m_openShell)
+        {
+            m_openShell->cancelPreparationForMount(m_pcDisk, QStringLiteral("模拟磁盘连接已结束"));
+            int closed = 0;
+            m_openShell->stopMountedShellsFor(m_pcDisk, &closed);
+            if (closed > 0)
+            {
+                log(LogLevel::Warn,
+                    QStringLiteral("模拟磁盘连接已结束，关闭了 %1 个关联的映射 Shell。").arg(closed));
+            }
+        }
         m_pcDisk->deleteLater();
         m_pcDisk = nullptr;
         m_pcDiskMounted = false;
@@ -2389,6 +2479,7 @@ void HomePage::initConnections()
 {
     connect(m_btDeviceRefresh, &ElaPushButton::clicked, this, &HomePage::onRefreshClicked);
     connect(m_btDeviceTest, &ElaPushButton::clicked, this, &HomePage::onConnectClicked);
+    connect(m_btStartShell, &ElaPushButton::clicked, this, &HomePage::onStartShellClicked);
 
     // 小字说明的颜色是样式表写死的，切主题时统一重刷。
     connect(eTheme, &ElaTheme::themeModeChanged, this,
@@ -2859,6 +2950,46 @@ void HomePage::onTestFinished(bool ok, const QString& output, const QString& err
                         : QStringLiteral("设备可用：%1 · %2").arg(serial, model));
 }
 
+void HomePage::onStartShellClicked()
+{
+    const QString serial = selectedSerial();
+    if (serial.isEmpty() || m_deviceStates.value(serial) != QStringLiteral("device"))
+    {
+        notifyError(this, QStringLiteral("没有可用设备"),
+                    QStringLiteral("请先选择一个在线的设备。"));
+        log(LogLevel::Warn, QStringLiteral("没有可用设备。"));
+        return;
+    }
+    if (!m_openShell || m_openShell->isPreparing())
+    {
+        return;
+    }
+
+    const QString adb = AppConfig::adbPath;
+    PcDiskSession* mountedSession = nullptr;
+    QString volume;
+    if (m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Mount
+        && m_pcDisk->serial == serial && m_pcDiskMounted
+        && !m_pcDisk->isInterruptionRequested() && !m_pcDiskUuid.isEmpty()
+        && !m_pcDisk->nodes.isEmpty() && !m_pcStorageClosing)
+    {
+        mountedSession = m_pcDisk;
+        volume = QStringLiteral("/storage/") + m_pcDiskUuid;
+    }
+
+    if (mountedSession)
+    {
+        log(QStringLiteral("打开设备 Shell（含 pcpath）：%1").arg(serial));
+    }
+    else
+    {
+        log(QStringLiteral("打开设备 Shell：%1").arg(serial));
+    }
+    m_openShell->start(serial, adb, mountedSession != nullptr, volume,
+                       mountedSession ? mountedSession->nodes : QJsonObject{},
+                       mountedSession);
+}
+
 void HomePage::startSession()
 {
     const QString serial = selectedSerial();
@@ -3035,6 +3166,7 @@ void HomePage::onShutdownRequested()
     if (m_pcDiskWaitProbe) m_pcDiskWaitProbe->cancel();
     if (m_pcDiskStopTimer) m_pcDiskStopTimer->stop();
     if (m_pcDiskStopProbe) m_pcDiskStopProbe->cancel();
+    if (m_openShell) m_openShell->shutdown();
     if (m_pcDisk) m_pcDisk->requestInterruption();
     stopPcStorageForward();
     stopAudioSideChannels();
@@ -3066,7 +3198,7 @@ void HomePage::onRemoveDevice(const QString& serial)
         m_conn->stop();
     }
 
-    if (m_pcDisk && m_removeRemaining.contains(m_pcDisk->serial)) m_pcDisk->requestInterruption();
+    if (m_pcDisk && m_removeRemaining.contains(m_pcDisk->serial)) requestStopPcDisk();
     if (m_removeRemaining.contains(m_pcStorageSerial)) {
         stopPcStorageForward();
         updatePcStorageDrawer();
@@ -3563,17 +3695,37 @@ void HomePage::refreshStatus()
 
 void HomePage::updateActionState()
 {
+    if (m_openShell && m_openShell->isPreparing())
+    {
+        const QString preparing = m_openShell->preparingSerial();
+        if (selectedSerial() != preparing)
+        {
+            m_openShell->cancelPreparation(QStringLiteral("选择已改变"));
+        }
+        else if (m_deviceStates.value(preparing) != QStringLiteral("device"))
+        {
+            m_openShell->cancelPreparation(QStringLiteral("设备已离线"));
+        }
+    }
     if (selectedSerial() != m_pcStorageAttemptedSerial) m_pcStorageAttemptedSerial.clear();
-    if (m_pcDisk && selectedSerial() != m_pcDisk->serial) m_pcDisk->requestInterruption();
+    if (m_pcDisk && selectedSerial() != m_pcDisk->serial) requestStopPcDisk();
     if (!m_pcStorageName.isEmpty() && !m_pcStorageCommand->isRunning()
         && selectedSerial() != m_pcStorageSerial) {
         stopPcStorageForward();
     }
     updatePcStorageDrawer();
     maybeAutoStartPcStorage();
-    const bool hasDevice = !selectedSerial().isEmpty();
+    const QString serial = selectedSerial();
+    const bool hasDevice = !serial.isEmpty();
+    const bool online = hasDevice && m_deviceStates.value(serial) == QStringLiteral("device");
     if (m_btDeviceTest)
     {
         m_btDeviceTest->setEnabled(hasDevice);
+    }
+    if (m_btStartShell)
+    {
+        const bool preparing = m_openShell && m_openShell->isPreparing();
+        m_btStartShell->setEnabled(online && !preparing);
+        m_btStartShell->setText(preparing ? QStringLiteral("准备中…") : QStringLiteral("打开 Shell"));
     }
 }

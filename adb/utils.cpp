@@ -1104,22 +1104,6 @@ QIcon Utils::glyphIcon(const QString& iconFamily, ushort codePoint,
     return QIcon(pixmap);
 }
 
-QString Utils::shellQuote(const QString& arg){
-    // 集合外的一律当"设备端 sh 可能解释"处理。这里允许的都是普通参数里常见的：
-    // 包名/组件名/路径/action/`package:x`/`--display`/整数… 都不会被改写。
-    static const QRegularExpression risky(QStringLiteral("[^A-Za-z0-9._/:=+@%,^-]"));
-
-    if (!risky.match(arg).hasMatch())
-    {
-        return arg;
-    }
-
-    // 单引号包起来，内部的单引号按 POSIX 的老办法断开再拼：'  ->  '\''
-    QString inner = arg;
-    inner.replace(QLatin1Char('\''), QLatin1String("'\\''"));
-    return QLatin1Char('\'') + inner + QLatin1Char('\'');
-}
-
 namespace {
 
 /// extras 的值在 dump 里是**没有类型**的裸文本（`k=v`），只能按长相猜 `am` 要的开关。

@@ -93,6 +93,8 @@ qt_add_executable(rs4a
     scrcpy/videodecoder.h
     scrcpy/videodecoderfactory.h scrcpy/videodecoderfactory.cpp
     adb/execexception.h adb/execexception.cpp
+    shell/pcpathvars.h shell/pcpathvars.cpp
+    shell/openshelllauncher.h shell/openshelllauncher.cpp
 )
 
 qt_add_translations(
@@ -380,6 +382,7 @@ add_subdirectory(tests/audio_mixer)
 add_subdirectory(tests/async_cleanup)
 add_subdirectory(tests/mirror_touch)
 add_subdirectory(tests/scrcpy_tunnel)
+add_subdirectory(tests/shellvars)
 add_subdirectory(tools/input-routing-demo)
 
 include(GNUInstallDirs)
@@ -396,6 +399,18 @@ qt_add_resources(rs4a pinyin_dictionary
     PREFIX "/pinyin"
     BASE "third_party/pinyin-data"
     FILES third_party/pinyin-data/pinyin.txt)
+
+# “打开 Shell”的固定启动脚本；运行时按当前模拟磁盘挂载生成变量文件。
+# 其他平台的启动脚本暂未提供，后续再补 env_mac.rc / env_linux.rc。
+if(WIN32)
+    set(OPEN_SHELL_ENV_RC shell/env_win.rc)
+endif()
+if(OPEN_SHELL_ENV_RC)
+    qt_add_resources(rs4a open_shell
+        PREFIX "/shell"
+        BASE "shell"
+        FILES ${OPEN_SHELL_ENV_RC})
+endif()
 install(FILES third_party/pinyin-data/LICENSE DESTINATION licenses/pinyin-data)
 
 install(TARGETS rs4a

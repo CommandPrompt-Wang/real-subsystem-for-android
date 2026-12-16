@@ -6,6 +6,7 @@
 #include <QIcon>
 #include <QList>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSize>
 #include <QString>
@@ -362,7 +363,18 @@ public:
     ///
     /// 取值只含 `[A-Za-z0-9._/:=+@%,^-]` 时原样返回 —— 包名、路径、`package:x`
     /// 这些常见形态因此不受影响，日志也不会变得满屏引号。
-    static QString shellQuote(const QString& arg);
+    static QString shellQuote(const QString& arg)
+    {
+        static const QRegularExpression risky(QStringLiteral("[^A-Za-z0-9._/:=+@%,^-]"));
+        if (!risky.match(arg).hasMatch())
+        {
+            return arg;
+        }
+        // 单引号包起来，内部的单引号按 POSIX 的老办法断开再拼：'  ->  '\''
+        QString inner = arg;
+        inner.replace(QLatin1Char('\''), QLatin1String("'\\''"));
+        return QLatin1Char('\'') + inner + QLatin1Char('\'');
+    }
 
     /// 用图标字体把一个码位渲染成 QIcon；**字体里没有这个码位时返回空 QIcon**。
     ///

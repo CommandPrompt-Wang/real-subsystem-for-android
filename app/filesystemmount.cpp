@@ -135,7 +135,7 @@ void FilesystemMount::updateButton()
         label = QStringLiteral("正在卸载…");
         enabled = false;
     } else if (m_ready) {
-        label = QStringLiteral("卸载文件系统 (%1)").arg(m_drive);
+        label = QStringLiteral("卸载卷 %1").arg(m_drive);
     } else if (!m_controlDir.isEmpty()) {
         label = QStringLiteral("取消");
     }

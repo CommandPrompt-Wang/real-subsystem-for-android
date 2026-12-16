@@ -1,0 +1,101 @@
+# Static RS4A shell startup file for Windows hosts. Install as env_win.rc; no substitutions.
+# Provide RS4A_PCPATH_VOLUME and RS4A_PCPATH_MAP directly, or point
+# RS4A_PCPATH_VARS at an assignment file written by the variables generator.
+
+# ======== Banner ========
+RS4A_SELFNAME=${RS4A_SELFNAME:-${ENV:-env_win.rc}}
+if [ "${RS4A_NOBANNER:-0}" != "1" ]; then
+    printf "Now you are in Android shell (%s)\n\nUse 'pcpath' to convert paths from pc to Android mounted directories.\n\nTo disable this message, set RS4A_NOBANNER to 1 in '%s'\n\n" \
+        "$(uname -s -r -m)" "$RS4A_SELFNAME"
+fi
+
+if [ -r /system/etc/mkshrc ]; then
+    . /system/etc/mkshrc
+fi
+
+if [ -n "${RS4A_PCPATH_VARS-}" ] && [ -r "$RS4A_PCPATH_VARS" ]; then
+    . "$RS4A_PCPATH_VARS"
+fi
+
+# Copy the values once at startup; pcpath never reloads the config.
+_rs4a_pcpath_volume=${RS4A_PCPATH_VOLUME-}
+_rs4a_pcpath_volume=${_rs4a_pcpath_volume%/}
+_rs4a_pcpath_map=${RS4A_PCPATH_MAP-}
+
+pcpath() (
+    if [ "$#" -ne 1 ]; then
+        printf 'Usage: pcpath WINDOWS_ABSOLUTE_PATH\n' >&2
+        exit 2
+    fi
+
+    original=$1
+    missing() {
+        printf 'pcpath: %s: No such file or directory\n' "$original" >&2
+        exit 1
+    }
+
+    root=${_rs4a_pcpath_volume-}
+    case "$root" in /*) ;; *) missing ;; esac
+
+    path=$(printf '%s' "$original" | tr '\\' '/') || exit 1
+    case "$path" in [A-Za-z]:/*) ;; *) missing ;; esac
+
+    # Normalize by component, keeping the spelling used in the input.
+    normalized=${path%%:*}:
+    rest=${path#??/}
+    while :; do
+        part=${rest%%/*}
+        case "$part" in
+            ''|.) ;;
+            ..)
+                case "$normalized" in
+                    */*) normalized=${normalized%/*} ;;
+                    *) missing ;;
+                esac ;;
+            *) normalized="$normalized/$part" ;;
+        esac
+        case "$rest" in
+            */*) rest=${rest#*/} ;;
+            *) break ;;
+        esac
+    done
+
+    key=$(printf '%s' "$normalized" | LC_ALL=C tr 'A-Z' 'a-z') || exit 1
+
+    # Each line is a normalized Windows prefix, a TAB, and an Android node.
+    # The generator puts the longest prefixes first. No eval or word splitting.
+    tab=$(printf '\t')
+    node=
+    while IFS= read -r row; do
+        case "$row" in
+            *"$tab"*)
+                prefix=${row%%"$tab"*}
+                candidate=${row#*"$tab"}
+                [ -n "$prefix" ] && [ -n "$candidate" ] || continue
+                case "$key" in
+                    "$prefix"|"$prefix"/*) node=$candidate; break ;;
+                esac ;;
+        esac
+    done <<RS4A_PCPATH_ROWS
+$_rs4a_pcpath_map
+RS4A_PCPATH_ROWS
+    [ -n "$node" ] || missing
+
+    # Drop the matched components from the un-folded path.
+    tail=$normalized
+    drop=$prefix
+    while :; do
+        case "$tail" in
+            */*) tail=${tail#*/} ;;
+            *) tail= ;;
+        esac
+        case "$drop" in
+            */*) drop=${drop#*/} ;;
+            *) break ;;
+        esac
+    done
+
+    target="$root/$node${tail:+/$tail}"
+    # Translate only; the calling command checks its filesystem requirements.
+    printf '%s\n' "$target"
+)

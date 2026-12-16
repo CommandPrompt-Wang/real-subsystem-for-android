@@ -35,8 +35,9 @@ Thumbs.db
 /.qmake.cache
 /.qmake.stash
 
-# 例外：exe 图标的资源脚本是手写的源码，不是构建产物
+# 例外：exe 图标的资源脚本和 Shell 启动脚本是手写源码，不是构建产物
 !appicon.rc
+!shell/env_win.rc
 
 # qtcreator generated files
 *.pro.user*
