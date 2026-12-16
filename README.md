@@ -20,6 +20,17 @@
 - **响应应用新建窗口**：应用自己新开窗口时（例如微信中打开小程序、Edge 新建窗口），桌面上补一路对应的镜像窗口。通过设备任务栈识别新窗口，默认开启，可在“设置 → 兼容性 → 尝试响应窗口创建功能”关闭；关闭后新窗口仍在原窗口中显示。
 - **窗口状态记忆**：按设备和应用分别记录窗口尺寸与位置，于下次打开时恢复。
 
+<div class="media-card">
+  <img
+    src="assets/img/screen-and-app-windows.png"
+    alt="多个窗口可同时运行"
+  />
+  <p class="desc">
+    多个窗口可同时运行
+  </p>
+</div>
+
+
 ### 声音转发
 
 - **按系统版本自动选择链路**：
@@ -44,6 +55,16 @@
 
 本机真实笔输入与压感已由用户验证；笔点击导致菜单重复触发的问题已修复并复测。当前测试笔不支持倾斜和侧键，相关字段及橡皮擦只有自动化或通道验证，仍需相应硬件实测。
 
+<div class="media-card">
+  <img
+    src="assets/img/local-ime.png"
+    alt="在 Android 文件管理器中使用 Windows 本机输入法"
+  />
+  <p class="desc">
+    使用 Windows 原生输入法
+  </p>
+</div>
+
 投屏窗口返回按钮右侧提供“旋转屏幕”按钮（Sync 图标），分别操作当前主屏或应用虚拟屏。旋转后普通窗口尽量保持内容区高度，按新画面比例调整宽度；受桌面边界及最小尺寸限制时等比调整，最大化或全屏保持原状态。
 
 应用虚拟屏标题栏提供“切到后台”：将现有任务移入 Android 主屏后台，停止该窗口的投屏和本机音频需求。再次从 RSA 打开时，当前进程内登记的后台任务会先按设备、开机标识及组件核对，再迁回虚拟屏。关闭按钮仍删除该窗口的任务。新建任务允许出现在 Android 最近任务列表中；应用自身排除最近任务时，后台操作会报告该限制。此功能使用 Android 11 及以上的任务事务接口，已在 TB710FU 上以 uid 2000 验证任务往返；其它 ROM 与页面内容保留仍需实测。
@@ -63,11 +84,32 @@
     - **模拟磁盘（需 Root）**：经 Root 授权后，在 Android 中注册名为 `Windows` 的公共存储卷（Stub Volume），系统自带文件管理器可直接访问电脑目录。
   - **访问边界**：限制路径逃逸，未授权的写操作会被拒绝，断线后自动清理连接及活动卷，并保留写入屏障。
 
+<div class="media-card">
+  <img
+    src="assets/img/bidirectional-storage.png"
+    alt="Android 与 Windows 双向访问对方的文件系统"
+  />
+  <p class="desc">
+    左：Android 侧电脑共享节点　右：Windows 资源管理器浏览手机目录　背后是带宽估计界面
+  </p>
+</div>
+
 ### 设备发现与状态
 
 - 支持 USB 有线调试与 Wi-Fi 无线连接。
 - 通过 mDNS（DNS-SD）自动发现开启无线调试的设备，并提供图形化配对码连接流程。
 - 显示设备型号、电量、USB 链路速率，并以图表实时展示传输带宽。
+
+<div class="media-card">
+  <img
+    src="assets/img/device-connection.png"
+    alt="主界面"
+  />
+  <p class="desc">
+    主界面
+  </p>
+</div>
+
 
 ### 界面
 
@@ -311,3 +353,24 @@ adb_gone_tcp_serial=192.168.1.5:5555
 - **LineageOS 项目**：调试中对照了 lineage-23.0 源码里的 stub 卷挂载，以及 ExternalStorageProvider 对卷名、可见性与弹出的处理。[StubVolume.cpp](https://github.com/LineageOS/android_system_vold/blob/lineage-23.0/model/StubVolume.cpp) · [ExternalStorageProvider.java](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.0/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java)
 - **Cygwin 项目**：用户指南中关于盘符、路径映射和符号链接的说明，为评估如何在单个目录树中呈现 Windows 存储提供了参考。RSA 的只读目录服务使用 Go 实现，运行时无需安装 Cygwin。[Cygwin 用户指南，第 3 章](https://cygwin.com/cygwin-ug-net/using.html)
 - **dsh-Go 项目**：其后台屏（background display）实现解决了部分厂商 ROM 上独立应用窗口显示不正确、窗口尺寸为 0、出现浮窗边框的问题。RSA 在虚拟屏应用窗口中处理同类兼容问题时参考了这一做法，未使用其代码。[dsh-Go](https://github.com/ccch1mneyyy/dsh-Go)
+
+
+
+<style>
+.media-card {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.media-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.media-card .desc {
+  margin: 8px 0 0;
+  color: #888;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}    
+</style>
