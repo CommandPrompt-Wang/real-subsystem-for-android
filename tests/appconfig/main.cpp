@@ -187,6 +187,7 @@ void testRoundTrip()
     AppConfig::audioBackend = AppConfig::AudioBackend::Sndcpy;
     AppConfig::audioRoutes = {3, 0, 2};
     AppConfig::syncSystemVolume = false;
+    AppConfig::rootShortcutLaunch = true;
     AppConfig::adbPath = QStringLiteral("D:/tools/platform-tools/adb.exe");
     AppConfig::save();
 
@@ -236,6 +237,7 @@ void testRoundTrip()
     CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#12AB34"));
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
     CHECK(!AppConfig::syncSystemVolume);
+    CHECK(AppConfig::rootShortcutLaunch);
     CHECK(AppConfig::audioRoutes[0] == 3);
     CHECK(AppConfig::audioRoutes[1] == 0);
     CHECK(AppConfig::audioRoutes[2] == 2);

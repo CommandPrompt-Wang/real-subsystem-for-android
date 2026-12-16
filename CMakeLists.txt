@@ -55,6 +55,7 @@ qt_add_executable(rs4a
     app/bandwidth.h app/bandwidth.cpp
     adb/usblinkspeed.h adb/usblinkspeed.cpp
     ui/widgets/bandwidthchart.h ui/widgets/bandwidthchart.cpp
+    app/applauncher.h
     app/sessionbus.h app/sessionbus.cpp
     app/pcsmbcredentials.h app/pcsmbcredentials.cpp
     app/linkedconnections.h app/linkedconnections.cpp
@@ -373,6 +374,7 @@ endif()
 # =============================================================================
 ela_widget_tools_link(rs4a)
 
+add_subdirectory(tests/app_launcher)
 add_subdirectory(tests/input_router)
 add_subdirectory(tests/audio_mixer)
 add_subdirectory(tests/async_cleanup)

@@ -1216,13 +1216,13 @@ QHash<QString, QList<AppShortcut>> Utils::parseShortcuts(const QString& output)
                 const QRegularExpressionMatch ma = reAct.match(inner);
                 if (ma.hasMatch())
                 {
-                    args << QStringLiteral("-a") << shellQuote(ma.captured(1));
+                    args << QStringLiteral("-a") << ma.captured(1);
                 }
 
                 const QRegularExpressionMatch md = reDat.match(inner);
                 if (md.hasMatch())
                 {
-                    args << QStringLiteral("-d") << shellQuote(md.captured(1));
+                    args << QStringLiteral("-d") << md.captured(1);
                 }
 
                 const QRegularExpressionMatch mc = reCat.match(inner);
@@ -1235,7 +1235,7 @@ QHash<QString, QList<AppShortcut>> Utils::parseShortcuts(const QString& output)
                         const QString t = c.trimmed();
                         if (!t.isEmpty())
                         {
-                            args << QStringLiteral("-c") << shellQuote(t);
+                            args << QStringLiteral("-c") << t;
                         }
                     }
                 }
@@ -1244,7 +1244,7 @@ QHash<QString, QList<AppShortcut>> Utils::parseShortcuts(const QString& output)
                 if (mn.hasMatch())
                 {
                     // 有明确组件就用它，比让系统去解析 action 可靠得多。
-                    args << QStringLiteral("-n") << shellQuote(mn.captured(1));
+                    args << QStringLiteral("-n") << mn.captured(1);
                 }
                 else
                 {
@@ -1252,7 +1252,7 @@ QHash<QString, QList<AppShortcut>> Utils::parseShortcuts(const QString& output)
                     // 可能被别的应用抢走（实测 9/59 是这种）。
                     const QRegularExpressionMatch mpIn = rePkgIn.match(inner);
                     const QString scope = mpIn.hasMatch() ? mpIn.captured(1) : package;
-                    args << QStringLiteral("-p") << shellQuote(scope);
+                    args << QStringLiteral("-p") << scope;
                 }
             }
 
@@ -1281,7 +1281,7 @@ QHash<QString, QList<AppShortcut>> Utils::parseShortcuts(const QString& output)
                             if (!key.isEmpty())
                             {
                                 args << extraFlagFor(val)
-                                     << shellQuote(key) << shellQuote(val);
+                                     << key << val;
                             }
                         }
                     }

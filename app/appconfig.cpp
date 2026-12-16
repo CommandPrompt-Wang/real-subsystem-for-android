@@ -567,6 +567,7 @@ QString serializeSettings()
     out << QStringLiteral("keyboard:");
     out << QStringLiteral("  # 把键盘输入标记为 UHID 硬件键盘，Android 不再弹软键盘");
     out << QStringLiteral("  preventSoftKeyboard: ") + boolText(AppConfig::preventSoftKeyboard);
+    out << QStringLiteral("  rootShortcutLaunch: ") + boolText(AppConfig::rootShortcutLaunch);
     out << QStringLiteral("  forwardLocalIme: ") + boolText(AppConfig::forwardLocalIme);
     out << QStringLiteral("  inputMouse: ") + QString::number(AppConfig::inputTargets[0]);
     out << QStringLiteral("  inputPen: ") + QString::number(AppConfig::inputTargets[1]);
@@ -636,6 +637,7 @@ void applyDefaults()
     AppConfig::syncWindowCreation = true;
     AppConfig::preventSoftKeyboard = true;
     AppConfig::forwardLocalIme = true;
+    AppConfig::rootShortcutLaunch = false;
     AppConfig::inputTargets = {0, 1, 2};
     AppConfig::framePerformanceLog = false;
     AppConfig::activityEventLog = false;
@@ -695,6 +697,7 @@ void applyValues(const QHash<QString, QString>& values)
         boolValue(values, QStringLiteral("screen/syncWindowCreation"), true);
     AppConfig::preventSoftKeyboard =
         boolValue(values, QStringLiteral("keyboard/preventSoftKeyboard"), true);
+    AppConfig::rootShortcutLaunch = boolValue(values, QStringLiteral("keyboard/rootShortcutLaunch"), false);
     AppConfig::forwardLocalIme = boolValue(values, QStringLiteral("keyboard/forwardLocalIme"), true);
     for (int i = 0; i < 3; ++i) {
         const QString key = QStringLiteral("keyboard/") + QStringList{"inputMouse", "inputPen", "inputTouch"}[i];

@@ -785,6 +785,17 @@ SettingsPage::SettingsPage(QWidget* parent)
         });
     }
 
+    {
+        auto row = addDrawerRow(compatInput, QStringLiteral("使用 Root 启动受限快捷方式"),
+            QStringLiteral("Shell 和辅助 APK 无法启动时允许使用 su，需要 Root 授权，仅作用于快捷方式。"));
+        auto* toggle = new ElaToggleSwitch(row.widget);
+        toggle->setIsToggled(AppConfig::rootShortcutLaunch);
+        row.layout->addWidget(toggle);
+        connect(toggle, &ElaToggleSwitch::toggled, this, [](bool enabled) {
+            AppConfig::rootShortcutLaunch = enabled; AppConfig::save();
+        });
+    }
+
     // 声音：采集后端与采集范围
     auto* compatAudio = addSettingsDrawer(QStringLiteral("声音"));
     {

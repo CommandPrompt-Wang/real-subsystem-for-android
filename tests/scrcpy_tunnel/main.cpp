@@ -1,3 +1,6 @@
+#include "adb/utils.h"
+#include <QEventLoop>
+#include "app/applauncher.h"
 // 真机回归：先占用本次会话的 reverse 端点，验证 forward 建链和回收。
 #include "appconfig.h"
 #include "scrcpy/scrcpyconnection.h"
@@ -14,14 +17,17 @@
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    const bool normalLayoutTest = app.arguments().contains("--app-layout");
+    const bool admLayoutTest = app.arguments().contains("--shortcut-adm") || normalLayoutTest;
+    const bool shortcutTest = app.arguments().contains("--shortcut") || admLayoutTest;
     const bool penTest = app.arguments().contains("--pen");
     const bool routingTest = app.arguments().contains("--routing");
     const bool audioTest = app.arguments().contains("--audio");
     const bool mainTouch = app.arguments().contains("--touch-main");
     const bool mixedTouch = app.arguments().contains("--mixed-touch-main");
     const bool mainPen = app.arguments().contains("--pen-main");
-    if (argc != 3 && !(argc == 4 && (penTest || mainTouch || mainPen || mixedTouch || routingTest || audioTest))) {
-        qCritical() << "Usage: scrcpy_tunnel_test <adb.exe> <serial> [--audio|--pen|--routing|--touch-main|--pen-main|--mixed-touch-main]";
+    if (argc != 3 && !(argc == 4 && (penTest || mainTouch || mainPen || mixedTouch || routingTest || audioTest || shortcutTest))) {
+        qCritical() << "Usage: scrcpy_tunnel_test <adb.exe> <serial> [--audio|--pen|--routing|--touch-main|--pen-main|--mixed-touch-main|--shortcut|--shortcut-adm|--app-layout]";
         return 1;
     }
     AppConfig::adbPath = app.arguments().at(1);
@@ -125,9 +131,57 @@ int main(int argc, char** argv)
         }
     });
     const auto check = [&] {
-        if (!video || !control || stopping) return;
+        if (!video || !control || stopping || (shortcutTest && conn.virtualDisplayId() <= 0)) return;
         stopping = true;
-        if (audioTest) {
+        if (shortcutTest) {
+            const int display = conn.virtualDisplayId();
+            AppLaunch::Request request;
+            request.adb = AppConfig::adbPath; request.serial = serial; request.display = display;
+            request.package = "com.microsoft.emmx"; request.shortcutId = "dynamic-new-incognito-tab-shortcut";
+            request.intent = {"-a", "chromium.shortcut.action.OPEN_NEW_INCOGNITO_WINDOW", "-n", "com.microsoft.emmx/org.chromium.chrome.browser.LauncherShortcutActivity"};
+            if (admLayoutTest) {
+                request.package = "com.dv.adm";
+                request.intent = {"-n", "com.dv.adm/com.dv.get.Main"};
+            }
+            QByteArray output;
+            const auto shell = "su 2000 -c " + AppLaunch::quote(AppLaunch::command(request));
+            if (!admLayoutTest) adb({"shell", shell}, &output);
+            if (!admLayoutTest) qInfo() << "shell denied" << AppLaunch::permissionDenied(QString::fromUtf8(output));
+            if (!admLayoutTest && !AppLaunch::permissionDenied(QString::fromUtf8(output))) qWarning() << "Shell comparison inconclusive on this ROM; continue Root verification";
+            request.allowRoot = true;
+            QEventLoop launchLoop;
+            bool launched = false;
+            if (normalLayoutTest) { launched = conn.startApp("com.dv.adm"); QTimer::singleShot(1000, &launchLoop, &QEventLoop::quit); }
+            else AppLaunch::Job::start(request, &launchLoop, [&](const AppLaunch::Result& result) {
+                launched = result.backend == AppLaunch::Backend::Root && result.outcome == AppLaunch::Outcome::Started;
+                qInfo() << "root launch" << launched << result.detail;
+                launchLoop.quit();
+            }, {}, AppLaunch::Backend::Root);
+            QTimer::singleShot(35000, &launchLoop, &QEventLoop::quit);
+            launchLoop.exec();
+            if (!launched) penFailed = true;
+            if (!conn.resizeVirtualDisplay(640, 960)) penFailed = true;
+            QTimer::singleShot(2500, &conn, [&, display] {
+                QByteArray tasks;
+                const bool listed = adb({"shell", "am stack list"}, &tasks);
+                const QString text = QString::fromUtf8(tasks);
+                qInfo() << "launch display verified" << display;
+                bool parsed = false;
+                const auto entries = Utils::parseDisplayTasks(text, display, &parsed);
+                bool found = false;
+                for (const auto& task : entries) found |= task.package == (admLayoutTest ? "com.dv.adm" : "com.microsoft.emmx");
+                const QString block = text.split(QRegularExpression("(?=RootTask id=)")).filter(QRegularExpression(QString("displayId=%1(?: |\\r|\\n)").arg(display))).join("\n");
+                const bool fullscreen = block.contains("mWindowingMode=fullscreen") && !block.contains("mWindowingMode=freeform");
+                const bool resized = frame == QSize(640, 960) && block.contains("bounds=[0,0][640,960]");
+                qInfo() << "fullscreen / resized" << fullscreen << resized << frame;
+                if (!fullscreen || !resized) penFailed = true;
+                if (!listed || !parsed || !found) penFailed = true;
+                // Remove only tasks in our own temporary display before stopping it.
+                auto matches = QRegularExpression("(?:RootTask|Stack) id=(\\d+).*displayId=(\\d+)").globalMatch(text);
+                while (matches.hasNext()) { auto match = matches.next(); if (match.captured(2).toInt() == display) adb({"shell","am","stack","remove",match.captured(1)}); }
+                conn.stop();
+            });
+        } else if (audioTest) {
             audioStage = 1;
             audioClock.start();
             conn.configureAudio({}, {}, true, true);
@@ -212,6 +266,8 @@ int main(int argc, char** argv)
             QTimer::singleShot(delay + 500, &conn, &ScrcpyConnection::stop);
         } else QTimer::singleShot(0, &conn, &ScrcpyConnection::stop);
     };
+    QObject::connect(&conn, &ScrcpyConnection::virtualDisplayIdChanged, &app, [&](int) { check(); });
+    QObject::connect(&conn, &ScrcpyConnection::streamInfoChanged, &app, [&](const Scrcpy::SessionInfo& info) { frame = info.videoSize; });
     QObject::connect(&conn, &ScrcpyConnection::sessionReady, &app,
         [&](const QString& name, quint32, const QSize& size) {
             video = !name.isEmpty() && size.isValid();
@@ -233,7 +289,9 @@ int main(int argc, char** argv)
         params.audio = audioTest || !(penTest || mainTouch || mainPen || mixedTouch || routingTest);
         if (audioTest) params.audioSource = "playback";
         if (mainTouch || mainPen || mixedTouch) params.maxSize = 1280;
-        if (penTest || routingTest || audioTest) params.newDisplay = "800x600";
+        if (shortcutTest) params.audio = false;
+        if (penTest || routingTest || audioTest || shortcutTest) params.newDisplay = "800x600";
+        if (shortcutTest) params.flexDisplay = true;
         conn.start(serial, params);
     });
     QTimer::singleShot(25000, &app, [&] { app.exit(3); });

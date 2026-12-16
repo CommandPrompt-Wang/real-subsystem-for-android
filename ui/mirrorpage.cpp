@@ -1,3 +1,4 @@
+#include "app/applauncher.h"
 #include "mirrorpage.h"
 #include "pinyinsearch.h"
 #include <QShortcut>
@@ -319,7 +320,6 @@ MirrorPage::MirrorPage(QWidget* parent)
     m_appActivities = new AdbCommand(this);
     m_appLaunch = new AdbCommand(this);
     m_appForceStop = new AdbCommand(this);
-    m_appIntent = new AdbCommand(this);
     m_appShortcuts = new AdbCommand(this);
     m_appWmSize = new AdbCommand(this);
     m_appStackList = new AdbCommand(this);
@@ -343,7 +343,6 @@ MirrorPage::MirrorPage(QWidget* parent)
     connect(m_taskWatchTimer, &QTimer::timeout, this, &MirrorPage::pollTaskWatch);
     connect(m_taskWatchCommand, &AdbCommand::finished, this, &MirrorPage::onTaskWatchFinished);
     // 送进虚拟屏的那条 intent 单独接：它失败必须**弹窗**（见 onAppIntentFinished）。
-    connect(m_appIntent, &AdbCommand::finished, this, &MirrorPage::onAppIntentFinished);
 
     // 下面三条是"发出去就不管结果"的一次性命令（在主屏启动 / 强行终止 / 应用设置）。
     // 成功没什么可说的，但**失败必须说出来** —— 否则用户点了没反应，只能猜是没连上、
@@ -1257,31 +1256,28 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
         session->setVirtualBackTarget(
             backTargetPackage(display.package, intent));
 
-        // 记下"这是哪件事"，失败时弹窗才说得出是哪个入口（m_appIntent 是共用的）。
+        // 启动回调携带请求标签，避免并行启动时混淆错误来源。
         m_intentLabel = display.label;
 
-        log(QStringLiteral("在虚拟屏 %1 上执行 am start %2")
+        log(QStringLiteral("在虚拟屏 %1 上启动 Intent：%2")
                 .arg(displayId)
                 .arg(intent.join(QLatin1Char(' '))));
 
-        m_appIntent->start(QStringList{QStringLiteral("-s"),
-                                       appAdbSerial(),
-                                       QStringLiteral("shell"),
-                                       QStringLiteral("am"),
-                                       QStringLiteral("start"),
-                                       QStringLiteral("--display"),
-                                       QString::number(displayId)}
-                           + QStringList{QStringLiteral("-f"),
-                                         QStringLiteral("0x10000000")}
-                           + [&intent]() {
-                                 QStringList quoted;
-                                 quoted.reserve(intent.size());
-                                 for (const QString& arg : intent)
-                                 {
-                                     quoted.append(Utils::shellQuote(arg));
-                                 }
-                                 return quoted;
-                             }());
+        AppLaunch::Request request;
+        request.adb = AppConfig::adbPath;
+        request.serial = session->serial();
+        request.package = display.package;
+        request.shortcutId = display.shortcutId;
+        request.intent = intent;
+        request.display = displayId;
+        request.allowRoot = AppConfig::rootShortcutLaunch;
+        const QString launchLabel = display.label;
+        AppLaunch::Job::start(request, session, [this, launchLabel](const AppLaunch::Result& result) {
+            m_intentLabel = launchLabel;
+            log(QStringLiteral("启动后端：%1").arg(result.backend == AppLaunch::Backend::Root ? "Root" : result.backend == AppLaunch::Backend::Companion ? "APK" : "Shell"));
+            onAppIntentFinished(result.outcome == AppLaunch::Outcome::Started, result.detail,
+                                result.outcome == AppLaunch::Outcome::Started ? QString() : result.detail);
+        });
         return;
     }
 }
@@ -1778,7 +1774,7 @@ void MirrorPage::onAppIntentFinished(bool ok, const QString& output, const QStri
 
     const QString what = m_intentLabel.isEmpty() ? QStringLiteral("这个入口") : m_intentLabel;
     const QString hint = QStringLiteral("无法打开“%1”。\n\n%2\n\n"
-                                        "（同类入口里有一部分本来就是这样：应用把界面设成"
+                                        "（可在设置 → 兼容性 → 输入与键盘启用 Root 快捷方式启动。部分应用把界面设成"
                                         "不对外导出，只允许它自己拉起。）")
                              .arg(what, reason);
 
@@ -2410,7 +2406,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                                         const QString& title,
                                         int moveRootTaskId,
                                         bool forked,
-                                        int sourceDisplayId)
+                                        int sourceDisplayId, const QString& shortcutId)
 {
     ScrcpyConnection* conn = SessionBus::instance()->connection();
     if (!conn || package.isEmpty())
@@ -2515,6 +2511,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     m_appDisplays.append(AppDisplay{session, key, package, label, windowTitle, -1, intentArgs,
                                     moveRootTaskId, moveRootTaskId > 0 ? moveRootTaskId : -1,
                                     sourceDisplayId});
+    m_appDisplays.last().shortcutId = shortcutId;
     // 音频定向：应用窗口只抓这个应用的音频，主屏其他应用的声音不会被带过来。
     session->setAudioTargetPackage(package);
     session->start(conn->serial(), params);
@@ -2605,16 +2602,16 @@ void MirrorPage::openAppSettings(const DeviceApp& app)
         QStringLiteral("-f"),
         QStringLiteral("0x10000000"),
         QStringLiteral("-n"),
-        Utils::shellQuote(
-            QStringLiteral("com.android.settings/.applications.InstalledAppDetails")),
+        QStringLiteral("com.android.settings/.applications.InstalledAppDetails"),
         QStringLiteral("-d"),
-        Utils::shellQuote(QStringLiteral("package:%1").arg(app.package))};
+        QStringLiteral("package:%1").arg(app.package)};
 
     if (m_deviceSize.isEmpty() || m_deviceSizeSerial != conn->serial())
     {
         // 与“启动”同一条路：分辨率还不知道就先查，回来再继续。
         m_pendingAppPackage = app.package;
         m_pendingAppIntent = intent;
+        m_pendingShortcutId.clear();
         m_pendingAppLabel = QStringLiteral("应用设置");
         m_pendingAppTitle = app.name;
         m_wmSizeRequestSerial = conn->serial();
@@ -2659,6 +2656,7 @@ void MirrorPage::openShortcut(const DeviceApp& app, const AppShortcut& shortcut)
     {
         m_pendingAppPackage = app.package;
         m_pendingAppIntent = shortcut.intentArgs;
+        m_pendingShortcutId = shortcut.id;
         m_pendingAppLabel = shortcut.label;
         m_pendingAppTitle = app.name;
         m_wmSizeRequestSerial = conn->serial();
@@ -2671,7 +2669,7 @@ void MirrorPage::openShortcut(const DeviceApp& app, const AppShortcut& shortcut)
         return;
     }
 
-    startAppDisplaySession(app.package, shortcut.intentArgs, shortcut.label, app.name);
+    startAppDisplaySession(app.package, shortcut.intentArgs, shortcut.label, app.name, 0, false, 0, shortcut.id);
 }
 
 void MirrorPage::onAppsWmSizeFinished(bool ok, const QString& output, const QString& errorMessage)
@@ -2679,6 +2677,7 @@ void MirrorPage::onAppsWmSizeFinished(bool ok, const QString& output, const QStr
     const QString package = m_pendingAppPackage;
     const QString title = m_pendingAppTitle;
     const QStringList intent = m_pendingAppIntent;
+    const QString shortcutId = std::exchange(m_pendingShortcutId, QString());
     const QString label = m_pendingAppLabel;
     const QString serial = m_wmSizeRequestSerial;
     m_wmSizeRequestSerial.clear();
@@ -2721,7 +2720,7 @@ void MirrorPage::onAppsWmSizeFinished(bool ok, const QString& output, const QStr
         }
         else
         {
-            startAppDisplaySession(package, intent, label, title);
+            startAppDisplaySession(package, intent, label, title, 0, false, 0, shortcutId);
         }
     }
 }

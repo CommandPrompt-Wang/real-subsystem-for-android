@@ -323,7 +323,8 @@ private:
                                const QString& title = {},
                                int moveRootTaskId = 0,
                                bool forked = false,
-                               int sourceDisplayId = 0);
+                               int sourceDisplayId = 0,
+                               const QString& shortcutId = {});
 
     /// 某一路虚拟屏报出了 display id：记下来，并把它欠着的 intent 发出去。
     void onAppDisplayIdReady(MirrorSession* session, int displayId);
@@ -406,7 +407,6 @@ private:
     AdbCommand* m_appActivities{nullptr};
     AdbCommand* m_appLaunch{nullptr};
     AdbCommand* m_appForceStop{nullptr};
-    AdbCommand* m_appIntent{nullptr};
     /// `dumpsys shortcut` 专用。与主链并行，所以必须是独立实例。
     AdbCommand* m_appShortcuts{nullptr};
 
@@ -472,7 +472,7 @@ private:
 
     /// 正在飞的那条 intent 是"哪件事"，用于失败弹窗的标题。
     ///
-    /// m_appIntent 是一个共用的 AdbCommand，回调里认不出是谁发的，所以发之前先记下。
+    /// 启动 Job 完成时按该请求的标签展示错误。
     QString m_intentLabel;
 
     /// “应用”区是否已经自动扫过一轮。
@@ -537,6 +537,7 @@ private:
         int taskId{-1};
         int sourceDisplayId{0};
         bool videoReady{false};
+        QString shortcutId;
     };
     QList<AppDisplay> m_appDisplays;
 
@@ -567,6 +568,7 @@ private:
     QString m_pendingAppPackage;
     QString m_pendingAppTitle;
     QStringList m_pendingAppIntent;
+    QString m_pendingShortcutId;
     /// 与 m_pendingAppIntent 配套的名字，查完分辨率后一起交回 startAppDisplaySession。
     QString m_pendingAppLabel;
 };

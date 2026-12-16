@@ -1844,3 +1844,86 @@ index 4e4717f..f4422a5 100644
  
      @Test
      public void testSerializeClipboard() throws IOException {
+diff --git a/server/src/main/java/com/genymobile/scrcpy/LaunchIntent.java b/server/src/main/java/com/genymobile/scrcpy/LaunchIntent.java
+new file mode 100644
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/LaunchIntent.java
+@@ -0,0 +1,78 @@
++package com.genymobile.scrcpy;
++
++import android.app.ActivityOptions;
++import android.app.PendingIntent;
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.net.Uri;
++import android.os.Bundle;
++import android.os.Looper;
++import android.os.UserHandle;
++
++/** One-shot structured Intent launcher, with the same task semantics as Device.startApp(). */
++public final class LaunchIntent {
++    private LaunchIntent() { }
++
++    public static void main(String[] args) {
++        int status = 1;
++        try {
++            Looper.prepareMainLooper();
++            Workarounds.apply();
++            int display = Integer.parseInt(args[0]);
++            int user = Integer.parseInt(args[1]);
++            Intent intent = new Intent();
++            for (int i = 2; i < args.length; ++i) {
++                String option = args[i];
++                String value = args[++i];
++                switch (option) {
++                    case "-a": intent.setAction(value); break;
++                    case "-d": intent.setData(Uri.parse(value)); break;
++                    case "-c": intent.addCategory(value); break;
++                    case "-n":
++                        ComponentName component = ComponentName.unflattenFromString(value);
++                        if (component == null) { throw new IllegalArgumentException("Invalid component"); }
++                        intent.setComponent(component);
++                        break;
++                    case "-p": intent.setPackage(value); break;
++                    case "-f": intent.addFlags(Integer.decode(value)); break;
++                    case "--es": intent.putExtra(value, args[++i]); break;
++                    case "--ei": intent.putExtra(value, Integer.parseInt(args[++i])); break;
++                    case "--el": intent.putExtra(value, Long.parseLong(args[++i])); break;
++                    case "--ez": intent.putExtra(value, Boolean.parseBoolean(args[++i])); break;
++                    default: throw new IllegalArgumentException("Unsupported Intent option: " + option);
++                }
++            }
++            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
++                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
++            ActivityOptions options = ActivityOptions.makeBasic();
++            options.setLaunchDisplayId(display);
++            if (user < 0) {
++                user = (Integer) Class.forName("android.app.ActivityManager").getMethod("getCurrentUser").invoke(null);
++            }
++            UserHandle handle = UserHandle.class.getConstructor(int.class).newInstance(user);
++            PendingIntent pending = (PendingIntent) PendingIntent.class.getMethod("getActivityAsUser",
++                    Context.class, int.class, Intent.class, int.class, Bundle.class, UserHandle.class)
++                    .invoke(null, FakeContext.get(), display, intent,
++                            PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE, null, handle);
++            try {
++                pending.send(FakeContext.get(), 0, null, null, null, null, options.toBundle());
++                System.out.println("Started");
++                status = 0;
++            } catch (Throwable failure) {
++                try {
++                    pending.cancel();
++                } catch (Throwable cancelFailure) {
++                    failure.addSuppressed(cancelFailure);
++                }
++                throw failure;
++            }
++            // FLAG_ONE_SHOT consumes the sender on success. Root may create a
++            // shell-owned sender, but cannot explicitly cancel that consumed token.
++        } catch (Throwable error) {
++            error.printStackTrace(System.out);
++        }
++        System.out.flush();
++        System.exit(status);
++    }
++}

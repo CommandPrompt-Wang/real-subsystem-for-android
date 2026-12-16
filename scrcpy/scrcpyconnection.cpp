@@ -848,9 +848,20 @@ void ScrcpyConnection::stepPush(quint64 gen)
                    fail(QStringLiteral("推送 scrcpy-server 失败：%1").arg(adbMessage(err, out)));
                    return;
                }
-               emit logMessage(QStringLiteral("server 已在设备上就位"));
-               setState(State::Tunneling);
-               stepTunnel(gen);
+               // scrcpy cleanup unlinks its own jar immediately. Keep the one-shot
+               // Intent entry point available for launches after the server starts.
+               runAdb({QStringLiteral("-s"), m_serial, QStringLiteral("shell"),
+                       QStringLiteral("cp -f /data/local/tmp/scrcpy-server.jar /data/local/tmp/rs4a-launch.jar")},
+                      [this, gen](bool copied, const QByteArray& copyOut, const QByteArray& copyErr) {
+                          if (!alive(gen)) return;
+                          if (!copied) {
+                              fail(QStringLiteral("部署应用启动载荷失败：%1").arg(adbMessage(copyErr, copyOut)));
+                              return;
+                          }
+                          emit logMessage(QStringLiteral("server 已在设备上就位"));
+                          setState(State::Tunneling);
+                          stepTunnel(gen);
+                      });
            });
 }
 

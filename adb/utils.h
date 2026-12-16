@@ -49,7 +49,7 @@ struct AppShortcut
     QString label;
 
     /// 拼好的 `am start` 参数（**不含** `--display`，那要等虚拟屏 id 才知道）。
-    /// 里面的值都已经过 Utils::shellQuote()。
+    /// 参数保持原始值，由启动后端统一进行 shell 转义。
     QStringList intentArgs;
 };
 

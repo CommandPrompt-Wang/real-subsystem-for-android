@@ -36,6 +36,7 @@ inline bool syncWindowCreation = true;
 /// 使用 UHID 硬件键盘，阻止 Android 弹出软键盘。
 inline bool preventSoftKeyboard = true;
 inline bool forwardLocalIme = true;
+inline bool rootShortcutLaunch = false;
 // Mouse, pen, touch. -1 disables that source.
 inline std::array<int, 3> inputTargets{0, 1, 2};
 
