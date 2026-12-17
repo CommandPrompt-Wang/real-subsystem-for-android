@@ -134,6 +134,15 @@ public final class Rs4aVolumeStateTest {
         }
     }
 
+    private static String topMountInfo(File path) throws Exception {
+        String top = null;
+        for (String line : Files.readAllLines(new File("/proc/self/mountinfo").toPath(), StandardCharsets.UTF_8)) {
+            String[] fields = line.split(" ", 6);
+            if (fields.length >= 6 && fields[4].equals(path.getPath())) top = line;
+        }
+        return top;
+    }
+
     private static void checkGuard(File directory) throws Exception {
         String uuid = "00000000-0000-0000-0000-000000000001";
         File mount = new File(directory, "guard-test");
@@ -141,6 +150,9 @@ public final class Rs4aVolumeStateTest {
         try {
             if (!Rs4aVolume.isGuardMount(mount.getPath(), uuid))
                 throw new AssertionError("Guard was not recognized");
+            String info = topMountInfo(mount);
+            if (info == null || !info.contains(" rw,") || !info.contains("nr_inodes=1"))
+                throw new AssertionError("Guard is not the constrained rw tmpfs");
             Rs4aVolume.verifyCleanupMount(mount, uuid);
             if (new ProcessBuilder("mkdir", new File(mount, "blocked").getPath()).start().waitFor() == 0)
                 throw new AssertionError("Guard allowed a write");
@@ -174,6 +186,23 @@ public final class Rs4aVolumeStateTest {
             if (new ProcessBuilder("umount", mount.getPath()).start().waitFor() != 0)
                 throw new AssertionError("Cannot unmount test guard");
             if (!mount.delete()) throw new AssertionError("Cannot remove test directory");
+        }
+        File legacy = new File(directory, "legacy-guard-test");
+        if (!legacy.mkdir()) throw new AssertionError("Cannot create legacy guard test directory");
+        try {
+            if (new ProcessBuilder("mount", "-t", "tmpfs", "-o", "ro,mode=000,nosuid,nodev,noexec",
+                    "rs4a-guard-" + uuid, legacy.getPath()).start().waitFor() != 0)
+                throw new AssertionError("Cannot mount legacy guard");
+            Rs4aVolume.ensureGuard(legacy, uuid);
+            String info = topMountInfo(legacy);
+            if (info == null || !info.contains(" rw,") || !info.contains("nr_inodes=1")
+                    || !Rs4aVolume.isGuardMount(legacy.getPath(), uuid)
+                    || new ProcessBuilder("mkdir", new File(legacy, "blocked").getPath()).start().waitFor() == 0)
+                throw new AssertionError("Legacy guard was not upgraded");
+        } finally {
+            if (new ProcessBuilder("umount", legacy.getPath()).start().waitFor() != 0)
+                throw new AssertionError("Cannot unmount upgraded guard");
+            if (!legacy.delete()) throw new AssertionError("Cannot remove legacy guard directory");
         }
         File occupied = new File(directory, "occupied-test");
         if (!occupied.mkdir()) throw new AssertionError("Cannot create occupied test directory");

@@ -18,32 +18,54 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
+	"golang.org/x/sys/unix"
 )
+
+type readRecord struct {
+	handle *fileHandle
+	offset int64
+	data   []byte
+}
 
 type backend struct {
 	client   http.Client
 	token    string
 	writable bool
+	mu       sync.Mutex
+	handles  map[*fileHandle]struct{}
+	versions map[string]uint64
+	reads    []readRecord
+}
+
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, body)
+	body.Close()
 }
 
 func (b *backend) request(ctx context.Context, operation string, args url.Values, payload ...io.Reader) (io.ReadCloser, syscall.Errno) {
 	method := http.MethodGet
 	switch operation {
-	case "open", "close", "create", "mkdir", "unlink", "rmdir", "rename", "write", "sync", "truncate", "resize":
+	case "open", "close", "create", "mkdir", "unlink", "rmdir", "rename", "write", "sync", "truncate", "resize", "copyrange":
 		method = http.MethodPost
 	}
 	var input io.Reader
 	if len(payload) != 0 {
 		input = payload[0]
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://host/"+operation+"?"+args.Encode(), input)
+	// FUSE interrupt signals (for example Go runtime preemption or Android
+	// app signals) must not abort a write or read that may already be in
+	// flight on the host. Individual requests are bounded by the HTTP
+	// client's timeout instead.
+	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), method, "http://host/"+operation+"?"+args.Encode(), input)
 	if err != nil {
 		return nil, syscall.EINVAL
 	}
@@ -55,7 +77,7 @@ func (b *backend) request(ctx context.Context, operation string, args url.Values
 	if res.StatusCode == http.StatusOK {
 		return res.Body, 0
 	}
-	res.Body.Close()
+	drainAndClose(res.Body)
 	switch res.StatusCode {
 	case 404:
 		return nil, syscall.ENOENT
@@ -86,7 +108,7 @@ func (b *backend) metadata(ctx context.Context, op, name string, dst any) syscal
 	if errno != 0 {
 		return errno
 	}
-	defer body.Close()
+	defer drainAndClose(body)
 	if err := json.NewDecoder(io.LimitReader(body, 32<<20)).Decode(dst); err != nil {
 		return syscall.EIO
 	}
@@ -130,6 +152,9 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 		return nil, syscall.ENOENT
 	}
 	child := path.Join(n.Path(n.Root()), name)
+	if errno := n.b.flushPath(ctx, child, nil); errno != 0 {
+		return nil, errno
+	}
 	var e entry
 	if errno := n.b.metadata(ctx, "stat", child, &e); errno != 0 {
 		return nil, errno
@@ -142,8 +167,12 @@ func (n *node) Getattr(ctx context.Context, handle fs.FileHandle, out *fuse.Attr
 	if f, ok := handle.(*fileHandle); ok {
 		return f.Getattr(ctx, out)
 	}
+	path := n.Path(n.Root())
+	if errno := n.b.flushPath(ctx, path, nil); errno != 0 {
+		return errno
+	}
 	var e entry
-	if errno := n.b.metadata(ctx, "stat", n.Path(n.Root()), &e); errno != 0 {
+	if errno := n.b.metadata(ctx, "stat", path, &e); errno != 0 {
 		return errno
 	}
 	e.attr(&out.Attr, n.b.writable)
@@ -172,6 +201,9 @@ func (n *node) open(ctx context.Context, op, name string, flags uint32) (fs.File
 	if !n.b.writable && flags&syscall.O_ACCMODE != syscall.O_RDONLY {
 		return nil, 0, syscall.EROFS
 	}
+	if errno := n.b.flushPath(ctx, name, nil); errno != 0 {
+		return nil, 0, errno
+	}
 	args := url.Values{"path": {name}, "access": {strconv.FormatUint(uint64(flags&syscall.O_ACCMODE), 10)}}
 	if flags&syscall.O_TRUNC != 0 {
 		args.Set("truncate", "1")
@@ -183,58 +215,136 @@ func (n *node) open(ctx context.Context, op, name string, flags uint32) (fs.File
 	if errno != 0 {
 		return nil, 0, errno
 	}
-	defer body.Close()
+	defer drainAndClose(body)
 	var id string
 	if err := json.NewDecoder(io.LimitReader(body, 1024)).Decode(&id); err != nil || id == "" {
 		return nil, 0, syscall.EIO
 	}
-	return &fileHandle{b: n.b, id: id, writable: flags&syscall.O_ACCMODE != syscall.O_RDONLY}, fuse.FOPEN_DIRECT_IO, 0
+	f := &fileHandle{b: n.b, id: id, path: name, writable: flags&syscall.O_ACCMODE != syscall.O_RDONLY, readNext: -1}
+	n.b.registerHandle(f)
+	return f, fuse.FOPEN_DIRECT_IO, 0
 }
 
 type fileHandle struct {
-	b        *backend
-	id       string
-	writable bool
+	b           *backend
+	id          string
+	path        string
+	writable    bool
+	mu          sync.Mutex
+	offset      int64
+	pending     []byte
+	copySrc     *fileHandle
+	copyOffset  int64
+	copyOK      bool
+	readOffset  int64
+	readBuf     []byte
+	readVersion uint64
+	readNext    int64
 }
 
 func (f *fileHandle) Release(ctx context.Context) syscall.Errno {
+	defer f.b.unregisterHandle(f)
+	f.mu.Lock()
+	var flushErr syscall.Errno
+	if f.writable {
+		flushErr = f.flushLocked(context.WithoutCancel(ctx))
+	}
+	f.mu.Unlock()
 	body, errno := f.b.request(context.WithoutCancel(ctx), "close", url.Values{"handle": {f.id}})
 	if errno == 0 {
-		body.Close()
+		drainAndClose(body)
+	}
+	if flushErr != 0 {
+		return flushErr
 	}
 	return errno
 }
 func (f *fileHandle) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Errno {
+	if errno := f.b.flushPath(ctx, f.path, f); errno != 0 {
+		return errno
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	body, errno := f.b.request(ctx, "fstat", url.Values{"handle": {f.id}})
 	if errno != 0 {
 		return errno
 	}
-	defer body.Close()
+	defer drainAndClose(body)
 	var e entry
 	if err := json.NewDecoder(body).Decode(&e); err != nil {
 		return syscall.EIO
+	}
+	if f.writable && len(f.pending) > 0 {
+		if end := f.offset + int64(len(f.pending)); e.Size < end {
+			e.Size = end
+		}
 	}
 	e.attr(&out.Attr, f.b.writable)
 	return 0
 }
 func (f *fileHandle) Read(ctx context.Context, dest []byte, offset int64) (fuse.ReadResult, syscall.Errno) {
-	body, errno := f.b.request(ctx, "read", url.Values{"handle": {f.id}, "offset": {strconv.FormatInt(offset, 10)}, "length": {strconv.Itoa(len(dest))}})
+	if len(dest) == 0 {
+		return fuse.ReadResultData(nil), 0
+	}
+	if errno := f.b.flushPath(ctx, f.path, f); errno != 0 {
+		return nil, errno
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if errno := f.flushLocked(ctx); errno != 0 {
+		return nil, errno
+	}
+	version := f.b.pathVersion(f.path)
+	if f.readVersion != version {
+		f.readBuf = nil
+		f.readNext = -1
+		f.readVersion = version
+	}
+	size := int64(len(dest))
+	if offset >= f.readOffset && offset < f.readOffset+int64(len(f.readBuf)) {
+		rel := offset - f.readOffset
+		avail := int64(len(f.readBuf)) - rel
+		n := size
+		if n > avail {
+			n = avail
+		}
+		f.readNext = offset + n
+		result := f.readBuf[rel : rel+n]
+		if f.b.writable {
+			f.b.recordRead(f, offset, result)
+		}
+		return fuse.ReadResultData(result), 0
+	}
+	fetch := size
+	// Continue a sequential read with a larger host fetch, then serve small
+	// caller reads from the in-memory window.
+	if f.readNext >= 0 && offset == f.readNext && fetch < maxWriteBatch {
+		fetch = maxWriteBatch
+	}
+	if fetch > maxWriteBatch {
+		fetch = maxWriteBatch
+	}
+	data, errno := f.readRange(ctx, offset, fetch)
 	if errno != 0 {
 		return nil, errno
 	}
-	defer body.Close()
-	count := 0
-	for count < len(dest) {
-		read, err := body.Read(dest[count:])
-		count += read
-		if err == io.EOF {
-			break
-		}
-		if err != nil || read == 0 {
-			return nil, syscall.EIO
-		}
+	f.readVersion = version
+	f.readOffset = offset
+	f.readBuf = data
+	if len(data) == 0 {
+		f.readNext = offset
+		return fuse.ReadResultData(nil), 0
 	}
-	return fuse.ReadResultData(dest[:count]), 0
+	n := size
+	if n > int64(len(data)) {
+		n = int64(len(data))
+	}
+	f.readNext = offset + n
+	result := data[:n]
+	if f.b.writable {
+		f.b.recordRead(f, offset, result)
+	}
+	return fuse.ReadResultData(result), 0
 }
 
 func (b *backend) alive(ctx context.Context) bool {
@@ -242,7 +352,7 @@ func (b *backend) alive(ctx context.Context) bool {
 	if errno != 0 {
 		return false
 	}
-	body.Close()
+	drainAndClose(body)
 	return true
 }
 
@@ -270,7 +380,11 @@ func run() error {
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
-			MaxConnsPerHost: 32,
+			MaxConnsPerHost:     32,
+			MaxIdleConns:        32,
+			MaxIdleConnsPerHost: 32,
+			IdleConnTimeout:     30 * time.Second,
+			DisableCompression:  true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", "@"+socket)
 			},
@@ -282,12 +396,15 @@ func run() error {
 	}
 	mountFlags := uintptr(syscall.MS_NODEV | syscall.MS_NOEXEC | syscall.MS_NOSUID)
 	if body, errno := b.request(ctx, "writable", nil); errno == 0 {
-		body.Close()
+		drainAndClose(body)
 		b.writable = true
 	} else {
 		mountFlags |= syscall.MS_RDONLY
 	}
-	server, err := fs.Mount(mountPath, &node{b: b}, &fs.Options{MountOptions: fuse.MountOptions{FsName: "Windows", AllowOther: true, DirectMountStrict: true, DirectMountFlags: mountFlags}})
+	server, err := fs.Mount(mountPath, &node{b: b}, &fs.Options{MountOptions: fuse.MountOptions{
+		FsName: "Windows", AllowOther: true, DirectMountStrict: true, DirectMountFlags: mountFlags,
+		MaxWrite: 1 << 20, MaxReadAhead: 1 << 20,
+	}})
 	if err != nil {
 		return err
 	}
@@ -311,7 +428,80 @@ monitor:
 	return nil
 }
 
+func copyFile(srcPath, dstPath string) error {
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return err
+	}
+	if srcInfo.IsDir() {
+		return errors.New("source is a directory")
+	}
+	srcAbs, srcErr := filepath.Abs(srcPath)
+	dstAbs, dstErr := filepath.Abs(dstPath)
+	if srcErr == nil && dstErr == nil && srcAbs == dstAbs {
+		return errors.New("source and destination are the same file")
+	}
+	if resolved, err := filepath.EvalSymlinks(dstPath); err == nil {
+		if srcResolved, err := filepath.EvalSymlinks(srcPath); err == nil && srcResolved == resolved {
+			return errors.New("source and destination are the same file")
+		}
+		if dstInfo, err := os.Stat(resolved); err == nil && os.SameFile(srcInfo, dstInfo) {
+			return errors.New("source and destination are the same file")
+		}
+	}
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0666)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	inFd, outFd := int(in.Fd()), int(out.Fd())
+	srcOff, dstOff := int64(0), int64(0)
+	const chunk = 64 << 20
+	fallback := false
+	for {
+		n, copyErr := unix.CopyFileRange(inFd, &srcOff, outFd, &dstOff, chunk, 0)
+		if copyErr != nil {
+			if errors.Is(copyErr, unix.EINTR) {
+				continue
+			}
+			if errors.Is(copyErr, unix.EOPNOTSUPP) || errors.Is(copyErr, unix.ENOSYS) ||
+				errors.Is(copyErr, unix.EXDEV) || errors.Is(copyErr, unix.EINVAL) || errors.Is(copyErr, unix.EBADF) {
+				fallback = true
+				break
+			}
+			return copyErr
+		}
+		if n == 0 {
+			break
+		}
+	}
+	if fallback {
+		if _, err := in.Seek(srcOff, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := out.Seek(dstOff, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			return err
+		}
+	}
+	return out.Sync()
+}
+
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "--copy" {
+		if err := copyFile(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

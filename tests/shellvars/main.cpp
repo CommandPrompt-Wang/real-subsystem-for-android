@@ -117,6 +117,8 @@ int main(int argc, char** argv)
         CHECK(content.contains("RS4A_NOBANNER"));
         CHECK(content.contains("RS4A_SELFNAME"));
         CHECK(content.contains("pcpath()"));
+        CHECK(content.contains("rs4a-copy()"));
+        CHECK(content.contains("--copy"));
         CHECK(!content.contains('\r'));
         CHECK(!content.startsWith("\xEF\xBB\xBF"));
     }

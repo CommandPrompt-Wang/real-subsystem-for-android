@@ -88,7 +88,7 @@ Click or scroll down for more languages:
     - **SMB 服务**：配置多个本地目录节点，手机端使用任意支持 SMB 的文件管理器连接；支持当前 Windows 账户、固定凭据或单次随机密码。
     - **模拟磁盘（需 Root）**：经 Root 授权后，在 Android 中注册名为 `Windows` 的公共存储卷（Stub Volume），系统自带文件管理器可直接访问电脑目录。
   - **访问边界**：限制路径逃逸，未授权的写操作会被拒绝，断线后自动清理连接及活动卷，并保留写入屏障。
-  - **打开设备 Shell**：选中在线设备后可点击“打开 Shell”，在独立 Windows 控制台打开可交互的 ADB Shell。若设备当前有活动的模拟磁盘挂载，Shell 内提供 `pcpath <Windows 绝对路径>`，将路径转换为对应 Android 卷内路径；转换不访问目标文件，目标是否存在由后续命令判断。映射仅取自启动 Shell 时已挂载的卷与节点，停止对应挂载前会关闭关联 Shell；普通 Shell 不会自动挂载模拟磁盘，SMB 共享也不提供 `pcpath` 映射。启动横幅可通过 `RS4A_NOBANNER=1` 关闭。当前仅 Windows 提供 Shell 启动脚本。
+  - **打开设备 Shell**：选中在线设备后可点击“打开 Shell”，在独立 Windows 控制台打开可交互的 ADB Shell。若设备当前有活动的模拟磁盘挂载，Shell 内提供 `pcpath <Windows 绝对路径>`，将路径转换为对应 Android 卷内路径；转换不访问目标文件，目标是否存在由后续命令判断。映射仅取自启动 Shell 时已挂载的卷与节点，停止对应挂载前会关闭关联 Shell；普通 Shell 不会自动挂载模拟磁盘，SMB 共享也不提供 `pcpath` 映射。在模拟磁盘挂载期间还提供 `rs4a-copy SOURCE DEST`，用于在该磁盘内部复制文件；它通过 `copy_file_range` 交由电脑端直接读写本地盘，不把文件内容经 ADB 回传，因此可达到本地 SSD 复制速度。启动横幅可通过 `RS4A_NOBANNER=1` 关闭。当前仅 Windows 提供 Shell 启动脚本。
 
 <div class="media-card">
   <img
@@ -468,7 +468,7 @@ App virtual-display title bars provide "Move to background": move the existing t
     - **SMB service**: Configure multiple local directory nodes and connect from any SMB-capable file manager on the phone; supports the current Windows account, fixed credentials, or a one-time random password.
     - **Emulated disk (Root required)**: After Root authorization, register a public storage volume (Stub Volume) named `Windows` in Android so the system file manager can directly access the PC directory.
   - **Access boundaries**: Path escapes are blocked, unauthorized writes are rejected, connections and active volumes are cleaned up after disconnects, and a write barrier is preserved.
-  - **Open device Shell**: With an online device selected, click "Open Shell" to open an interactive ADB Shell in a standalone Windows console. If the device currently has an active emulated-disk mount, the Shell provides `pcpath <absolute Windows path>` to convert a path into the corresponding Android volume path; conversion does not access the target file, and existence is left to subsequent commands. The mapping only includes volumes and nodes mounted when the Shell starts, and associated Shells are closed before the corresponding mount stops; a normal Shell does not auto-mount emulated disks, and SMB shares do not provide `pcpath` mappings. The startup banner can be disabled with `RS4A_NOBANNER=1`. Currently the Shell launcher is only available on Windows.
+  - **Open device Shell**: With an online device selected, click "Open Shell" to open an interactive ADB Shell in a standalone Windows console. If the device currently has an active emulated-disk mount, the Shell provides `pcpath <absolute Windows path>` to convert a path into the corresponding Android volume path; conversion does not access the target file, and existence is left to subsequent commands. The mapping only includes volumes and nodes mounted when the Shell starts, and associated Shells are closed before the corresponding mount stops; a normal Shell does not auto-mount emulated disks, and SMB shares do not provide `pcpath` mappings. While an emulated disk is mounted, `rs4a-copy SOURCE DEST` copies a file inside that disk; it uses `copy_file_range` so the Windows host copies local-disk data directly without sending file contents back over ADB, reaching local SSD speed. The startup banner can be disabled with `RS4A_NOBANNER=1`. Currently the Shell launcher is only available on Windows.
 
 <div class="media-card">
   <img

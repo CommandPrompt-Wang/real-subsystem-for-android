@@ -6,6 +6,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -13,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -122,4 +125,62 @@ func TestExport(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestCopyRange(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("src", "source-payload")
+	write("dst", "old")
+	write("other", "untouched")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	e := export{roots: map[string]*os.Root{"d": root}, token: "abc", writable: true}
+	defer e.closeHandles()
+	open := func(name string, flags int) string {
+		f, err := root.OpenFile(name, flags, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := name
+		if e.handles == nil {
+			e.handles = map[string]*os.File{}
+		}
+		e.handles[id] = f
+		return id
+	}
+	src := open("src", os.O_RDONLY)
+	dst := open("dst", os.O_RDWR)
+	other := open("other", os.O_RDWR)
+	copyRange := func(dstID string, content []byte) int {
+		sum := sha256.Sum256(content)
+		endpoint := "/copyrange?src=" + url.QueryEscape(src) + "&srcOffset=0&dst=" + url.QueryEscape(dstID) +
+			"&dstOffset=0&length=" + strconv.Itoa(len(content)) + "&sha256=" + hex.EncodeToString(sum[:])
+		r := httptest.NewRequest("POST", endpoint, nil)
+		r.Header.Set("Authorization", "Bearer abc")
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, r)
+		return w.Code
+	}
+	payload := []byte("source-payload")
+	if code := copyRange(dst, payload); code != 200 {
+		t.Fatalf("copy range status %d", code)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "dst")); err != nil || string(got) != string(payload) {
+		t.Fatalf("copied content %q, %v", got, err)
+	}
+	write("src", "source-changed")
+	if code := copyRange(other, payload); code != 409 {
+		t.Fatalf("stale source status %d", code)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "other")); err != nil || string(got) != "untouched" {
+		t.Fatalf("mismatched copy changed destination: %q, %v", got, err)
+	}
 }

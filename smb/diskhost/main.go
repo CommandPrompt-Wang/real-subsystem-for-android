@@ -159,6 +159,10 @@ func (e *export) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/alive" {
 		return
 	}
+	if r.URL.Path == "/copyrange" {
+		e.copyRange(w, r)
+		return
+	}
 	if r.URL.Path == "/read" || r.URL.Path == "/close" || r.URL.Path == "/fstat" || r.URL.Path == "/write" || r.URL.Path == "/sync" || r.URL.Path == "/truncate" {
 		id := r.URL.Query().Get("handle")
 		e.mu.Lock()

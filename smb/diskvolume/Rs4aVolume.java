@@ -296,18 +296,36 @@ public final class Rs4aVolume {
         return filesystem.length >= 2 && filesystem[0].startsWith("fuse.") && filesystem[1].equals("Windows");
     }
 
-    static boolean isGuardMount(String path, String uuid) throws Exception {
-        String line = topMountInfo(path);
-        if (line == null) return false;
+    private static boolean hasOption(String options, String expected) {
+        for (String option : options.split(",")) if (option.equals(expected)) return true;
+        return false;
+    }
+
+    private static int guardKind(String line, String uuid) throws IOException {
+        if (line == null) return 0;
         int separator = line.indexOf(" - ");
         if (separator < 0) throw new IOException("Invalid mount information");
         String[] fields = line.substring(0, separator).split(" ");
         String[] filesystem = line.substring(separator + 3).split(" ");
-        if (fields.length < 6 || filesystem.length < 2 || !filesystem[0].equals("tmpfs")
-                || !filesystem[1].equals("rs4a-guard-" + uuid)) return false;
-        boolean readOnly = false;
-        for (String option : fields[5].split(",")) if (option.equals("ro")) readOnly = true;
-        if (!readOnly) throw new IOException("Simulated disk write guard is not read-only");
+        if (fields.length < 6 || filesystem.length < 3 || !filesystem[0].equals("tmpfs")
+                || !filesystem[1].equals("rs4a-guard-" + uuid)) return 0;
+        String mountOptions = fields[5];
+        String superOptions = filesystem[2];
+        if (!hasOption(superOptions, "mode=000")) return 0;
+        // 旧版只读 tmpfs 屏障；升级时在 ensureGuard() 中替换。
+        if (hasOption(mountOptions, "ro") && hasOption(superOptions, "ro")) return 1;
+        // 新版受限 tmpfs：挂载项显示 rw，但没有剩余 inode 和空间，任何写入都会失败。
+        if (hasOption(mountOptions, "rw") && hasOption(superOptions, "rw")
+                && hasOption(superOptions, "nr_inodes=1")) return 2;
+        return 0;
+    }
+
+    private static int topGuardKind(String path, String uuid) throws IOException {
+        return guardKind(topMountInfo(path), uuid);
+    }
+
+    static boolean isGuardMount(String path, String uuid) throws Exception {
+        if (topGuardKind(path, uuid) == 0) return false;
         Rs4aVolumeState.verify(new File(path), "directory", "0");
         return true;
     }
@@ -334,15 +352,27 @@ public final class Rs4aVolume {
     }
 
     static void ensureGuard(File mount, String uuid) throws Exception {
-        if (isGuardMount(mount.getPath(), uuid)) return;
-        if (isMountedAt(mount.getPath()) || !mount.mkdir())
+        int kind = topGuardKind(mount.getPath(), uuid);
+        if (kind == 2) {
+            Rs4aVolumeState.verify(mount, "directory", "0");
+            return;
+        }
+        if (kind == 1) {
+            if (new ProcessBuilder("umount", mount.getPath()).start().waitFor() != 0)
+                throw new IOException("Cannot replace simulated disk write guard");
+            if (isMountedAt(mount.getPath()))
+                throw new IOException("Volume path is already in use");
+        } else if (isMountedAt(mount.getPath()) || !mount.mkdir()) {
             throw new IOException("Volume path is already in use");
+        }
         try {
             Rs4aVolumeState.verify(mount, "directory", "700");
+            // tmpfs 的挂载项为 rw，否则部分工具会把屏障误认为原路径的只读挂载并尝试重新挂载。
+            // mode=000、nr_inodes=1 和 size=1m 让屏障没有任何可分配 inode 或空间，仍拒绝写入。
             Process guard = new ProcessBuilder("mount", "-t", "tmpfs", "-o",
-                    "ro,mode=000,nosuid,nodev,noexec", "rs4a-guard-" + uuid, mount.getPath())
+                    "rw,mode=000,nr_inodes=1,size=1m,nosuid,nodev,noexec", "rs4a-guard-" + uuid, mount.getPath())
                     .redirectError(ProcessBuilder.Redirect.INHERIT).start();
-            if (guard.waitFor() != 0 || !isGuardMount(mount.getPath(), uuid))
+            if (guard.waitFor() != 0 || topGuardKind(mount.getPath(), uuid) != 2)
                 throw new IOException("Cannot install simulated disk write guard");
         } catch (Exception failure) {
             if (!isMountedAt(mount.getPath()) && !mount.delete())

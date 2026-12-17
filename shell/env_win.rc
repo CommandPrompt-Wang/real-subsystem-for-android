@@ -99,3 +99,36 @@ RS4A_PCPATH_ROWS
     # Translate only; the calling command checks its filesystem requirements.
     printf '%s\n' "$target"
 )
+
+# Copy inside the emulated disk using copy_file_range so the Windows host
+# performs the copy without sending file contents back over ADB.
+rs4a-copy() (
+    if [ "$#" -ne 2 ]; then
+        printf 'Usage: rs4a-copy SOURCE DEST\n' >&2
+        exit 2
+    fi
+
+    case "$(uname -m)" in
+        aarch64) arch=arm64 ;;
+        armv7l|armv8l|arm) arch=arm ;;
+        x86_64) arch=x86_64 ;;
+        i386|i486|i586|i686|x86) arch=x86 ;;
+        *) arch= ;;
+    esac
+    if [ -z "$arch" ]; then
+        printf 'rs4a-copy: unsupported architecture\n' >&2
+        exit 1
+    fi
+
+    for pid in $(pidof rs4a-diskclient-$arch 2>/dev/null); do
+        helper=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+        case "$helper" in
+            /data/local/rs4a-disk-*/rs4a-diskclient-$arch)
+                "$helper" --copy "$1" "$2"
+                exit $?
+                ;;
+        esac
+    done
+    printf 'rs4a-copy: emulated disk helper is not running\n' >&2
+    exit 1
+)

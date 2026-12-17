@@ -4,6 +4,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -17,10 +20,52 @@ var errCrossNode = errors.New("rename crosses export nodes")
 
 func mutation(op string) bool {
 	switch op {
-	case "/create", "/mkdir", "/unlink", "/rmdir", "/rename", "/write", "/sync", "/truncate", "/resize":
+	case "/create", "/mkdir", "/unlink", "/rmdir", "/rename", "/write", "/sync", "/truncate", "/resize", "/copyrange":
 		return true
 	}
 	return false
+}
+
+func (e *export) copyRange(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	srcOffset, offsetErr := strconv.ParseInt(q.Get("srcOffset"), 10, 64)
+	dstOffset, dstErr := strconv.ParseInt(q.Get("dstOffset"), 10, 64)
+	length, lengthErr := strconv.ParseInt(q.Get("length"), 10, 64)
+	if offsetErr != nil || dstErr != nil || lengthErr != nil || srcOffset < 0 || dstOffset < 0 || length <= 0 || length > 4<<20 {
+		fail(w, fs.ErrInvalid)
+		return
+	}
+	e.mu.Lock()
+	src := e.handles[q.Get("src")]
+	dst := e.handles[q.Get("dst")]
+	e.mu.Unlock()
+	if src == nil || dst == nil {
+		fail(w, fs.ErrNotExist)
+		return
+	}
+	buf := make([]byte, int(length))
+	n, err := src.ReadAt(buf, srcOffset)
+	if err != nil && !errors.Is(err, io.EOF) {
+		fail(w, err)
+		return
+	}
+	if n != len(buf) {
+		http.Error(w, "source changed", http.StatusConflict)
+		return
+	}
+	if expected := q.Get("sha256"); expected != "" {
+		sum := sha256.Sum256(buf)
+		if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(expected)) != 1 {
+			http.Error(w, "source changed", http.StatusConflict)
+			return
+		}
+	}
+	written, err := dst.WriteAt(buf, dstOffset)
+	if err != nil || written != len(buf) {
+		fail(w, err)
+		return
+	}
+	reply(w, written)
 }
 
 func changeHandle(w http.ResponseWriter, r *http.Request, file *os.File) {
