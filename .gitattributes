@@ -1,1 +1,2 @@
 patches/*.patch text eol=lf
+shell/env_win.rc text eol=lf
