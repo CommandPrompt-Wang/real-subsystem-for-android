@@ -249,6 +249,7 @@ Root 分支已在 TB710FU 的隔离虚拟屏验证；该设备降权对照受到
 
 | 工作 | 下一步目标 | 验证重点 |
 | --- | --- | --- |
+| 键鼠映射为手柄或触摸 | 在现有输入映射上加入按键、摇杆及触摸布局，优先复用 ADB 控制通道和 Android UHID。首版面向单手柄、单活动窗口，并提供输入文本时暂停映射及手动暂停操作 | 验证 Android 正确枚举手柄输入设备及按键、方向帽、摇杆、扳机映射；USB 与无线链路下的延迟、断线和切窗归中；输入文本时暂停且恢复后无粘键；触摸注入、多指并存与按应用保存布局 |
 | 设备与音频覆盖 | 通过长期开放的设备兼容性问题正向报告（[中文 #6](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/6) / [English #7](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/7)）征集更多 ROM、Android 版本、ARMv7/x86/x86_64 真机及耳机、笔设备组合上功能正常的案例，仅用于统计覆盖面；异常问题请单独开 Issue | 汇总功能覆盖矩阵；验证存储读写、只读、断线回收、音量同步与输出切换；补测倾斜、侧键和橡皮擦。已有交叉编译检查不替代真机验收 |
 | USB 网络共享与端口共享 | 实现本机端口映射（默认 `adb reverse`，按需支持端口段与自定义映射）；实现 Root 虚拟网卡，经 USB ADB 提供主机网络访问 | 端口映射验证同/异端口转发、端口占用与断线清理；虚拟网卡验证 TUN 创建与清理、IPv4 转发、与系统 Wi‑Fi 路由共存，以及异常退出后恢复原网络 |
 
@@ -256,7 +257,6 @@ Root 分支已在 TB710FU 的隔离虚拟屏验证；该设备降权对照受到
 
 | 工作 | 目标与范围 |
 | --- | --- |
-| 键鼠映射为手柄或触摸 | 在现有输入映射上加入按键、摇杆及触摸布局，优先复用 ADB 控制通道和 Android UHID。首版面向单手柄、单活动窗口，并提供输入文本时暂停映射及手动暂停操作 |
 | 手机通知同步 | 将手机通知增量接入 Windows 通知，处理同一通知的更新与去重。首阶段仅做手机 → 电脑，不包含回复、已读回传或通知历史归档 |
 | 投屏窗口拖放 | 将拖入窗口的文本及已共享文件转换为设备端可用内容，区分模拟磁盘中的本地路径与 SMB 访问入口，并明确显示处理结果 |
 | 应用快捷方式启动 | 验证可用的启动接口与执行身份，改善未导出组件启动失败时的说明，并区分普通权限与 Root 条件下的能力 |
@@ -627,6 +627,7 @@ Next, mirroring stability and performance come first, then device interconnectio
 
 | Work | Next goal | Validation focus |
 | --- | --- | --- |
+| Map keyboard/mouse to gamepad or touch | Add button, joystick, and touch-layout mapping to existing input mapping, preferring the ADB control channel and Android UHID. First version targets one gamepad and one active window, and pauses mapping while typing text or on manual pause | Validate Android enumerates the gamepad input device and maps buttons, hat, sticks, and triggers; latency, disconnects, and neutral reset on window switches over USB and wireless; pausing while typing and no stuck keys after resume; touch injection, coexistence with physical mouse/multi-touch, and per-app saved layouts |
 | Device and audio coverage | Collect cases where features work normally across more ROMs, Android versions, ARMv7/x86/x86_64 real devices, and headset/pen combinations through the long-term compatibility positive reports ([Chinese #6](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/6) / [English #7](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/7)); for coverage statistics only, open a separate issue for problems | Build a feature coverage matrix; validate storage read/write, read-only, disconnect cleanup, volume sync, and output switching; test tilt, side buttons, and eraser. Existing cross-compile checks are not a substitute for real-device acceptance |
 | USB network sharing and port sharing | Implement local port mapping (default `adb reverse`, with port ranges and custom mappings as needed); implement a Root virtual NIC that provides host network access over USB ADB | For port mapping, validate same/different-port forwarding, port conflicts, and disconnect cleanup; for the virtual NIC, validate TUN creation and cleanup, IPv4 forwarding, coexistence with system Wi‑Fi routing, and restoring the original network after abnormal exit |
 
@@ -634,7 +635,6 @@ Next, mirroring stability and performance come first, then device interconnectio
 
 | Work | Goal and scope |
 | --- | --- |
-| Map keyboard/mouse to gamepad or touch | Add button, joystick, and touch-layout mapping to existing input mapping, preferring the ADB control channel and Android UHID. First version targets one gamepad and one active window, and pauses mapping while typing text or on manual pause |
 | Phone notification sync | Incrementally forward phone notifications to Windows notifications, handling updates and deduplication. First stage is phone → PC only; no replies, read-state sync, or notification history archiving |
 | Mirror-window drag and drop | Convert text dropped into a window and shared files into content usable on the device, distinguish local paths in emulated disks from SMB access entry points, and clearly show results |
 | App shortcut launch | Validate available launch APIs and execution identities, improve messages for non-exported component launch failures, and distinguish normal-permission vs Root-enabled capabilities |
