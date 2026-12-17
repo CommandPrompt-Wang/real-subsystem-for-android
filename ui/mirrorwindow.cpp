@@ -6,8 +6,10 @@
 #include <QVBoxLayout>
 #include <QIconEngine>
 #include <QFontInfo>
+#include "ElaMenu.h"
 #include "ElaToolButton.h"
 #include "mirrorwindow.h"
+#include "widgets/toast.h"
 
 #include "scrcpy/scrcpyprotocol.h"
 #include "app/appconfig.h"
@@ -24,7 +26,7 @@
 
 #include <QCloseEvent>
 #include <QCryptographicHash>
-#include <QDebug>
+#include <QCursor>
 #include <QDateTime>
 #include <QFile>
 #include <QMutex>
@@ -44,6 +46,7 @@
 #include <QApplication>
 #include <QInputMethod>
 #include <QScreen>
+#include <QShowEvent>
 #include <QtMath>
 
 namespace {
@@ -379,6 +382,40 @@ private:
     qint64 m_paintMax = 0, m_presentMax = 0;
 };
 
+class WindowMenu final : public ElaMenu
+{
+public:
+    explicit WindowMenu(QWidget* parent) : ElaMenu(parent) { }
+
+protected:
+    void showEvent(QShowEvent* event) override
+    {
+        // ElaMenu slides a pixmap in from outside its popup window. For a menu
+        // anchored to the title bar that reads as a delayed or buried popup;
+        // show the window menu immediately instead.
+        move(pos().x() - 6, pos().y());
+        QMenu::showEvent(event);
+    }
+};
+
+class WindowBackdrop final : public QWidget
+{
+public:
+    explicit WindowBackdrop(QWidget* parent) : QWidget(parent)
+    {
+        setAttribute(Qt::WA_OpaquePaintEvent);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), ElaThemeColor(eTheme->getThemeMode(), WindowBase));
+    }
+};
+
 MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     : ElaWidget(parent)
 {
@@ -405,6 +442,10 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
                 if (m_gpuView)
                 {
                     m_gpuView->update();
+                }
+                if (m_fullScreenAppBarBackdrop)
+                {
+                    m_fullScreenAppBarBackdrop->update();
                 }
                 update();
             });
@@ -447,6 +488,24 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     m_appBar->setCustomWidget(ElaAppBarType::RightArea, m_backgroundButtonHost);
     m_backgroundButtonHost->hide();
     connect(m_backgroundButton, &ElaToolButton::clicked, this, &MirrorWindow::backgroundRequested);
+
+    m_windowMenuButtonHost = new QWidget(m_appBar);
+    m_windowMenuButtonHost->setFixedWidth(32);
+    auto* windowMenuLayout = new QVBoxLayout(m_windowMenuButtonHost);
+    windowMenuLayout->setContentsMargins(0, 0, 0, 0);
+    windowMenuLayout->setSpacing(0);
+    m_windowMenuButton = new ElaToolButton(m_windowMenuButtonHost);
+    m_windowMenuButton->setObjectName(QStringLiteral("WindowMenuButton"));
+    m_windowMenuButton->setStyleSheet(QStringLiteral("#WindowMenuButton{background-color:transparent;}"));
+    setFluentTitleIcon(m_windowMenuButton, 0xe700);
+    m_windowMenuButton->setAccessibleName(QCoreApplication::translate("rs4a", "窗口菜单"));
+    m_windowMenuButton->setToolTip(QCoreApplication::translate("rs4a", "窗口菜单"));
+    m_windowMenuButton->setFixedSize(32, 30);
+    windowMenuLayout->addWidget(m_windowMenuButton);
+    windowMenuLayout->addStretch();
+    m_appBar->setCustomWidget(ElaAppBarType::LeftArea, m_windowMenuButtonHost);
+    connect(m_windowMenuButton, &ElaToolButton::clicked, this, &MirrorWindow::showWindowMenu);
+
     setAttribute(Qt::WA_OpaquePaintEvent, true);
     setAutoFillBackground(false);
     resize(640, 400);
@@ -484,6 +543,9 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
             m_appBar->raise();
         }
     }
+    m_fullScreenAppBarBackdrop = new WindowBackdrop(this);
+    m_fullScreenAppBarBackdrop->setObjectName(QStringLiteral("FullScreenAppBarBackdrop"));
+    m_fullScreenAppBarBackdrop->hide();
 }
 
 namespace {
@@ -676,7 +738,11 @@ QSize MirrorWindow::frameSizeForInput() const
 QRect MirrorWindow::contentRect() const
 {
     QRect r = rect();
-    if (m_appBar)
+    if (m_fullScreenMode)
+    {
+        r.setTop(0);
+    }
+    else if (m_appBar)
     {
         const QRect appBarRect = m_appBar->geometry();
         r.setTop(qBound(0, appBarRect.bottom() + 1, r.height()));
@@ -686,6 +752,225 @@ QRect MirrorWindow::contentRect() const
         r.setTop(qMax(0, getAppBarHeight()));
     }
     return r;
+}
+
+void MirrorWindow::updateAppBarVisibility()
+{
+    if (!m_appBar)
+    {
+        return;
+    }
+    const bool visible = !m_fullScreenMode || m_fullScreenActionsVisible;
+    if (m_fullScreenAppBarBackdrop)
+    {
+        const bool backdropVisible = m_fullScreenMode && m_fullScreenActionsVisible;
+        if (backdropVisible)
+        {
+            m_fullScreenAppBarBackdrop->setGeometry(0, 0, width(), m_appBar->height());
+            m_fullScreenAppBarBackdrop->show();
+            m_fullScreenAppBarBackdrop->raise();
+        }
+        else
+        {
+            m_fullScreenAppBarBackdrop->hide();
+        }
+    }
+    if (m_appBar->isVisible() != visible)
+    {
+        m_appBar->setVisible(visible);
+    }
+    if (visible)
+    {
+        m_appBar->raise();
+    }
+}
+
+void MirrorWindow::updateFullScreenChromeHover(const QPoint& globalPos)
+{
+    if (!m_fullScreenMode || !m_appBar)
+    {
+        return;
+    }
+    const bool menuOpen = m_windowMenu && m_windowMenu->isVisible();
+    const QRect appBarGlobal(m_appBar->mapToGlobal(QPoint(0, 0)), m_appBar->size());
+    const QRect windowGlobal(mapToGlobal(QPoint(0, 0)), size());
+    bool visible = m_fullScreenActionsVisible;
+    if (!visible)
+    {
+        constexpr int kRevealHeight = 6;
+        visible = windowGlobal.contains(globalPos)
+            && globalPos.y() <= windowGlobal.top() + kRevealHeight;
+    }
+    else if (!menuOpen)
+    {
+        visible = appBarGlobal.contains(globalPos);
+    }
+    if (visible != m_fullScreenActionsVisible)
+    {
+        m_fullScreenActionsVisible = visible;
+        updateAppBarVisibility();
+    }
+}
+
+void MirrorWindow::applyWindowMode()
+{
+    if (!m_appBar)
+    {
+        return;
+    }
+    if (!m_fullScreenMode)
+    {
+        m_fullScreenActionsVisible = false;
+    }
+    updateAppBarVisibility();
+    if (m_contentHost)
+    {
+        m_contentHost->setGeometry(contentRect());
+        if (m_gpuView)
+        {
+            m_gpuView->setGeometry(m_contentHost->rect());
+        }
+        if (m_cpuView)
+        {
+            m_cpuView->setGeometry(m_contentHost->rect());
+        }
+    }
+#ifdef Q_OS_WIN
+    if (m_fullScreenMode && isFullScreen())
+    {
+        // Qt for Windows: a full-screen OpenGL-based window (QOpenGLWidget)
+        // loses DWM compositing with other top-level windows, hiding menus.
+        // Keeping WS_BORDER on the full-screen window restores correct z-order.
+        const HWND hwnd = reinterpret_cast<HWND>(winId());
+        if (hwnd)
+        {
+            const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            if (!(style & WS_BORDER))
+            {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_BORDER);
+            }
+        }
+    }
+#endif
+}
+
+void MirrorWindow::changeEvent(QEvent* event)
+{
+    ElaWidget::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange)
+    {
+        const bool fullScreen = isFullScreen();
+        if (fullScreen != m_fullScreenMode)
+        {
+            m_fullScreenMode = fullScreen;
+            m_fullScreenActionsVisible = false;
+        }
+        applyWindowMode();
+    }
+}
+
+void MirrorWindow::toggleFullScreen()
+{
+    m_fullScreenShortcutArmedAt = -1;
+    if (isFullScreen())
+    {
+#ifdef Q_OS_WIN
+        // Qt's Windows QPA restores the saved normal frame before calling
+        // ShowWindow(SW_MAXIMIZE). With DWM transitions enabled that briefly
+        // shows the normal window and then animates it to maximized.
+        const HWND hwnd = reinterpret_cast<HWND>(winId());
+        if (hwnd)
+        {
+            const BOOL disableTransitions = TRUE;
+            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED,
+                                  &disableTransitions, sizeof(disableTransitions));
+        }
+#endif
+        if (m_maximizedBeforeFullScreen)
+        {
+            showMaximized();
+        }
+        else
+        {
+            showNormal();
+        }
+#ifdef Q_OS_WIN
+        if (hwnd)
+        {
+            const BOOL enableTransitions = FALSE;
+            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED,
+                                  &enableTransitions, sizeof(enableTransitions));
+        }
+#endif
+        m_fullScreenMode = false;
+        m_fullScreenActionsVisible = false;
+        applyWindowMode();
+    }
+    else
+    {
+        m_maximizedBeforeFullScreen = isMaximized();
+        m_fullScreenMode = true;
+        m_fullScreenActionsVisible = false;
+        applyWindowMode();
+        showFullScreen();
+        applyWindowMode();
+    }
+}
+
+void MirrorWindow::showWindowMenu()
+{
+    if (!m_windowMenuButton)
+    {
+        return;
+    }
+    if (m_windowMenu)
+    {
+        m_windowMenu->close();
+    }
+
+    auto* menu = new WindowMenu(this);
+    menu->setObjectName(QStringLiteral("MirrorWindowMenu"));
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+    menu->setMenuItemHeight(32);
+
+    const auto icon = [](char16_t glyph) {
+        return QIcon(new FluentTitleIcon(glyph));
+    };
+
+    QAction* fullScreen = menu->addAction(
+        icon(isFullScreen() ? 0xe73f : 0xe740),
+        (isFullScreen() ? QCoreApplication::translate("rs4a", "退出全屏")
+                        : QCoreApplication::translate("rs4a", "全屏"))
+            + QStringLiteral("\tF11"));
+    connect(fullScreen, &QAction::triggered, this, &MirrorWindow::toggleFullScreen);
+
+    QAction* keyMapping = menu->addAction(
+        icon(0xe765), QCoreApplication::translate("rs4a", "按键映射……"));
+    connect(keyMapping, &QAction::triggered, this, [this] {
+        Toast::show(this, Toast::Info, QCoreApplication::translate("rs4a", "按键映射"),
+                    QCoreApplication::translate("rs4a", "功能尚未实现。"));
+    });
+
+    QAction* background = menu->addAction(
+        icon(0xe972), QCoreApplication::translate("rs4a", "切换到后台"));
+    background->setEnabled(m_backgroundAvailable);
+    connect(background, &QAction::triggered, this, &MirrorWindow::backgroundRequested);
+
+    QAction* closeAction = menu->addAction(
+        icon(0xe8bb), QCoreApplication::translate("rs4a", "关闭"));
+    connect(closeAction, &QAction::triggered, this, &MirrorWindow::close);
+
+    m_windowMenu = menu;
+    connect(menu, &QMenu::aboutToHide, this, [this, menu] {
+        if (m_windowMenu == menu)
+        {
+            m_windowMenu = nullptr;
+        }
+        updateFullScreenChromeHover(QCursor::pos());
+    });
+    menu->popup(m_windowMenuButton->mapToGlobal(QPoint(0, m_windowMenuButton->height())));
+    menu->raise();
 }
 
 QSize MirrorWindow::physicalContentSize() const
@@ -835,7 +1120,7 @@ void MirrorWindow::presentFrameYuv(const Scrcpy::VideoFrame& frame)
         adjustForFrameRotation(frame.size);
         m_gpuView->presentFrameYuv(frame);
         ++m_frames;
-        if (!m_flexDisplay && m_frames == 1)
+        if (!m_flexDisplay && m_frames == 1 && !isFullScreen())
         {
             m_frameSize = frame.size;
             const QSize target = fitFrameInDesktop(frame.size);
@@ -877,7 +1162,7 @@ void MirrorWindow::presentFrame(const QImage& frame)
         m_cpuView->presentFrame(frame);
     }
 
-    if (!m_flexDisplay && m_frames == 1)
+    if (!m_flexDisplay && m_frames == 1 && !isFullScreen())
     {
         m_frameSize = frame.size();
         const QSize target = fitFrameInDesktop(frame.size());
@@ -938,6 +1223,11 @@ void MirrorWindow::resizeEvent(QResizeEvent* event)
     }
     if (m_appBar)
     {
+        if (m_fullScreenAppBarBackdrop && m_fullScreenAppBarBackdrop->isVisible())
+        {
+            m_fullScreenAppBarBackdrop->setGeometry(0, 0, width(), m_appBar->height());
+            m_fullScreenAppBarBackdrop->raise();
+        }
         m_appBar->raise();
     }
     if (resizingDisplay)
@@ -979,6 +1269,17 @@ void MirrorWindow::releaseTouchContacts()
 
 bool MirrorWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (m_fullScreenMode && event->type() == QEvent::MouseMove)
+    {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        updateFullScreenChromeHover(mouse->globalPosition().toPoint());
+    }
+    else if (m_fullScreenMode && event->type() == QEvent::Leave
+             && (watched == this || watched == m_appBar)
+             && !(m_windowMenu && m_windowMenu->isVisible()))
+    {
+        updateFullScreenChromeHover(QPoint(-1, -1));
+    }
     if (watched == this && !qEnvironmentVariableIsEmpty("RS4A_INPUT_TRACE")) {
         switch (event->type()) {
         case QEvent::MouseButtonPress:
@@ -1232,11 +1533,40 @@ void MirrorWindow::wheelEvent(QWheelEvent* event)
 
 void MirrorWindow::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_F11
+        && (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier)
+    {
+        event->accept();
+        if (event->isAutoRepeat())
+        {
+            return;
+        }
+        constexpr qint64 kConfirmWindowMs = 1500;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (m_fullScreenShortcutArmedAt >= 0
+            && now - m_fullScreenShortcutArmedAt <= kConfirmWindowMs)
+        {
+            toggleFullScreen();
+            return;
+        }
+        m_fullScreenShortcutArmedAt = now;
+        Toast::show(this, Toast::Info, QCoreApplication::translate("rs4a", "全屏"),
+                    isFullScreen()
+                        ? QCoreApplication::translate("rs4a", "再次按下 F11 将退出全屏")
+                        : QCoreApplication::translate("rs4a", "再次按下 F11 将进入全屏"));
+        return;
+    }
     emit keyInput(true, event->key(), event->modifiers(), event->text());
 }
 
 void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_F11
+        && (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier)
+    {
+        event->accept();
+        return;
+    }
     emit keyInput(false, event->key(), event->modifiers(), QString());
 }
 
@@ -1251,6 +1581,7 @@ void MirrorWindow::closeEvent(QCloseEvent* event)
 
 void MirrorWindow::setBackgroundAvailable(bool available)
 {
+    m_backgroundAvailable = available;
     m_backgroundButtonHost->setVisible(available);
 }
 

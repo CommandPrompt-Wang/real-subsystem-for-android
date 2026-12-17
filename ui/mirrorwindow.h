@@ -11,11 +11,13 @@
 #include "ElaAppBar.h"
 #include "ElaTheme.h"
 #include <QPoint>
+#include <QPointer>
 #include <QWindow>
 
 #include "scrcpy/videodecoder.h"
 
 class QLineEdit;
+class QMenu;
 class ElaToolButton;
 
 class GpuMirrorView;
@@ -94,6 +96,7 @@ signals:
 
 protected:
     bool event(QEvent* event) override;
+    void changeEvent(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void tabletEvent(QTabletEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
@@ -111,6 +114,11 @@ protected:
 
 private:
     void releaseTouchContacts();
+    void showWindowMenu();
+    void toggleFullScreen();
+    void applyWindowMode();
+    void updateAppBarVisibility();
+    void updateFullScreenChromeHover(const QPoint& globalPos);
     bool suppressSynthesizedMouse(QMouseEvent* event);
     void releasePen();
     void updateResizeMask();
@@ -130,8 +138,17 @@ private:
     CpuMirrorView* m_cpuView{nullptr};
     QWidget* m_contentHost{nullptr};
     ElaAppBar* m_appBar{nullptr};
+    QWidget* m_fullScreenAppBarBackdrop{nullptr};
+    ElaToolButton* m_windowMenuButton{nullptr};
+    QWidget* m_windowMenuButtonHost{nullptr};
+    QPointer<QMenu> m_windowMenu;
     ElaToolButton* m_backgroundButton{nullptr};
     QWidget* m_backgroundButtonHost{nullptr};
+    bool m_backgroundAvailable{false};
+    bool m_fullScreenMode{false};
+    bool m_fullScreenActionsVisible{false};
+    bool m_maximizedBeforeFullScreen{false};
+    qint64 m_fullScreenShortcutArmedAt{-1};
     QImage m_image;
     QString m_status;     ///< 无画面时的提示文字
     void adjustForFrameRotation(const QSize& next);

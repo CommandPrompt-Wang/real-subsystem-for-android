@@ -6,10 +6,14 @@
 //  目的：证明“子模块 + 非侵入补丁 + 主工程链接”这条链路在 Qt 6.11 上可用。
 //  做法：读主题色、用 ElaWindow 搭一个真实应用壳、离屏渲染成 PNG，全程无需人工交互。
 // =============================================================================
+#include <QAction>
 #include <QApplication>
+#include <QKeyEvent>
 #include <QPointer>
 #include <QTimer>
 #include "ElaAppBar.h"
+#include "ElaMenu.h"
+#include "ElaToolButton.h"
 #include "mirrorwindow.h"
 #include "pinyinsearch.h"
 #include <QDir>
@@ -583,6 +587,77 @@ int main(int argc, char **argv)
                !matches(QStringLiteral("微信"), QStringLiteral("")) ? 0 : 1;
     }
     eApp->init();
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--window-menu")) {
+        MirrorWindow window(nullptr, false);
+        window.setWindowTitle(QStringLiteral("window-menu probe"));
+        window.show();
+        QApplication::processEvents();
+
+        auto* button = window.findChild<ElaToolButton*>(QStringLiteral("WindowMenuButton"));
+        if (!button || !button->isVisible()) return 1;
+        const QPointF buttonPos = QRectF(button->rect()).center();
+        const QPointF buttonGlobal = button->mapToGlobal(buttonPos);
+        QMouseEvent press(QEvent::MouseButtonPress, buttonPos, buttonGlobal,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, buttonPos, buttonGlobal,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(button, &press);
+        QApplication::sendEvent(button, &release);
+        QApplication::processEvents();
+
+        auto* menu = window.findChild<ElaMenu*>(QStringLiteral("MirrorWindowMenu"));
+        if (!menu || !menu->isVisible()) return 2;
+        const QStringList texts = [menu] {
+            QStringList result;
+            for (QAction* action : menu->actions()) result << action->text();
+            return result;
+        }();
+        if (texts != QStringList{QStringLiteral("全屏\tF11"), QStringLiteral("按键映射……"),
+                                 QStringLiteral("切换到后台"), QStringLiteral("关闭")}) return 3;
+        if (menu->actions().at(2)->isEnabled()) return 4;
+
+        menu->actions().at(0)->trigger();
+        menu->close();
+        QApplication::processEvents();
+        auto* appBar = window.findChild<ElaAppBar*>();
+        if (!window.isFullScreen() || (appBar && appBar->isVisible())) return 5;
+
+        QKeyEvent f11(QEvent::KeyPress, Qt::Key_F11, Qt::NoModifier);
+        QApplication::sendEvent(&window, &f11);
+        QApplication::processEvents();
+        if (!window.isFullScreen() || !appBar || appBar->isVisible()) return 6;
+
+        const QPointF topLocal(window.width() / 2.0, 2.0);
+        QMouseEvent hoverTop(QEvent::MouseMove, topLocal, window.mapToGlobal(topLocal),
+                             Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &hoverTop);
+        QApplication::processEvents();
+        auto* backdrop =
+            window.findChild<QWidget*>(QStringLiteral("FullScreenAppBarBackdrop"));
+        if (!appBar->isVisible() || !backdrop || !backdrop->isVisible()) return 7;
+
+        const QPointF contentLocal(window.width() / 2.0, 100.0);
+        QMouseEvent hoverContent(QEvent::MouseMove, contentLocal, window.mapToGlobal(contentLocal),
+                                 Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &hoverContent);
+        QApplication::processEvents();
+        if (appBar->isVisible() || backdrop->isVisible()) return 8;
+
+        QApplication::sendEvent(&window, &f11);
+        QApplication::processEvents();
+        if (window.isFullScreen() || !appBar->isVisible()) return 9;
+
+        window.setBackgroundAvailable(true);
+        QApplication::sendEvent(button, &press);
+        QApplication::sendEvent(button, &release);
+        QApplication::processEvents();
+        auto* reopened = window.findChild<ElaMenu*>(QStringLiteral("MirrorWindowMenu"));
+        if (!reopened || !reopened->actions().at(2)->isEnabled()) return 10;
+        reopened->close();
+        window.close();
+        return 0;
+    }
 
     if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--resize-gpu")) {
         auto* window = new MirrorWindow(nullptr, true);

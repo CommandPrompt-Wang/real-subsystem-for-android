@@ -11,6 +11,7 @@ if(NOT TARGET Qt6::Test)
     return()
 endif()
 add_executable(mirror_touch_test main.cpp ../../ui/mirrorwindow.cpp
+    ../../ui/widgets/toast.cpp ../../ui/widgets/toast.h
     ../../app/logbus.cpp ../../app/logbus.h)
 target_include_directories(mirror_touch_test PRIVATE ../..)
 target_link_libraries(mirror_touch_test PRIVATE Qt6::Test Qt6::OpenGLWidgets
