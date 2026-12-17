@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 // =============================================================================
 //  通知 helper 的 JSON 协议解析测试
 //

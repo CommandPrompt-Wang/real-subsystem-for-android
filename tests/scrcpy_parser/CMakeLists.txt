@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 # scrcpy 线格式解析器的独立测试。
 #
 # 刻意只依赖 Qt Core、不依赖 ELA，也不需要真机 —— 手搓字节流即可覆盖协议。

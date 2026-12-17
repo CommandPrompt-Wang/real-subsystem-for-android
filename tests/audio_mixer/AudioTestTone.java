@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;

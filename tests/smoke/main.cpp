@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 // =============================================================================
 //  ElaWidgetTools 接入冒烟测试
 //  目的：证明“子模块 + 非侵入补丁 + 主工程链接”这条链路在 Qt 6.11 上可用。

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #include "audio/audioplayer.h"
 #include "app/appconfig.h"
 #include "app/logbus.h"

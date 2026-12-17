@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 cmake_minimum_required(VERSION 3.19)
 project(notify_json_test LANGUAGES CXX)
 

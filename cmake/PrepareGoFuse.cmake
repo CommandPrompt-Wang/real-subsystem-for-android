@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 # go-fuse v2.12.1 assumes syscall.Splice returns int64 on every Linux ABI.
 # It returns int on 386/arm; infer that result and widen it in a local wrapper.
 # Apply the compatibility fix to a build-local copy, never the shared Go cache.

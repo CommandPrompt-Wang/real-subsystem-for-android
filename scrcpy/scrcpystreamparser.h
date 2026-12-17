@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #ifndef SCRCPYSTREAMPARSER_H
 #define SCRCPYSTREAMPARSER_H
 

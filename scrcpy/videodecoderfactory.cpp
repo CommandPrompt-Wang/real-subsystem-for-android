@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #include "videodecoderfactory.h"
 
 // 有 FFmpeg 时把实现编进来。这个宏由 CMake 在找到 FFmpeg 时定义

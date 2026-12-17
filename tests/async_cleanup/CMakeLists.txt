@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 project(async_cleanup_test LANGUAGES CXX)
 add_executable(async_cleanup_test main.cpp)
 target_include_directories(async_cleanup_test PRIVATE ../..)

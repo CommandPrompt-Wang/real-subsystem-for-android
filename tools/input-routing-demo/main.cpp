@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #include "ElaApplication.h"
 #include "ElaPushButton.h"
 #include "ElaText.h"

@@ -333,9 +333,25 @@ adb_gone_tcp_serial=192.168.1.5:5555
 
 ## 许可证
 
-本项目以 **GNU 通用公共许可证第三版（GPLv3）** 发布，全文见 [LICENSE](LICENSE)。
+本项目**自有代码**以 **Apache License 2.0** 发布，全文见 [LICENSE](LICENSE)；版权归属与第三方组件说明见 [NOTICE](NOTICE)。
 
-同时提供一份中文参考译本 [LICENSE.zh-CN.md](LICENSE.zh-CN.md)。该译本为社区维护的非官方翻译，**仅供参考，不具有法律效力**；实际条款与法律效力一律以英文原版 [LICENSE](LICENSE) 为准。
+第三方组件、随包载荷以及针对它们的修改补丁保留各自原有许可证，不随本项目自有代码重新授权：
+
+| 组件 | 许可证 | 说明 |
+| --- | --- | --- |
+| ElaWidgetTools | MIT | 含 `third_party/ElaWidgetTools` 及修改补丁 `patches/ela-qt611.patch` |
+| scrcpy | Apache-2.0 | 含 `patches/scrcpy-*.patch` 与修改后的服务端 `third_party/scrcpy/scrcpy-server-v4.1`；修改由本项目完成并记录在对应补丁中 |
+| sndcpy | MIT | 随包载荷 `third_party/sndcpy-payload/sndcpy.apk` |
+| pinyin-data | MIT | 嵌入程序的离线读音词典 |
+| go-smb-server | MIT | 含 `smb/server-dep` 中的本地修改 |
+| go-fuse | New BSD | 模拟磁盘客户端使用的 FUSE 库 |
+| Go 运行时、x/sys、x/crypto | BSD-3-Clause | 辅助程序的运行时与标准库 |
+| Qt 6.11.1 | LGPLv3 | 本项目按 LGPLv3 使用，以动态链接 DLL 分发 |
+| FFmpeg | LGPLv2.1+ | 自编最小化版本，关闭 GPL 组件，以动态链接 DLL 分发 |
+
+许可证副本随发行包放在 `licenses/` 与 `smb/` 目录；各组件的来源与详细说明见下文“随程序分发的组件”。
+
+当前仓库中的全部自有代码（包括从早期版本延续下来的部分）统一按 **Apache-2.0** 授权。`v0.3.6` 及更早的历史发布版本在发布时按 **GPLv3** 提供，接收者已取得的 GPLv3 权利继续有效。
 
 ## 引用、参考与致谢
 
@@ -349,8 +365,10 @@ adb_gone_tcp_serial=192.168.1.5:5555
 - **[go-smb-server](https://github.com/sonroyaalmerol/go-smb-server)**（MIT）：SMB 服务端，基于上游提交 `d07dc723a292`；本地修改覆盖 Android 存储访问、Windows 客户端兼容与只读控制。
 - **[go-fuse](https://github.com/hanwen/go-fuse/tree/v2.12.1)**（New BSD）：FUSE 用户态文件系统库，用于 Android 模拟磁盘；构建副本补充了 32 位 Linux 的 splice 返回类型兼容修正（`cmake/PrepareGoFuse.cmake`），共享模块缓存保持原样。
 - **Go 运行时及 x/sys、x/crypto**（BSD-3-Clause）：辅助程序的运行时与标准库。
+- **[Qt 6.11.1](https://www.qt.io/)**（LGPLv3 / GPLv3 / 商业许可，本项目按 LGPLv3 使用）：界面、网络、多媒体与 SQL 运行库，以动态链接 DLL 随程序分发。
+- **[FFmpeg](https://ffmpeg.org/)**（LGPLv2.1+）：自编最小化 H.264 / H.265 解码库，关闭 GPL 组件，以动态链接 DLL 随程序分发。
 
-许可证原文位于发行包的 `smb/` 目录；版本依据为各模块的 `go.mod` 与成品的 `go version -m` 输出。
+许可证原文位于发行包的 `licenses/` 与 `smb/` 目录；版本依据为各模块的 `go.mod` 与 `go version -m` 输出。
 
 ### 平台与设计参考
 
@@ -692,9 +710,25 @@ Lines starting with `#` or `;` are comments; blank lines and unrecognized keys a
 
 ## License
 
-This project is released under the **GNU General Public License v3 (GPLv3)**; see [LICENSE](LICENSE) for the full text.
+The project's **original code** is released under the **Apache License 2.0**; see [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for copyright and third-party attribution.
 
-A Chinese reference translation is also provided at [LICENSE.zh-CN.md](LICENSE.zh-CN.md). It is an unofficial community-maintained translation, **for reference only and without legal effect**; the English original [LICENSE](LICENSE) governs terms and legal effect.
+Third-party components, distributed payloads, and the patches applied to them remain under their original licenses and are not relicensed with the project's original code:
+
+| Component | License | Notes |
+| --- | --- | --- |
+| ElaWidgetTools | MIT | Includes `third_party/ElaWidgetTools` and the modification patch `patches/ela-qt611.patch` |
+| scrcpy | Apache-2.0 | Includes `patches/scrcpy-*.patch` and the modified server `third_party/scrcpy/scrcpy-server-v4.1`; modifications were made by this project and are recorded in the corresponding patches |
+| sndcpy | MIT | Distributed payload `third_party/sndcpy-payload/sndcpy.apk` |
+| pinyin-data | MIT | Offline pronunciation dictionary embedded in the program |
+| go-smb-server | MIT | Includes local modifications in `smb/server-dep` |
+| go-fuse | New BSD | FUSE library used by the emulated-disk client |
+| Go runtime, x/sys, x/crypto | BSD-3-Clause | Runtimes and standard libraries for helper programs |
+| Qt 6.11.1 | LGPLv3 | Used by this project under LGPLv3, distributed as dynamically linked DLLs |
+| FFmpeg | LGPLv2.1+ | Custom minimal build with GPL components disabled, distributed as dynamically linked DLLs |
+
+License texts are shipped in the `licenses/` and `smb/` directories of the distribution; sources and details for each component are listed under "Components Distributed with the Program" below.
+
+All original code in the current repository—including original code carried forward from earlier releases—is licensed under **Apache-2.0**. Historical releases up to and including `v0.3.6` were distributed under **GPLv3**, and the GPLv3 rights already granted to recipients of those versions remain in effect.
 
 ## Credits, References, and Acknowledgments
 
@@ -708,8 +742,10 @@ A Chinese reference translation is also provided at [LICENSE.zh-CN.md](LICENSE.z
 - **[go-smb-server](https://github.com/sonroyaalmerol/go-smb-server)** (MIT): SMB server based on upstream commit `d07dc723a292`; local modifications cover Android storage access, Windows client compatibility, and read-only control.
 - **[go-fuse](https://github.com/hanwen/go-fuse/tree/v2.12.1)** (New BSD): user-space FUSE library used for Android emulated disks; the build copy adds a 32-bit Linux splice return-type compatibility fix (`cmake/PrepareGoFuse.cmake`), while the module cache stays unchanged.
 - **Go runtime and x/sys, x/crypto** (BSD-3-Clause): runtimes and standard libraries for helper programs.
+- **[Qt 6.11.1](https://www.qt.io/)** (LGPLv3 / GPLv3 / commercial; used by this project under LGPLv3): UI, network, multimedia, and SQL runtime libraries, distributed as dynamically linked DLLs.
+- **[FFmpeg](https://ffmpeg.org/)** (LGPLv2.1+): custom minimal H.264 / H.265 decoding libraries built with GPL components disabled, distributed as dynamically linked DLLs.
 
-License texts are in the `smb/` directory of the distribution; versions are based on each module's `go.mod` and the `go version -m` output of the built artifacts.
+License texts are in the `licenses/` and `smb/` directories of the distribution; versions are based on each module's `go.mod` and the `go version -m` output of the built artifacts.
 
 ### Platform and Design References
 

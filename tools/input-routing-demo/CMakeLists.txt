@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 project(input_routing_demo LANGUAGES CXX)
 
 add_executable(input_routing_demo EXCLUDE_FROM_ALL main.cpp ../../ui/widgets/elateachingtip.cpp)

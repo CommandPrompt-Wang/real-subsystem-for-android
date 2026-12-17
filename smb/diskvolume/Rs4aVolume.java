@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 import java.io.*;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;

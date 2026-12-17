@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #ifndef EXECEXCEPTION_H
 #define EXECEXCEPTION_H
 

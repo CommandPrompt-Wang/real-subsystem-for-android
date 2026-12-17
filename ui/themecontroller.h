@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #ifndef THEMECONTROLLER_H
 #define THEMECONTROLLER_H
 

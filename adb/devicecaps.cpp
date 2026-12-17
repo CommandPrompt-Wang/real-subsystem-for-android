@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #include "androidabi.h"
 #include <QCoreApplication>
 #include "devicecaps.h"

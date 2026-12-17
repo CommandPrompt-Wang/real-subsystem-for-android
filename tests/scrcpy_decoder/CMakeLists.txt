@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 # 视频解码链路的独立测试（FFmpeg → YUV 帧 → RGB 位图）。
 #
 # 为什么值得单独一个目标：这是整条投屏链路里**唯一**没法靠"看代码"确认的部分 ——

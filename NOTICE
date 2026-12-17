@@ -1,0 +1,65 @@
+Real Subsystem for Android
+Copyright 2026 CommandPrompt-Wang
+
+The original code of this project is licensed under the Apache License,
+Version 2.0 (see LICENSE).
+
+This product includes or distributes the following third-party components.
+They remain under their respective licenses and are not relicensed as
+original project code.
+
+- ElaWidgetTools (MIT License)
+  Copyright (c) 2024 Liniyous
+  Source: https://github.com/Liniyous/ElaWidgetTools
+  The unmodified library is included as the third_party/ElaWidgetTools
+  submodule. patches/ela-qt611.patch contains modifications to
+  ElaWidgetTools and is distributed under the MIT License.
+
+- scrcpy (Apache License 2.0)
+  Copyright Genymobile and scrcpy contributors
+  Source: https://github.com/Genymobile/scrcpy
+  patches/scrcpy-*.patch and third_party/scrcpy/scrcpy-server-v4.1 are
+  modified versions of scrcpy material. They are distributed under the
+  Apache License 2.0, with modifications made by the Real Subsystem for
+  Android project.
+
+- sndcpy (MIT License)
+  Copyright (c) 2020 Romain Vimont
+  Source: https://github.com/rom1v/sndcpy
+  Distributed as third_party/sndcpy-payload/sndcpy.apk.
+
+- pinyin-data (MIT License)
+  Copyright (c) 2016 mozillazg
+  Source: https://github.com/mozillazg/pinyin-data
+  The dictionary is embedded in the application.
+
+- go-smb-server (MIT License)
+  Copyright (c) 2026 Son Roy Almerol
+  Source: https://github.com/sonroyaalmerol/go-smb-server
+  Local modifications are included in smb/server-dep and remain under
+  the MIT License.
+
+- go-fuse (New BSD License)
+  Copyright (c) 2010 the Go-FUSE Authors
+  Source: https://github.com/hanwen/go-fuse
+
+- Go runtime, golang.org/x/sys, golang.org/x/crypto (BSD-3-Clause)
+  Copyright The Go Authors
+  Source: https://go.dev and https://cs.opensource.google/go/x/
+
+- Qt 6.11.1 (LGPLv3 / GPLv3 / commercial; used under LGPLv3)
+  Copyright The Qt Company Ltd. and Qt contributors
+  Source: https://www.qt.io/
+  Qt libraries are dynamically linked and distributed as separate DLLs.
+  See licenses/Qt-LICENSE.txt.
+
+- FFmpeg (LGPL v2.1 or later; minimal build with GPL components disabled)
+  Copyright FFmpeg developers
+  Source: https://ffmpeg.org/
+  FFmpeg libraries are dynamically linked and distributed as separate DLLs.
+  See licenses/FFmpeg-LICENSE.txt.
+
+Full license texts are provided in the licenses/ directory and in the
+smb/ directory of the distribution. For Qt, the license terms of the
+specific modules and third-party components shipped inside Qt libraries
+are described by the Qt documentation and the installed Qt license files.

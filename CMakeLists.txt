@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 cmake_minimum_required(VERSION 3.19)
 project(rs4a LANGUAGES CXX)
 
@@ -413,6 +416,19 @@ if(OPEN_SHELL_ENV_RC)
         FILES ${OPEN_SHELL_ENV_RC})
 endif()
 install(FILES third_party/pinyin-data/LICENSE DESTINATION licenses/pinyin-data)
+
+# 项目与随包分发组件的许可证文本。发行包解压后 LICENSE / NOTICE 位于根目录，
+# 其余第三方文本位于 licenses/<组件>/。
+install(FILES
+    LICENSE
+    NOTICE
+    DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(FILES licenses/ElaWidgetTools-LICENSE.txt DESTINATION licenses/ElaWidgetTools RENAME LICENSE)
+install(FILES licenses/scrcpy-LICENSE.txt DESTINATION licenses/scrcpy RENAME LICENSE)
+install(FILES licenses/sndcpy-LICENSE.txt DESTINATION licenses/sndcpy RENAME LICENSE)
+install(FILES licenses/Qt-LICENSE.txt DESTINATION licenses/Qt RENAME LICENSE)
+install(FILES licenses/FFmpeg-LICENSE.txt DESTINATION licenses/FFmpeg RENAME LICENSE)
 
 install(TARGETS rs4a
     BUNDLE  DESTINATION .

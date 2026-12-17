@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 option(RS4A_BUILD_SMB "Build and package the Android SMB payload" ${WIN32})
 if(NOT RS4A_BUILD_SMB)
     return()

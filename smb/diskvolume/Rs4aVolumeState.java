@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;

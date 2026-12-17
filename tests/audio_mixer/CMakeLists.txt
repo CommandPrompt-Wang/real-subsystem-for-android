@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 project(audio_mixer_test LANGUAGES CXX)
 add_executable(audio_mixer_test main.cpp)
 target_include_directories(audio_mixer_test PRIVATE ../..)

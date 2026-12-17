@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 project(mirror_touch_test LANGUAGES CXX)
 
 if(NOT WIN32)

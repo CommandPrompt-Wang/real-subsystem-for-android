@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
 #ifndef MIRRORWINDOW_H
 #define MIRRORWINDOW_H
 

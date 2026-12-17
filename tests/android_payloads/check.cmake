@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CommandPrompt-Wang
+
 # Run against either the build output or an installed release package.
 foreach(arch IN ITEMS arm64 arm x86 x86_64)
     if(arch STREQUAL "arm64")
