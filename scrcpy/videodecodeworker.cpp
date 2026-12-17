@@ -1,4 +1,5 @@
 #include "videodecodeworker.h"
+#include <QCoreApplication>
 
 #include "scrcpy/videodecoderfactory.h"
 #include "yuvconvert.h"
@@ -36,7 +37,7 @@ void VideoDecodeWorker::configure(quint32 codecId, const QSize& videoSize,
         m_decoder = createVideoDecoder();
         if (!m_decoder)
         {
-            emit decodeFailed(QStringLiteral("未找到 FFmpeg 解码库，无法解码画面"));
+            emit decodeFailed(QCoreApplication::translate("rs4a", "未找到 FFmpeg 解码库，无法解码画面"));
             return;
         }
     }

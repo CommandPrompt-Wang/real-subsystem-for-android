@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include <QCoreApplication>
 #include <QShortcut>
 #include <QAbstractScrollArea>
 #include <QScrollBar>
@@ -59,9 +60,9 @@ MainWindow::MainWindow(QWidget *parent)
                 }
                 if (text.isEmpty())
                 {
-                    text = QStringLiteral("连接已中断。");
+                    text = QCoreApplication::translate("rs4a", "连接已中断。");
                 }
-                notifyWarning(this, QStringLiteral("设备已断开"), text);
+                notifyWarning(this, QCoreApplication::translate("rs4a", "设备已断开"), text);
             });
 
     // 标题栏的 × ：
@@ -195,8 +196,9 @@ void MainWindow::initCloseDialog()
     auto* body = new QWidget(m_closeDialog);
     auto* layout = new QVBoxLayout(body);
     layout->setContentsMargins(15, 25, 15, 10);
-    auto* title = new ElaText(QStringLiteral("退出"), UiStyle::FontDialogTitle, body);
-    auto* subTitle = new ElaText(QStringLiteral("仍有投屏窗口，是否全部关闭并退出？"), UiStyle::FontItemTitle, body);
+    auto* title = new ElaText(QCoreApplication::translate("rs4a", "退出"), UiStyle::FontDialogTitle, body);
+    title->setWordWrap(false);
+    auto* subTitle = new ElaText(QCoreApplication::translate("rs4a", "仍有投屏窗口，是否全部关闭并退出？"), UiStyle::FontItemTitle, body);
 
     // ⚠️ 必须关掉折行，否则文字会被裁掉一半。
     //
@@ -212,9 +214,9 @@ void MainWindow::initCloseDialog()
     layout->addStretch();
     m_closeDialog->setCentralWidget(body);
 
-    m_closeDialog->setLeftButtonText(QStringLiteral("取消"));
-    m_closeDialog->setMiddleButtonText(QStringLiteral("最小化"));
-    m_closeDialog->setRightButtonText(QStringLiteral("全部关闭并退出"));
+    m_closeDialog->setLeftButtonText(QCoreApplication::translate("rs4a", "取消"));
+    m_closeDialog->setMiddleButtonText(QCoreApplication::translate("rs4a", "最小化"));
+    m_closeDialog->setRightButtonText(QCoreApplication::translate("rs4a", "全部关闭并退出"));
 
     // 取消：什么都不做，对话框自己会关（ElaContentDialog 左键带关闭动画）。
     // 最小化：它不像左右键那样自动关，得自己关掉再最小化。
@@ -250,13 +252,13 @@ void MainWindow::initNavigation()
 {
     // 第一个 addPageNode() 会成为启动时显示的页面。
     m_homePage = new HomePage(this);
-    addPageNode("连接到设备", m_homePage, ElaIconType::House);
+    addPageNode(QCoreApplication::translate("rs4a", "连接到设备"), m_homePage, ElaIconType::House);
 
     // 投屏单独一页：连接与"把画面显示出来"是两件事，
     // 而且投屏可以开多路（每路一个窗口），不该挤在连接页里。
     // 设备上的桌面应用列表（MAIN/LAUNCHER）也在这一页的“应用”区。
     auto* mirrorPage = new MirrorPage(this);
-    addPageNode("投屏", mirrorPage, ElaIconType::MobileScreen);
+    addPageNode(QCoreApplication::translate("rs4a", "投屏"), mirrorPage, ElaIconType::MobileScreen);
 
     // 设置页的 key 要留一份：功能完整性抽屉里的“设置”链接靠它跳转。
     // Ela 的页面 key 是随机生成的，addPageNode 不返回；但它会写到页面控件的
@@ -271,15 +273,15 @@ void MainWindow::initNavigation()
     connect(filesystemMount, &FilesystemMount::mountSucceeded, this,
             [this](const QString& drive, bool rootMount) {
                 if (rootMount) {
-                    notifyWarning(this, QStringLiteral("Root 挂载成功（%1）").arg(drive),
-                                  QStringLiteral("Root 权限可访问敏感系统文件。写入时请注意换行格式等兼容性问题，误改可能导致系统异常，请先备份。"));
+                    notifyWarning(this, QCoreApplication::translate("rs4a", "Root 挂载成功（%1）").arg(drive),
+                                  QCoreApplication::translate("rs4a", "Root 权限可访问敏感系统文件。写入时请注意换行格式等兼容性问题，误改可能导致系统异常，请先备份。"));
                     return;
                 }
-                notifySuccess(this, QStringLiteral("文件系统已挂载"),
-                              QStringLiteral("可在资源管理器中打开 %1。").arg(drive));
+                notifySuccess(this, QCoreApplication::translate("rs4a", "文件系统已挂载"),
+                              QCoreApplication::translate("rs4a", "可在资源管理器中打开 %1。").arg(drive));
             });
     connect(filesystemMount, &FilesystemMount::mountFailed, this, [this](const QString& reason) {
-        notifyWarning(this, QStringLiteral("文件系统挂载失败"), reason);
+        notifyWarning(this, QCoreApplication::translate("rs4a", "文件系统挂载失败"), reason);
     });
     // 这里**不再**立刻 refresh()：启动顺序是 应用列表&图标 → 手机磁盘 → 电脑磁盘，
     // 由 advanceStartup() 在合适的时机推进一步（三件重活同时开会互相抢 adb）。
@@ -295,7 +297,7 @@ void MainWindow::initNavigation()
             filesystemMount, &FilesystemMount::refresh);
     connect(m_homePage, &HomePage::filesystemPreferencesChanged,
             settingsPage, &SettingsPage::syncFilesystemPreferences);
-    addPageNode("设置", settingsPage, ElaIconType::GearComplex);
+    addPageNode(QCoreApplication::translate("rs4a", "设置"), settingsPage, ElaIconType::GearComplex);
     m_settingsPageKey = settingsPage->property("ElaPageKey").toString();
 
     // 功能完整性里点“设置” → 跳到设置页。
@@ -309,7 +311,7 @@ void MainWindow::initNavigation()
     // 日志独立成一页：主页只留一条当前状态，完整过程在这里。
     // 日志攒在 LogBus 单例里，所以本页没被打开过也不影响内容完整性。
     auto* logPage = new LogPage(this);
-    addPageNode("运行状况", logPage, ElaIconType::FileLines);
+    addPageNode(QCoreApplication::translate("rs4a", "运行状况"), logPage, ElaIconType::FileLines);
 
     const QStringList pageKeys{m_homePage->property("ElaPageKey").toString(),
                                mirrorPage->property("ElaPageKey").toString(),

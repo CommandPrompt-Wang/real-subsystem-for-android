@@ -1,4 +1,5 @@
 #include "audiostreamparser.h"
+#include <QCoreApplication>
 
 #include <QtEndian>
 
@@ -109,14 +110,14 @@ bool AudioStreamParser::consumeCodecId()
 
     if (codecId == kCodecConfigError)
     {
-        die(QStringLiteral("设备端音频配置错误"));
+        die(QCoreApplication::translate("rs4a", "设备端音频配置错误"));
         return false;
     }
 
     if (codecId != kCodecRaw)
     {
         // 我们只请求 raw；设备端给了别的编码说明请求/版本不一致，不去猜怎么解。
-        die(QStringLiteral("不支持的音频编码（0x%1）").arg(codecId, 8, 16, QLatin1Char('0')));
+        die(QCoreApplication::translate("rs4a", "不支持的音频编码（0x%1）").arg(codecId, 8, 16, QLatin1Char('0')));
         return false;
     }
 

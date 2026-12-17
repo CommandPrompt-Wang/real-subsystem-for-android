@@ -1,4 +1,5 @@
 #include "audiorouter.h"
+#include <QCoreApplication>
 #include "appconfig.h"
 #include "audioplayer.h"
 #include "audiorouting.h"
@@ -141,7 +142,7 @@ void AudioRouter::apply() {
         // First request queries UID/capability without taking the playback route.
         if (it->status.isEmpty()) { enabled = false; excluded.clear(); }
         if (!capable && !it->status.isEmpty()) {
-            if (!package.isEmpty() && selected) notices << QStringLiteral("部分虚拟屏音频无法按应用采集");
+            if (!package.isEmpty() && selected) notices << QCoreApplication::translate("rs4a", "部分虚拟屏音频无法按应用采集");
             package.clear(); excluded.clear();
         }
         const QString newSource = enabled ? source.key : QString();
@@ -159,25 +160,25 @@ void AudioRouter::apply() {
         if (enabled) AudioPlayer::instance()->setSourceGain(source.key, gain);
         if (legacy && conn == primary) AudioPlayer::instance()->setSourceGain("legacy", gain);
         if (enabled && AppConfig::syncSystemVolume && !it->status.value("volumeKnown").toBool())
-            notices << QStringLiteral("未取得 Android 系统音量，当前按 100% 基准播放");
+            notices << QCoreApplication::translate("rs4a", "未取得 Android 系统音量，当前按 100% 基准播放");
         if (enabled && AppConfig::syncSystemVolume && it->status.value("volumeEstimated").toBool())
-            notices << QStringLiteral("系统音量按索引估算");
+            notices << QCoreApplication::translate("rs4a", "系统音量按索引估算");
         if (enabled) ++enabledCount;
         if (!it->status.value("error").toString().isEmpty()) notices << it->status.value("error").toString();
-        if (it->failed && selected && pcReady) notices << QStringLiteral("音频通道不可用，请重新建立投屏会话");
+        if (it->failed && selected && pcReady) notices << QCoreApplication::translate("rs4a", "音频通道不可用，请重新建立投屏会话");
     }
     bool wanted = false;
     for (const auto& source : sources) wanted |= source.mask & 2;
     if (wanted && (output.isNull() || !AudioPlayer::instance()->lastError().isEmpty())) {
         const QString error = AudioPlayer::instance()->lastError();
-        notices << (error.isEmpty() ? QStringLiteral("本机输出不可用") : error);
+        notices << (error.isEmpty() ? QCoreApplication::translate("rs4a", "本机输出不可用") : error);
     }
-    if (legacy) notices << QStringLiteral("旧版声音通道为全局复制，不能按窗口分离或关闭 Android 本地播放");
-    if (AppConfig::forceMixAudio) notices << QStringLiteral("调试：强制混合已启用，窗口音频未分离");
+    if (legacy) notices << QCoreApplication::translate("rs4a", "旧版声音通道为全局复制，不能按窗口分离或关闭 Android 本地播放");
+    if (AppConfig::forceMixAudio) notices << QCoreApplication::translate("rs4a", "调试：强制混合已启用，窗口音频未分离");
     notices.removeDuplicates();
-    QString summary = QStringLiteral("Android 当前输出：%1；%2 路采集。本机输出：%3。")
-        .arg(!m_routeKnown ? QStringLiteral("系统管理（状态未知）") : m_headset ? QStringLiteral("耳机") : QStringLiteral("系统默认"))
-        .arg(enabledCount).arg(output.isNull() ? QStringLiteral("不可用") : output.description());
+    QString summary = QCoreApplication::translate("rs4a", "Android 当前输出：%1；%2 路采集。本机输出：%3。")
+        .arg(!m_routeKnown ? QCoreApplication::translate("rs4a", "系统管理（状态未知）") : m_headset ? QCoreApplication::translate("rs4a", "耳机") : QCoreApplication::translate("rs4a", "系统默认"))
+        .arg(enabledCount).arg(output.isNull() ? QCoreApplication::translate("rs4a", "不可用") : output.description());
     if (!notices.isEmpty()) summary += QLatin1Char('\n') + notices.join(QLatin1Char('\n'));
     if (summary != m_summary) { m_summary = summary; emit stateChanged(); }
     m_applying = false;

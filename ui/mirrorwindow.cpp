@@ -1,4 +1,5 @@
 #include <QScopedValueRollback>
+#include <QCoreApplication>
 #include <QVBoxLayout>
 #include <QIconEngine>
 #include <QFontInfo>
@@ -390,7 +391,7 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     const MARGINS margins = {0, 0, 0, 0};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
 #endif
-    setWindowTitle(QStringLiteral("桌面"));
+    setWindowTitle(QCoreApplication::translate("rs4a", "桌面"));
     setAppBarHeight(45);
     m_appBar = findChild<ElaAppBar*>();
 
@@ -416,8 +417,8 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
         for (auto* button : appBar->findChildren<ElaToolButton*>()) {
             if (button->property("ElaIconType").toString() != QString(QChar(static_cast<char32_t>(ElaIconType::ArrowRight)))) continue;
             button->setObjectName(QStringLiteral("RotateScreenButton"));
-            button->setAccessibleName(QStringLiteral("旋转屏幕"));
-            button->setToolTip(QStringLiteral("旋转屏幕"));
+            button->setAccessibleName(QCoreApplication::translate("rs4a", "旋转屏幕"));
+            button->setToolTip(QCoreApplication::translate("rs4a", "旋转屏幕"));
             button->setStyleSheet(QStringLiteral("#RotateScreenButton{background-color:transparent;}"));
             setFluentTitleIcon(button, 0xe895);
         }
@@ -434,8 +435,8 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     m_backgroundButton->setObjectName(QStringLiteral("BackgroundTaskButton"));
     m_backgroundButton->setStyleSheet(QStringLiteral("#BackgroundTaskButton{background-color:transparent;}"));
     setFluentTitleIcon(m_backgroundButton, 0xe972);
-    m_backgroundButton->setAccessibleName(QStringLiteral("切到 Android 后台"));
-    m_backgroundButton->setToolTip(QStringLiteral("切至后台"));
+    m_backgroundButton->setAccessibleName(QCoreApplication::translate("rs4a", "切到 Android 后台"));
+    m_backgroundButton->setToolTip(QCoreApplication::translate("rs4a", "切至后台"));
     m_backgroundButton->setFixedSize(40, 30);
     // Match ElaAppBarPrivate::_createVLayout(): top aligned with stretch below.
     backgroundLayout->addWidget(m_backgroundButton);
@@ -548,7 +549,7 @@ QString MirrorWindow::setTaskbarAppPackage(const QString& package)
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE)
     {
-        return QStringLiteral("COM 初始化失败：0x%1").arg(quint32(initialized), 8, 16, QLatin1Char('0'));
+        return QCoreApplication::translate("rs4a", "COM 初始化失败：0x%1").arg(quint32(initialized), 8, 16, QLatin1Char('0'));
     }
 
     IPropertyStore* store = nullptr;
@@ -570,7 +571,7 @@ QString MirrorWindow::setTaskbarAppPackage(const QString& package)
     if (SUCCEEDED(initialized)) CoUninitialize();
     if (FAILED(result))
     {
-        return QStringLiteral("设置任务栏分组失败：0x%1").arg(quint32(result), 8, 16, QLatin1Char('0'));
+        return QCoreApplication::translate("rs4a", "设置任务栏分组失败：0x%1").arg(quint32(result), 8, 16, QLatin1Char('0'));
     }
     m_taskbarAppIdSet = true;
 #else

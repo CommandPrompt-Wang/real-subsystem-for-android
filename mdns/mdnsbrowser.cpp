@@ -1,4 +1,5 @@
 #include "mdnsbrowser.h"
+#include <QCoreApplication>
 
 #include <QHash>
 #include <QHostAddress>
@@ -103,7 +104,7 @@ QString winErrorText(DWORD status)
     }
     if (text.isEmpty())
     {
-        return QStringLiteral("错误 %1").arg(status);
+        return QCoreApplication::translate("rs4a", "错误 %1").arg(status);
     }
     return QStringLiteral("%1（%2）").arg(text).arg(status);
 }
@@ -247,7 +248,7 @@ VOID WINAPI browseCallback(DWORD status, PVOID context, PDNS_RECORD records)
     {
         BrowserEvent event;
         event.type = BrowserEvent::Type::BrowseError;
-        event.message = QStringLiteral("mDNS 浏览失败：%1").arg(winErrorText(status));
+        event.message = QCoreApplication::translate("rs4a", "mDNS 浏览失败：%1").arg(winErrorText(status));
         event.generation = op->generation;
         events.append(event);
     }
@@ -285,7 +286,7 @@ VOID WINAPI resolveCallback(DWORD status, PVOID context, PDNS_SERVICE_INSTANCE i
             if (host.isEmpty() || port <= 0)
             {
                 event.type = BrowserEvent::Type::ResolveFailed;
-                event.message = QStringLiteral("没有可用的地址或端口");
+                event.message = QCoreApplication::translate("rs4a", "没有可用的地址或端口");
             }
             else
             {
@@ -412,7 +413,7 @@ private:
             unregisterOp(op.get());
             if (error)
             {
-                *error = QStringLiteral("系统 mDNS 浏览启动失败：%1").arg(winErrorText(status));
+                *error = QCoreApplication::translate("rs4a", "系统 mDNS 浏览启动失败：%1").arg(winErrorText(status));
             }
             return false;
         }
@@ -615,7 +616,7 @@ public:
     {
         if (error)
         {
-            *error = QStringLiteral(
+            *error = QCoreApplication::translate("rs4a", 
                 "当前平台尚未接入 mDNS 发现（Windows 10+ 使用系统 DNS-SD）");
         }
         return false;

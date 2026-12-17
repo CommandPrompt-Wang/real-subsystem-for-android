@@ -1,4 +1,5 @@
 #include "audioplayer.h"
+#include <QCoreApplication>
 #include "pcmgain.h"
 #include "logbus.h"
 #include "appconfig.h"
@@ -154,7 +155,7 @@ struct AudioPlayer::Private final : public QObject {
             QAudioDevice device;
             for (const auto& item : devices->audioOutputs()) if (item.id() == it.key()) device = item;
             if (device.isNull()) {
-                configureError = QStringLiteral("找不到可用的输出设备");
+                configureError = QCoreApplication::translate("rs4a", "找不到可用的输出设备");
                 continue;
             }
             QAudioFormat format;
@@ -163,7 +164,7 @@ struct AudioPlayer::Private final : public QObject {
             format.setSampleFormat(QAudioFormat::Int16);
             if (!device.isFormatSupported(format)) format = device.preferredFormat();
             if (!format.isValid() || !device.isFormatSupported(format)) {
-                configureError = QStringLiteral("输出设备不支持该音频格式");
+                configureError = QCoreApplication::translate("rs4a", "输出设备不支持该音频格式");
                 continue;
             }
             auto* endpoint = new Endpoint;
@@ -183,7 +184,7 @@ struct AudioPlayer::Private final : public QObject {
                 }
                 if (Endpoint* ep = outputs.value(deviceId); ep && ep->sink == guarded.data())
                     ep->failed = true;
-                const auto error = QStringLiteral("音频输出失败：%1（%2）").arg(name).arg(int(errorCode));
+                const auto error = QCoreApplication::translate("rs4a", "音频输出失败：%1（%2）").arg(name).arg(int(errorCode));
                 if (workerLastError != error) {
                     workerLastError = error;
                     postLog(LogLevel::Warn, error);
@@ -195,7 +196,7 @@ struct AudioPlayer::Private final : public QObject {
             outputs.insert(it.key(), endpoint);
             if (!endpoint->io) {
                 endpoint->failed = true;
-                workerLastError = QStringLiteral("无法启动输出：%1").arg(device.description());
+                workerLastError = QCoreApplication::translate("rs4a", "无法启动输出：%1").arg(device.description());
                 postLog(LogLevel::Warn, workerLastError);
             }
         }
@@ -221,7 +222,7 @@ struct AudioPlayer::Private final : public QObject {
         if (routes.isEmpty() || allReady) {
             workerLastError.clear();
         } else if (workerLastError.isEmpty()) {
-            workerLastError = configureError.isEmpty() ? QStringLiteral("本机输出不可用") : configureError;
+            workerLastError = configureError.isEmpty() ? QCoreApplication::translate("rs4a", "本机输出不可用") : configureError;
         }
         updateSnapshot();
     }

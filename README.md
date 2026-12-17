@@ -121,6 +121,7 @@ Click or scroll down for more languages:
 
 - 使用 ElaWidgetTools 控件库，Windows 11 下支持 Mica 材质。
 - 提供浅色与深色主题，可跟随系统切换。
+- 支持简体中文与英文界面。可在“设置 → 外观 → 语言/Language”中点击“调整...”弹出窗口选择跟随系统、简体中文或 English，切换后程序自动重启生效。
 
 ## 环境要求
 
@@ -481,6 +482,7 @@ App virtual-display title bars provide "Move to background": move the existing t
 
 - Uses the ElaWidgetTools control library and supports Mica material on Windows 11.
 - Provides light and dark themes, optionally following the system theme.
+- Supports Simplified Chinese and English interfaces. Go to Settings → Appearance → Language and click “Adjust...” to choose Follow system, 简体中文, or English in a pop-up window; the application restarts automatically to apply the change.
 
 ## Requirements
 

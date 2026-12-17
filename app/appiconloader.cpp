@@ -1,4 +1,5 @@
 #include "appiconloader.h"
+#include <QCoreApplication>
 
 #include "appconfig.h"
 #include "appiconstream.h"
@@ -83,7 +84,7 @@ bool AppIconWorker::runProcess(const QStringList& args, int timeoutMs,
     if (!proc.waitForStarted(kStartTimeoutMs))
     {
         ProcessCleanup::stop(proc);
-        *error = QStringLiteral("无法启动 adb（%1），检查设置页里的 adb 路径")
+        *error = QCoreApplication::translate("rs4a", "无法启动 adb（%1），检查设置页里的 adb 路径")
                      .arg(AppConfig::adbPath);
         return false;
     }
@@ -124,7 +125,7 @@ bool AppIconWorker::runProcess(const QStringList& args, int timeoutMs,
         if (m_aborted.load() || m_shutdown.load())
         {
             ProcessCleanup::stop(proc, 2000);
-            *error = QStringLiteral("已取消");
+            *error = QCoreApplication::translate("rs4a", "已取消");
             return false;
         }
 
@@ -132,7 +133,7 @@ bool AppIconWorker::runProcess(const QStringList& args, int timeoutMs,
         if (stream && stream->sawUnknownOption())
         {
             ProcessCleanup::stop(proc, 2000);
-            *error = QStringLiteral("服务端 jar 不支持 app_icons（旧版本），"
+            *error = QCoreApplication::translate("rs4a", "服务端 jar 不支持 app_icons（旧版本），"
                                     "请用仓库里重新构建并部署的 scrcpy-server-v4.1");
             return false;
         }
@@ -145,7 +146,7 @@ bool AppIconWorker::runProcess(const QStringList& args, int timeoutMs,
         if (watch.elapsed() > timeoutMs)
         {
             ProcessCleanup::stop(proc, 2000);
-            *error = QStringLiteral("超时（%1 秒）").arg(timeoutMs / 1000);
+            *error = QCoreApplication::translate("rs4a", "超时（%1 秒）").arg(timeoutMs / 1000);
             return false;
         }
     }
@@ -160,7 +161,7 @@ bool AppIconWorker::runProcess(const QStringList& args, int timeoutMs,
 
     if (proc.exitStatus() != QProcess::NormalExit)
     {
-        *error = QStringLiteral("adb 被异常终止");
+        *error = QCoreApplication::translate("rs4a", "adb 被异常终止");
         return false;
     }
 
@@ -168,8 +169,8 @@ bool AppIconWorker::runProcess(const QStringList& args, int timeoutMs,
     {
         const QString detail = failureDetail(stdErr ? *stdErr : QByteArray(), captured);
         *error = detail.isEmpty()
-                     ? QStringLiteral("adb 退出码 %1").arg(proc.exitCode())
-                     : QStringLiteral("adb 退出码 %1：%2").arg(proc.exitCode()).arg(detail);
+                     ? QCoreApplication::translate("rs4a", "adb 退出码 %1").arg(proc.exitCode())
+                     : QCoreApplication::translate("rs4a", "adb 退出码 %1：%2").arg(proc.exitCode()).arg(detail);
         return false;
     }
 
@@ -210,14 +211,14 @@ void AppIconWorker::run(quint64 roundId, const QString& serial)
 
     if (serial.isEmpty())
     {
-        finishWith(0, QStringLiteral("没有可用的设备序列号"));
+        finishWith(0, QCoreApplication::translate("rs4a", "没有可用的设备序列号"));
         return;
     }
 
     const QString jar = ScrcpyConnection::serverJarPath();
     if (!QFile::exists(jar))
     {
-        finishWith(0, QStringLiteral("找不到 scrcpy-server jar：%1")
+        finishWith(0, QCoreApplication::translate("rs4a", "找不到 scrcpy-server jar：%1")
                           .arg(QDir::toNativeSeparators(jar)));
         return;
     }
@@ -230,7 +231,7 @@ void AppIconWorker::run(quint64 roundId, const QString& serial)
                      QString::fromLatin1(kDeviceIconServerPath)},
                     kPushTimeoutMs, nullptr, nullptr, &stdErr, &error))
     {
-        finishWith(0, QStringLiteral("推送 server 失败：%1").arg(error));
+        finishWith(0, QCoreApplication::translate("rs4a", "推送 server 失败：%1").arg(error));
         return;
     }
 
@@ -270,14 +271,14 @@ void AppIconWorker::run(quint64 roundId, const QString& serial)
 
     if (!runProcess(exportArgs, kExportTimeoutMs, &stream, onIcons, &stdErr, &error))
     {
-        finishWith(fresh, QStringLiteral("导出图标失败：%1").arg(error));
+        finishWith(fresh, QCoreApplication::translate("rs4a", "导出图标失败：%1").arg(error));
         return;
     }
 
     if (stream.declaredCount() < 0)
     {
         // 缺少 APP_ICONS_END 表示服务端未正常完成导出。
-        finishWith(fresh, QStringLiteral("服务端没有报告导出结果（可能中途退出）"));
+        finishWith(fresh, QCoreApplication::translate("rs4a", "服务端没有报告导出结果（可能中途退出）"));
         return;
     }
 

@@ -1,4 +1,5 @@
 #include "scrcpystreamparser.h"
+#include <QCoreApplication>
 
 #include <QtEndian>
 
@@ -155,17 +156,17 @@ bool ScrcpyStreamParser::consumeCodecId()
     // 下面三种情况都是死路：先让 codecParsed 发出去（日志里能看到具体数值），再报错。
     if (codecId == kCodecDisabled)
     {
-        die(QStringLiteral("设备端显式禁用了视频流（codec id = 0）"));
+        die(QCoreApplication::translate("rs4a", "设备端显式禁用了视频流（codec id = 0）"));
         return false;
     }
     if (codecId == kCodecConfigError)
     {
-        die(QStringLiteral("设备端视频编码配置失败（codec id = 1）"));
+        die(QCoreApplication::translate("rs4a", "设备端视频编码配置失败（codec id = 1）"));
         return false;
     }
     if (codecName(codecId).isEmpty())
     {
-        die(QStringLiteral("不认识的 codec id 0x%1").arg(codecId, 8, 16, QLatin1Char('0')));
+        die(QCoreApplication::translate("rs4a", "不认识的 codec id 0x%1").arg(codecId, 8, 16, QLatin1Char('0')));
         return false;
     }
     return true;
@@ -195,7 +196,7 @@ bool ScrcpyStreamParser::consumePacketHeader()
 
         if (width == 0 || height == 0)
         {
-            die(QStringLiteral("session 包给出的尺寸非法：%1x%2").arg(width).arg(height));
+            die(QCoreApplication::translate("rs4a", "session 包给出的尺寸非法：%1x%2").arg(width).arg(height));
             return false;
         }
 
@@ -214,7 +215,7 @@ bool ScrcpyStreamParser::consumePacketHeader()
     if (m_frameLen <= 0)
     {
         // demuxer.c:146-149 对 0 长度同样直接判错；这里堵住，否则会死循环（等 0 字节永远满足）。
-        die(QStringLiteral("媒体包长度非法：%1").arg(m_frameLen));
+        die(QCoreApplication::translate("rs4a", "媒体包长度非法：%1").arg(m_frameLen));
         return false;
     }
 

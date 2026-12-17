@@ -71,6 +71,7 @@ qt_add_executable(rs4a
     adb/utils.h adb/utils.cpp
     adb/processcleanup.h
     app/appconfig.h app/appconfig.cpp
+    app/localization.h app/localization.cpp
     ui/themecontroller.h ui/themecontroller.cpp
     adb/devicestate.h adb/devicestate.cpp
     app/appiconstream.h app/appiconstream.cpp
@@ -99,7 +100,7 @@ qt_add_executable(rs4a
 
 qt_add_translations(
     TARGETS rs4a
-    TS_FILES rs4a_zh_CN.ts
+    TS_FILES rs4a_zh_CN.ts rs4a_en.ts
 )
 
 # 源码按功能分目录存放（ui / adb / app / audio / mdns / mirror / scrcpy）。

@@ -97,6 +97,7 @@ private:
     // 三个单选由 ThemeController 统一保管：这里只负责"用户点了 → 告诉控制器"，
     // 以及"控制器说偏好变了（标题栏按钮）→ 回显"。真正的 eTheme 切换不在这里做。
     ElaDrawerArea* m_drawerAppearance{nullptr};
+    ElaText* m_languageCurrent{nullptr};
     ElaRadioButton* m_radioThemeSystem{nullptr};
     ElaRadioButton* m_radioThemeDark{nullptr};
     ElaRadioButton* m_radioThemeLight{nullptr};

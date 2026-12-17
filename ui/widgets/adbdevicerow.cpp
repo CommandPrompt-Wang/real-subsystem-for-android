@@ -1,4 +1,5 @@
 #include "adbdevicerow.h"
+#include <QCoreApplication>
 
 #include "utils.h"
 
@@ -12,17 +13,17 @@ QString stateLabel(const QString& state)
 {
     if (state.compare(QStringLiteral("device"), Qt::CaseInsensitive) == 0)
     {
-        return QStringLiteral("已连接");
+        return QCoreApplication::translate("rs4a", "已连接");
     }
     if (state.compare(QStringLiteral("offline"), Qt::CaseInsensitive) == 0)
     {
-        return QStringLiteral("离线");
+        return QCoreApplication::translate("rs4a", "离线");
     }
     if (state.compare(QStringLiteral("unauthorized"), Qt::CaseInsensitive) == 0)
     {
-        return QStringLiteral("未授权");
+        return QCoreApplication::translate("rs4a", "未授权");
     }
-    return state.isEmpty() ? QStringLiteral("未知") : state;
+    return state.isEmpty() ? QCoreApplication::translate("rs4a", "未知") : state;
 }
 
 } // namespace
@@ -30,7 +31,7 @@ QString stateLabel(const QString& state)
 AdbDeviceRow::AdbDeviceRow(QWidget* parent)
     : ExpandableDeviceRow(parent)
 {
-    m_action = new ElaPushButton(QStringLiteral("连接"), this);
+    m_action = new ElaPushButton(QCoreApplication::translate("rs4a", "连接"), this);
     m_action->setFixedWidth(88);
     Utils::setBtnHighlightedColor(m_action);
     actionLayout()->addWidget(m_action);
@@ -64,7 +65,7 @@ void AdbDeviceRow::setDevice(const QString& name, const QString& serial, const Q
     m_busyText = busyText;
 
     setTexts(m_name, address,
-             QStringLiteral("%1, 状态: %2").arg(address, stateLabel(m_state)));
+             QCoreApplication::translate("rs4a", "%1, 状态: %2").arg(address, stateLabel(m_state)));
     updateAction();
 }
 
@@ -86,35 +87,35 @@ void AdbDeviceRow::updateAction()
     }
     else if (m_online)
     {
-        text = QStringLiteral("断开");
+        text = QCoreApplication::translate("rs4a", "断开");
         m_disconnectAction = true;
         enabled = m_tcp;
         if (!m_tcp)
         {
-            tooltip = QStringLiteral("USB 设备不支持 adb 断开；请直接拔掉数据线");
+            tooltip = QCoreApplication::translate("rs4a", "USB 设备不支持 adb 断开；请直接拔掉数据线");
         }
     }
     else if (m_state.compare(QStringLiteral("offline"), Qt::CaseInsensitive) == 0)
     {
-        text = QStringLiteral("连接");
+        text = QCoreApplication::translate("rs4a", "连接");
         m_disconnectAction = false;
         enabled = m_tcp;
         if (!m_tcp)
         {
-            tooltip = QStringLiteral("USB 设备处于离线状态，请重新插拔");
+            tooltip = QCoreApplication::translate("rs4a", "USB 设备处于离线状态，请重新插拔");
         }
     }
     else if (m_state.compare(QStringLiteral("unauthorized"), Qt::CaseInsensitive) == 0)
     {
-        text = QStringLiteral("连接");
+        text = QCoreApplication::translate("rs4a", "连接");
         m_disconnectAction = false;
-        tooltip = QStringLiteral("请先在手机上允许 USB 调试授权");
+        tooltip = QCoreApplication::translate("rs4a", "请先在手机上允许 USB 调试授权");
     }
     else
     {
-        text = QStringLiteral("连接");
+        text = QCoreApplication::translate("rs4a", "连接");
         m_disconnectAction = false;
-        tooltip = QStringLiteral("当前设备状态不可连接");
+        tooltip = QCoreApplication::translate("rs4a", "当前设备状态不可连接");
     }
 
     m_action->setText(text);

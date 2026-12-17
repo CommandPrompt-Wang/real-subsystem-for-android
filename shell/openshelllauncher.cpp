@@ -1,4 +1,5 @@
 #include "openshelllauncher.h"
+#include <QCoreApplication>
 
 #include "adb/processcleanup.h"
 #include "adb/utils.h"
@@ -119,7 +120,7 @@ QString win32ErrorText(DWORD code)
     }
     if (message.isEmpty())
     {
-        message = QStringLiteral("Win32 错误");
+        message = QCoreApplication::translate("rs4a", "Win32 错误");
     }
     return QStringLiteral("%1（%2）").arg(message).arg(code);
 }
@@ -249,7 +250,7 @@ void OpenShellLauncher::cancelPreparationForMount(const PcDiskSession* session, 
 
 void OpenShellLauncher::shutdown()
 {
-    cancelPreparation(QStringLiteral("程序退出"));
+    cancelPreparation(QCoreApplication::translate("rs4a", "程序退出"));
     for (int i = m_shells.size() - 1; i >= 0; --i)
     {
         closeShellAt(i, true);
@@ -269,7 +270,7 @@ void OpenShellLauncher::start(const QString& serial, const QString& adb, bool ma
     const QString resolvedAdb = resolveAdb(adb);
     if (resolvedAdb.isEmpty())
     {
-        emit launchFailed(QStringLiteral("启动 Shell 失败"), QStringLiteral("adb 可执行文件路径无效。"));
+        emit launchFailed(QCoreApplication::translate("rs4a", "启动 Shell 失败"), QCoreApplication::translate("rs4a", "adb 可执行文件路径无效。"));
         return;
     }
 
@@ -283,7 +284,7 @@ void OpenShellLauncher::start(const QString& serial, const QString& adb, bool ma
         if (!launchConsole(resolvedAdb, {QStringLiteral("-s"), serial, QStringLiteral("shell")},
                            &shell, &error))
         {
-            emit launchFailed(QStringLiteral("启动终端窗口失败"), error);
+            emit launchFailed(QCoreApplication::translate("rs4a", "启动终端窗口失败"), error);
             return;
         }
         m_shells.append(shell);
@@ -296,21 +297,21 @@ void OpenShellLauncher::start(const QString& serial, const QString& adb, bool ma
     const PcpathVars::Result vars = PcpathVars::render(volume, mappings);
     if (!vars.ok)
     {
-        emit launchFailed(QStringLiteral("无法生成 pcpath 映射"), vars.error);
+        emit launchFailed(QCoreApplication::translate("rs4a", "无法生成 pcpath 映射"), vars.error);
         return;
     }
 
     const QString envResource = shellEnvResourcePath();
     if (envResource.isEmpty())
     {
-        emit launchFailed(QStringLiteral("准备 Shell 文件失败"),
-                          QStringLiteral("当前平台暂未提供 Shell 启动脚本。"));
+        emit launchFailed(QCoreApplication::translate("rs4a", "准备 Shell 文件失败"),
+                          QCoreApplication::translate("rs4a", "当前平台暂未提供 Shell 启动脚本。"));
         return;
     }
     QFile resource(envResource);
     if (!resource.open(QIODevice::ReadOnly))
     {
-        emit launchFailed(QStringLiteral("准备 Shell 文件失败"), QStringLiteral("缺少内置 Shell 启动脚本。"));
+        emit launchFailed(QCoreApplication::translate("rs4a", "准备 Shell 文件失败"), QCoreApplication::translate("rs4a", "缺少内置 Shell 启动脚本。"));
         return;
     }
     const QByteArray envData = resource.readAll();
@@ -319,7 +320,7 @@ void OpenShellLauncher::start(const QString& serial, const QString& adb, bool ma
     auto tempDir = std::make_unique<QTemporaryDir>();
     if (!tempDir->isValid())
     {
-        emit launchFailed(QStringLiteral("准备 Shell 文件失败"), QStringLiteral("无法创建本地临时目录。"));
+        emit launchFailed(QCoreApplication::translate("rs4a", "准备 Shell 文件失败"), QCoreApplication::translate("rs4a", "无法创建本地临时目录。"));
         return;
     }
 
@@ -329,7 +330,7 @@ void OpenShellLauncher::start(const QString& serial, const QString& adb, bool ma
     QFile envFile(envLocal);
     if (!envFile.open(QIODevice::WriteOnly | QIODevice::Truncate) || envFile.write(envData) != envData.size())
     {
-        emit launchFailed(QStringLiteral("准备 Shell 文件失败"), QStringLiteral("无法写入 env_win.rc。"));
+        emit launchFailed(QCoreApplication::translate("rs4a", "准备 Shell 文件失败"), QCoreApplication::translate("rs4a", "无法写入 env_win.rc。"));
         return;
     }
     envFile.close();
@@ -338,7 +339,7 @@ void OpenShellLauncher::start(const QString& serial, const QString& adb, bool ma
     QFile varsFile(varsLocal);
     if (!varsFile.open(QIODevice::WriteOnly | QIODevice::Truncate) || varsFile.write(varsData) != varsData.size())
     {
-        emit launchFailed(QStringLiteral("准备 Shell 文件失败"), QStringLiteral("无法写入 pcpath.vars。"));
+        emit launchFailed(QCoreApplication::translate("rs4a", "准备 Shell 文件失败"), QCoreApplication::translate("rs4a", "无法写入 pcpath.vars。"));
         return;
     }
     varsFile.close();
@@ -381,8 +382,8 @@ void OpenShellLauncher::startPrepProcess(const QStringList& args)
     m_prep.process = process;
 
     const PrepStep step = m_prep.step;
-    const QString title = step == PrepStep::Mkdir ? QStringLiteral("创建临时目录失败")
-                                                   : QStringLiteral("上传 Shell 文件失败");
+    const QString title = step == PrepStep::Mkdir ? QCoreApplication::translate("rs4a", "创建临时目录失败")
+                                                   : QCoreApplication::translate("rs4a", "上传 Shell 文件失败");
 
     connect(process, &QProcess::finished, this,
             [this, process, title, step](int exitCode, QProcess::ExitStatus status) {
@@ -398,7 +399,7 @@ void OpenShellLauncher::startPrepProcess(const QStringList& args)
         {
             const QString detail = !err.isEmpty() ? err
                                    : !out.isEmpty() ? out
-                                                    : QStringLiteral("退出码 %1").arg(exitCode);
+                                                    : QCoreApplication::translate("rs4a", "退出码 %1").arg(exitCode);
             failPreparation(title, detail);
             return;
         }
@@ -441,7 +442,7 @@ void OpenShellLauncher::completeMappedLaunch()
     QString error;
     if (!launchConsole(m_prep.adb, args, &shell, &error))
     {
-        failPreparation(QStringLiteral("启动终端窗口失败"), error);
+        failPreparation(QCoreApplication::translate("rs4a", "启动终端窗口失败"), error);
         return;
     }
 
@@ -519,7 +520,7 @@ bool OpenShellLauncher::launchConsole(const QString& adb, const QStringList& arg
     if (!CreateProcessW(application.c_str(), command.data(), nullptr, nullptr, FALSE,
                         CREATE_NEW_CONSOLE, nullptr, nullptr, &startup, &info))
     {
-        *error = QStringLiteral("无法启动“%1”：%2").arg(nativeExe, win32ErrorText(GetLastError()));
+        *error = QCoreApplication::translate("rs4a", "无法启动“%1”：%2").arg(nativeExe, win32ErrorText(GetLastError()));
         return false;
     }
     CloseHandle(info.hThread);
@@ -529,7 +530,7 @@ bool OpenShellLauncher::launchConsole(const QString& adb, const QStringList& arg
     Q_UNUSED(adb);
     Q_UNUSED(args);
     Q_UNUSED(shell);
-    *error = QStringLiteral("当前平台不支持独立 Windows 控制台。");
+    *error = QCoreApplication::translate("rs4a", "当前平台不支持独立 Windows 控制台。");
     return false;
 #endif
 }

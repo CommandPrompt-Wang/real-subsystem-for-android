@@ -1,4 +1,5 @@
 #include "adb/androidabi.h"
+#include <QCoreApplication>
 #include "homepage.h"
 #include "app/storageforwardcleanup.h"
 #include "uistyle.h"
@@ -81,7 +82,7 @@ ElaToolButton* makeInfoButton(QWidget* parent, const QString& description)
 
 void showFilesystemLinkHelp(QWidget* parent)
 {
-    showInformationDialog(parent, QStringLiteral("创建符号链接"), QStringLiteral(
+    showInformationDialog(parent, QCoreApplication::translate("rs4a", "创建符号链接"), QCoreApplication::translate("rs4a", 
         "<p>RSA 支持读取和创建符号链接。在默认 Windows 权限配置下，非提权进程缺少"
         "<a href=\"https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/create-symbolic-links\">"
         "SeCreateSymbolicLinkPrivilege</a>，即使开启开发者模式，也可能无法在挂载盘上创建符号链接。</p>"
@@ -130,9 +131,11 @@ bool confirmDiskCleanup(QWidget* parent, bool& emptyOnly)
     auto* body = new QWidget(&dialog);
     auto* layout = new QVBoxLayout(body);
     layout->setContentsMargins(20, 24, 20, 14);
-    layout->addWidget(new ElaText(QStringLiteral("数据丢失风险"), UiStyle::FontDialogTitle, body));
+    auto* title = new ElaText(QCoreApplication::translate("rs4a", "数据丢失风险"), UiStyle::FontDialogTitle, body);
+    title->setWordWrap(false);
+    layout->addWidget(title);
     layout->addSpacing(10);
-    auto* message = new ElaText(QStringLiteral(
+    auto* message = new ElaText(QCoreApplication::translate("rs4a", 
         "卸载虚拟磁盘后，部分应用可能会因为权限放开而在 /storage/{id}/Android 创建文件夹。\n"
         "一般来说不会出现保存文件的情况，但是目前没有绝对的保证。\n"
         "开启后，每次挂载时会直接删除目录重建。取消勾选将删除其中的文件和文件夹。\n"
@@ -141,13 +144,13 @@ bool confirmDiskCleanup(QWidget* parent, bool& emptyOnly)
     message->setWordWrap(false);
     layout->addWidget(message);
     auto* check = new ElaCheckBox(body);
-    check->setText(QStringLiteral("清理前检查空目录（可能减慢加载速度）"));
+    check->setText(QCoreApplication::translate("rs4a", "清理前检查空目录（可能减慢加载速度）"));
     check->setChecked(true);
     layout->addWidget(check);
     dialog.setCentralWidget(body);
-    dialog.setLeftButtonText(QStringLiteral("取消"));
+    dialog.setLeftButtonText(QCoreApplication::translate("rs4a", "取消"));
     dialog.setMiddleButtonText(QString());
-    dialog.setRightButtonText(QStringLiteral("确认"));
+    dialog.setRightButtonText(QCoreApplication::translate("rs4a", "确认"));
     if (dialog.exec() != QDialog::Accepted) return false;
     emptyOnly = check->isChecked();
     return true;
@@ -194,13 +197,13 @@ void applyRefreshButtonLook(ElaPushButton* button)
         return;
     }
 
-    button->setToolTip(QStringLiteral("刷新"));
-    button->setAccessibleName(QStringLiteral("刷新"));
+    button->setToolTip(QCoreApplication::translate("rs4a", "刷新"));
+    button->setAccessibleName(QCoreApplication::translate("rs4a", "刷新"));
 
     const QString iconFamily = pickIconFamily();
     if (iconFamily.isEmpty())
     {
-        button->setText(QStringLiteral("刷新"));
+        button->setText(QCoreApplication::translate("rs4a", "刷新"));
         button->setFixedWidth(64);
         return;
     }
@@ -252,13 +255,13 @@ QString pairingHintFor(const QString& reason, bool fromMdnsRow, bool fromDeviceR
     {
         if (fromMdnsRow)
         {
-            return QStringLiteral("如设备尚未与本机配对，请点该设备的“配对”按钮。");
+            return QCoreApplication::translate("rs4a", "如设备尚未与本机配对，请点该设备的“配对”按钮。");
         }
         if (fromDeviceRow)
         {
-            return QStringLiteral("如尚未配对，请先在“使用无线连接”里配对。");
+            return QCoreApplication::translate("rs4a", "如尚未配对，请先在“使用无线连接”里配对。");
         }
-        return QStringLiteral("如尚未配对，请先在“配对设备”区域完成配对。");
+        return QCoreApplication::translate("rs4a", "如尚未配对，请先在“配对设备”区域完成配对。");
     }
     return {};
 }
@@ -410,7 +413,7 @@ HomePage::HomePage(QWidget *parent)
     refreshStatus();
     updateActionState();
 
-    log(QStringLiteral("就绪。"));
+    log(QCoreApplication::translate("rs4a", "就绪。"));
 
     // 本机端口分配体检：动态端口段被 Hyper-V/WinNAT 切碎时，adb 守护进程和
     // 电脑文件系统转发都会随机失败；先把原因写清楚，后面的报错才看得懂。
@@ -552,19 +555,19 @@ void HomePage::initStatus()
                 if (mapped)
                 {
                     log(LogLevel::Success,
-                        QStringLiteral("已打开设备 Shell（含 pcpath，%1 个节点）：%2")
+                        QCoreApplication::translate("rs4a", "已打开设备 Shell（含 pcpath，%1 个节点）：%2")
                             .arg(nodeCount)
                             .arg(serial));
                 }
                 else
                 {
-                    log(LogLevel::Success, QStringLiteral("已打开设备 Shell：%1").arg(serial));
+                    log(LogLevel::Success, QCoreApplication::translate("rs4a", "已打开设备 Shell：%1").arg(serial));
                 }
                 updateActionState();
             });
     connect(m_openShell, &OpenShellLauncher::preparationCancelled, this,
             [this](const QString& reason) {
-                log(LogLevel::Warn, QStringLiteral("打开设备 Shell 已取消：%1").arg(reason));
+                log(LogLevel::Warn, QCoreApplication::translate("rs4a", "打开设备 Shell 已取消：%1").arg(reason));
                 updateActionState();
             });
 
@@ -576,10 +579,10 @@ void HomePage::initStatus()
         // 设备端显式说"没有音频"：Android 10 及以下，或者锁屏/采集失败。
         // 这是降级，不是错误 —— 视频继续。
         log(LogLevel::Warn,
-            QStringLiteral("设备端未提供音频（Android 10 及以下或采集失败），画面照常"));
+            QCoreApplication::translate("rs4a", "设备端未提供音频（Android 10 及以下或采集失败），画面照常"));
     });
     connect(m_conn, &ScrcpyConnection::audioUnavailable, this, [this](const QString& reason) {
-        log(LogLevel::Warn, QStringLiteral("声音共享不可用：%1").arg(reason));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "声音共享不可用：%1").arg(reason));
     });
 
     // Android 10：sndcpy。它自己是独立进程，这里只负责编排与收 PCM。
@@ -588,7 +591,7 @@ void HomePage::initStatus()
         AudioPlayer::instance()->write(pcm);
     });
     connect(m_sndcpy, &SndcpySession::failed, this, [this](const QString& reason) {
-        notifyWarning(this, QStringLiteral("声音共享不可用"), reason);
+        notifyWarning(this, QCoreApplication::translate("rs4a", "声音共享不可用"), reason);
     });
 
     m_sdkProbe = new AdbCommand(this);
@@ -609,14 +612,14 @@ void HomePage::initStatus()
                 if (sdk > 0)
                 {
                     m_sdkCache.insert(serial, sdk);
-                    log(QStringLiteral("设备 Android SDK = %1").arg(sdk));
+                    log(QCoreApplication::translate("rs4a", "设备 Android SDK = %1").arg(sdk));
                 }
                 else
                 {
                     // 探测失败不拦路：按 Android 11+ 试一次，猜错最多没声音。
                     log(LogLevel::Warn,
-                        QStringLiteral("读取设备 Android 版本失败（%1），按 Android 11+ 尝试声音")
-                            .arg(ok ? QStringLiteral("输出不可解析") : errorMessage));
+                        QCoreApplication::translate("rs4a", "读取设备 Android 版本失败（%1），按 Android 11+ 尝试声音")
+                            .arg(ok ? QCoreApplication::translate("rs4a", "输出不可解析") : errorMessage));
                 }
                 startSessionWithSdk(serial, sdk);
             });
@@ -667,19 +670,22 @@ void HomePage::initDeviceDrawer()
     // 30，按钮会被顶到偏下的位置，和标题不在一条水平中心线上。
     headerLayout->setContentsMargins(UiStyle::CardMargin, 0, UiStyle::CardMargin, 0);
 
-    headerLayout->addWidget(new ElaText(QStringLiteral("选择设备"), UiStyle::FontItemTitle, header));
+    auto* deviceTitle = new ElaText(QCoreApplication::translate("rs4a", "选择设备"), UiStyle::FontItemTitle, header);
+    deviceTitle->setWordWrap(false);
+    headerLayout->addWidget(deviceTitle);
     m_currentLabel = new ElaText(header);
-    m_currentLabel->setText(QStringLiteral("当前：未选择设备"));
+    m_currentLabel->setText(QCoreApplication::translate("rs4a", "当前：未选择设备"));
     m_currentLabel->setTextPixelSize(12);
+    m_currentLabel->setWordWrap(false);
     headerLayout->addWidget(m_currentLabel);
     headerLayout->addStretch();
 
-    m_btStartShell = new ElaPushButton(QStringLiteral("打开 Shell"), header);
+    m_btStartShell = new ElaPushButton(QCoreApplication::translate("rs4a", "打开 Shell"), header);
     m_btStartShell->setFixedWidth(90);
     headerLayout->addWidget(m_btStartShell, 0, Qt::AlignVCenter);
 
     // 测试按钮留在头部；刷新键已移到内容区顶部。
-    m_btDeviceTest = new ElaPushButton(QStringLiteral("测试"), header);
+    m_btDeviceTest = new ElaPushButton(QCoreApplication::translate("rs4a", "测试"), header);
     m_btDeviceTest->setFixedWidth(90);
     headerLayout->addWidget(m_btDeviceTest, 0, Qt::AlignVCenter);
 
@@ -706,14 +712,16 @@ void HomePage::initFilesystemDrawer()
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
                                      UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
-    headerLayout->addWidget(new ElaText(QStringLiteral("挂载手机文件系统"), UiStyle::FontItemTitle, header));
-    auto* linkHelp = makeInfoButton(header, QStringLiteral("创建符号链接说明"));
+    auto* filesystemTitle = new ElaText(QCoreApplication::translate("rs4a", "挂载手机文件系统"), UiStyle::FontItemTitle, header);
+    filesystemTitle->setWordWrap(false);
+    headerLayout->addWidget(filesystemTitle);
+    auto* linkHelp = makeInfoButton(header, QCoreApplication::translate("rs4a", "创建符号链接说明"));
     headerLayout->addWidget(linkHelp);
     connect(linkHelp, &ElaToolButton::clicked, this, [this]() {
         showFilesystemLinkHelp(window());
     });
     headerLayout->addStretch();
-    m_btFilesystemMount = new ElaPushButton(QStringLiteral("挂载"), header);
+    m_btFilesystemMount = new ElaPushButton(QCoreApplication::translate("rs4a", "挂载"), header);
     m_btFilesystemMount->setMinimumWidth(116);
     m_btFilesystemMount->setEnabled(false);
     headerLayout->addWidget(m_btFilesystemMount);
@@ -734,9 +742,9 @@ void HomePage::initFilesystemDrawer()
         return field;
     };
 
-    m_swFilesystemEnabled = addToggle(QStringLiteral("总开关"), AppConfig::mountFilesystem);
+    m_swFilesystemEnabled = addToggle(QCoreApplication::translate("rs4a", "总开关"), AppConfig::mountFilesystem);
     {
-        const auto row = addDrawerRow(drawer, QStringLiteral("挂载路径"));
+        const auto row = addDrawerRow(drawer, QCoreApplication::translate("rs4a", "挂载路径"));
         m_editFilesystemPath = new ElaLineEdit(row.widget);
         m_editFilesystemPath->setMinimumWidth(220);
         row.layout->addWidget(m_editFilesystemPath);
@@ -746,8 +754,8 @@ void HomePage::initFilesystemDrawer()
         static const QRegularExpression controls(QStringLiteral(R"([\x00-\x1f])"));
         if (!path.startsWith(QLatin1Char('/')) || controls.match(path).hasMatch()) {
             m_editFilesystemPath->setText(AppConfig::filesystemPath);
-            notifyWarning(this, QStringLiteral("挂载路径无效"),
-                          QStringLiteral("请输入以 / 开头的 Android 绝对路径。"));
+            notifyWarning(this, QCoreApplication::translate("rs4a", "挂载路径无效"),
+                          QCoreApplication::translate("rs4a", "请输入以 / 开头的 Android 绝对路径。"));
             return;
         }
         m_editFilesystemPath->setText(path);
@@ -759,11 +767,11 @@ void HomePage::initFilesystemDrawer()
         emit filesystemPreferencesChanged();
     });
     m_swFilesystemRoot = addToggle(QStringLiteral("Root"), AppConfig::filesystemRoot);
-    m_swFilesystemRoot->setToolTip(QStringLiteral("使用手机上的 su 以 Root 权限挂载"));
-    m_swFilesystemReadOnly = addToggle(QStringLiteral("只读"), AppConfig::filesystemReadOnly);
+    m_swFilesystemRoot->setToolTip(QCoreApplication::translate("rs4a", "使用手机上的 su 以 Root 权限挂载"));
+    m_swFilesystemReadOnly = addToggle(QCoreApplication::translate("rs4a", "只读"), AppConfig::filesystemReadOnly);
     m_swFilesystemNamespaceWrite =
-        addToggle(QStringLiteral("命名空间写入"), AppConfig::filesystemNamespaceWrite,
-                  QStringLiteral("允许创建、删除、改名和修改链接。关闭后只能修改已有文件内容"));
+        addToggle(QCoreApplication::translate("rs4a", "命名空间写入"), AppConfig::filesystemNamespaceWrite,
+                  QCoreApplication::translate("rs4a", "允许创建、删除、改名和修改链接。关闭后只能修改已有文件内容"));
     syncFilesystemPreferences();
     const int spacerIndex = ui->layRoot->indexOf(ui->spacerRoot);
     ui->layRoot->insertWidget(spacerIndex >= 0 ? spacerIndex : ui->layRoot->count(), drawer);
@@ -777,9 +785,11 @@ void HomePage::initPcStorageDrawer()
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
                                      UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
-    headerLayout->addWidget(new ElaText(QStringLiteral("电脑文件系统挂载"), UiStyle::FontItemTitle, header));
+    auto* pcStorageTitle = new ElaText(QCoreApplication::translate("rs4a", "电脑文件系统挂载"), UiStyle::FontItemTitle, header);
+    pcStorageTitle->setWordWrap(false);
+    headerLayout->addWidget(pcStorageTitle);
     headerLayout->addStretch();
-    m_btPcStorage = new ElaPushButton(QStringLiteral("开始转发"), header);
+    m_btPcStorage = new ElaPushButton(QCoreApplication::translate("rs4a", "开始转发"), header);
     m_btPcStorage->setMinimumWidth(116);
     headerLayout->addWidget(m_btPcStorage);
     drawer->setDrawerHeader(header);
@@ -812,19 +822,19 @@ void HomePage::initPcStorageDrawer()
         *detailOut = detail;
         return ModeBlock{radio, blockLayout};
     };
-    const auto smbBlock = addModeBlock(QStringLiteral("SMB 转发"), &m_pcStorageSmbDescription);
+    const auto smbBlock = addModeBlock(QCoreApplication::translate("rs4a", "SMB 转发"), &m_pcStorageSmbDescription);
     auto* smb = smbBlock.radio;
     ElaText* diskDetail = nullptr;
-    const auto diskBlock = addModeBlock(QStringLiteral("模拟磁盘"), &diskDetail);
+    const auto diskBlock = addModeBlock(QCoreApplication::translate("rs4a", "模拟磁盘"), &diskDetail);
     auto* disk = diskBlock.radio;
-    diskDetail->setText(QStringLiteral("需要 root 权限，可以被系统文件管理识别"));
+    diskDetail->setText(QCoreApplication::translate("rs4a", "需要 root 权限，可以被系统文件管理识别"));
 
     // 两个磁盘按钮收进一个子容器：容器一起显示/隐藏，隐藏时连它上方的空隙也不占。
     m_pcDiskActions = new QWidget(modes);
     auto* diskActionsLayout = new QVBoxLayout(m_pcDiskActions);
     diskActionsLayout->setContentsMargins(0, UiStyle::DrawerRowSpacing, 0, 0);
     diskActionsLayout->setSpacing(UiStyle::DrawerRowSpacing);
-    m_btPcDiskReset = new ElaPushButton(QStringLiteral("重置模拟磁盘标识"), m_pcDiskActions);
+    m_btPcDiskReset = new ElaPushButton(QCoreApplication::translate("rs4a", "重置模拟磁盘标识"), m_pcDiskActions);
     diskActionsLayout->addWidget(m_btPcDiskReset);
     diskBlock.layout->addWidget(m_pcDiskActions);
     drawer->addDrawer(modes);
@@ -832,10 +842,10 @@ void HomePage::initPcStorageDrawer()
     connect(m_btPcDiskReset, &ElaPushButton::clicked, this, [this] {
         const QString serial = selectedSerial();
         if (m_pcDisk || m_pcStorageClosing || m_deviceStates.value(serial) != QStringLiteral("device")) return;
-        if (!confirmAction(this, QStringLiteral("重置模拟磁盘标识"),
-                           QStringLiteral("重置后，手机上已保存的 Windows 卷路径和文档记录将失效。\n"
+        if (!confirmAction(this, QCoreApplication::translate("rs4a", "重置模拟磁盘标识"),
+                           QCoreApplication::translate("rs4a", "重置后，手机上已保存的 Windows 卷路径和文档记录将失效。\n"
                                           "请先卸载模拟磁盘，并确认要继续。"),
-                           QStringLiteral("重置"))) return;
+                           QCoreApplication::translate("rs4a", "重置"))) return;
         if (selectedSerial() != serial || m_pcDisk || m_pcStorageClosing ||
             m_deviceStates.value(serial) != QStringLiteral("device")) return;
         m_pcStorageAttemptedSerial = serial;
@@ -848,23 +858,23 @@ void HomePage::initPcStorageDrawer()
             updatePcStorageDrawer();
             if (!error.isEmpty() && !m_pcStorageClosing) {
                 if (!promptPcDiskForceCleanup(error))
-                    notifyError(this, QStringLiteral("无法重置模拟磁盘标识"), error);
+                    notifyError(this, QCoreApplication::translate("rs4a", "无法重置模拟磁盘标识"), error);
             } else if (!cancelled && error.isEmpty())
-                notifySuccess(this, QStringLiteral("模拟磁盘标识已重置"), QStringLiteral("下次挂载时将生成新标识。"));
+                notifySuccess(this, QCoreApplication::translate("rs4a", "模拟磁盘标识已重置"), QCoreApplication::translate("rs4a", "下次挂载时将生成新标识。"));
         });
         m_pcDisk->start();
         updatePcStorageDrawer();
     });
-    auto* cleanupButton = new DangerPushButton(QStringLiteral("强制清理残留卷"), m_pcDiskActions);
+    auto* cleanupButton = new DangerPushButton(QCoreApplication::translate("rs4a", "强制清理残留卷"), m_pcDiskActions);
     m_btPcDiskForceCleanup = cleanupButton;
     diskActionsLayout->addWidget(cleanupButton);
     connect(m_btPcDiskForceCleanup, &ElaPushButton::clicked, this, [this] {
         if (m_pcDisk || m_pcStorageClosing || !m_pcStorageName.isEmpty()
             || m_deviceStates.value(selectedSerial()) != QStringLiteral("device")) return;
-        if (!confirmAction(this, QStringLiteral("强制清理残留卷"),
-                           QStringLiteral("将清理当前设备上属于本程序的残留模拟磁盘卷，不会删除共享文件。\n"
+        if (!confirmAction(this, QCoreApplication::translate("rs4a", "强制清理残留卷"),
+                           QCoreApplication::translate("rs4a", "将清理当前设备上属于本程序的残留模拟磁盘卷，不会删除共享文件。\n"
                                           "请先停止所有模拟磁盘会话。需要 Root 授权。"),
-                           QStringLiteral("清理"))) return;
+                           QCoreApplication::translate("rs4a", "清理"))) return;
         startPcDiskForceCleanup();
     });
     m_pcStorageDiskMode = AppConfig::pcStorageDefaultDiskMode;
@@ -878,7 +888,7 @@ void HomePage::initPcStorageDrawer()
     connect(m_pcStorageStatus, &QLabel::linkActivated, this, [this](const QString& link) {
         if (!link.startsWith(QStringLiteral("/storage/"))) return;
         QGuiApplication::clipboard()->setText(link);
-        notifySuccess(this, QStringLiteral("已复制"), QStringLiteral("卷路径"));
+        notifySuccess(this, QCoreApplication::translate("rs4a", "已复制"), QCoreApplication::translate("rs4a", "卷路径"));
     });
     {
         auto* row = new QWidget;
@@ -931,13 +941,13 @@ void HomePage::initPcStorageDrawer()
             || output.contains(QStringLiteral("mShowingLockscreen=true"))
             || output.contains(QStringLiteral("mDreamingLockscreen=true"));
         if (asleep) {
-            log(LogLevel::Warn, QStringLiteral("模拟磁盘卸载等待解锁：设备已息屏。"));
-            notifyWarning(this, QStringLiteral("等待解锁"),
-                          QStringLiteral("设备已息屏，点亮并解锁手机后清理会继续。"));
+            log(LogLevel::Warn, QCoreApplication::translate("rs4a", "模拟磁盘卸载等待解锁：设备已息屏。"));
+            notifyWarning(this, QCoreApplication::translate("rs4a", "等待解锁"),
+                          QCoreApplication::translate("rs4a", "设备已息屏，点亮并解锁手机后清理会继续。"));
         } else if (locked) {
-            log(LogLevel::Warn, QStringLiteral("模拟磁盘卸载等待解锁：设备未解锁。"));
-            notifyWarning(this, QStringLiteral("等待解锁"),
-                          QStringLiteral("设备未解锁，解锁手机后清理会继续。"));
+            log(LogLevel::Warn, QCoreApplication::translate("rs4a", "模拟磁盘卸载等待解锁：设备未解锁。"));
+            notifyWarning(this, QCoreApplication::translate("rs4a", "等待解锁"),
+                          QCoreApplication::translate("rs4a", "设备未解锁，解锁手机后清理会继续。"));
         }
     });
     m_pcDiskWaitProbe = new AdbCommand(this);
@@ -973,7 +983,7 @@ void HomePage::initPcStorageDrawer()
     cleanupLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::ListRowMarginV,
                                       UiStyle::CardMargin, UiStyle::ListRowMarginV);
     cleanupLayout->setSpacing(UiStyle::DrawerRowSpacing);
-    m_pcDiskCleanup = new ElaCheckBox(QStringLiteral("自动清理挂载点"), m_pcDiskCleanupSection);
+    m_pcDiskCleanup = new ElaCheckBox(QCoreApplication::translate("rs4a", "自动清理挂载点"), m_pcDiskCleanupSection);
     m_pcDiskCleanup->setTristate(true);
     const auto cleanupState = [](AppConfig::PcDiskCleanup mode) {
         return mode == AppConfig::PcDiskCleanup::All ? Qt::Checked
@@ -981,7 +991,7 @@ void HomePage::initPcStorageDrawer()
     };
     m_pcDiskCleanup->setCheckState(cleanupState(AppConfig::pcDiskCleanup));
     cleanupLayout->addWidget(m_pcDiskCleanup);
-    auto* cleanupDescription = detailText(QStringLiteral("半选：仅清理空目录；全选：删除所有内容；未选：关闭。下次挂载时生效。"),
+    auto* cleanupDescription = detailText(QCoreApplication::translate("rs4a", "半选：仅清理空目录；全选：删除所有内容；未选：关闭。下次挂载时生效。"),
                                           m_pcDiskCleanupSection);
     cleanupDescription->setWordWrap(true);
     cleanupLayout->addWidget(cleanupDescription);
@@ -1027,8 +1037,8 @@ void HomePage::initPcStorageDrawer()
         if (link == "username") QGuiApplication::clipboard()->setText(m_pcSmbUser);
         else if (link == "password") QGuiApplication::clipboard()->setText(m_pcSmbPassword);
         else return;
-        notifySuccess(this, QStringLiteral("已复制"), link == "username" ? QStringLiteral("用户名")
-                                                                        : QStringLiteral("密码"));
+        notifySuccess(this, QCoreApplication::translate("rs4a", "已复制"), link == "username" ? QCoreApplication::translate("rs4a", "用户名")
+                                                                        : QCoreApplication::translate("rs4a", "密码"));
     });
     drawer->addDrawer(m_pcDiskCleanupSection);
     const int spacerIndex = ui->layRoot->indexOf(ui->spacerRoot);
@@ -1051,8 +1061,8 @@ void HomePage::initPcStorageDrawer()
         const auto detail = QString::fromUtf8(m_pcSmbHost->readAllStandardError()).trimmed().right(700);
         stopPcStorageForward();
         updatePcStorageDrawer();
-        notifyError(this, QStringLiteral("电脑 SMB 服务已结束"),
-                    detail.isEmpty() ? QStringLiteral("请检查节点路径与 SMB 组件。") : detail);
+        notifyError(this, QCoreApplication::translate("rs4a", "电脑 SMB 服务已结束"),
+                    detail.isEmpty() ? QCoreApplication::translate("rs4a", "请检查节点路径与 SMB 组件。") : detail);
     };
     connect(m_pcSmbHost, &QProcess::finished, this, smbHostFailed);
     connect(m_pcSmbHost, &QProcess::errorOccurred, this, [smbHostFailed](QProcess::ProcessError error) {
@@ -1103,15 +1113,15 @@ void HomePage::initPcStorageDrawer()
         if (!ok || !wanted) {
             stopPcStorageForward();
             if (wanted) {
-                notifyError(this, QStringLiteral("SMB 转发失败"), error);
+                notifyError(this, QCoreApplication::translate("rs4a", "SMB 转发失败"), error);
             }
         } else if (m_pcStorageRelayPayload.isEmpty()) {
             const QString payloadName = AndroidAbi::payloadName(QStringLiteral("rs4a-smb-loopback"), output);
             const QString payload = QCoreApplication::applicationDirPath() + QStringLiteral("/smb/") + payloadName;
             if (payloadName.isEmpty() || !QFileInfo(payload).isFile()) {
                 stopPcStorageForward();
-                notifyError(this, QStringLiteral("SMB 转发失败"),
-                    QStringLiteral("缺少适用于设备架构 %1 的转发组件。").arg(output.trimmed()));
+                notifyError(this, QCoreApplication::translate("rs4a", "SMB 转发失败"),
+                    QCoreApplication::translate("rs4a", "缺少适用于设备架构 %1 的转发组件。").arg(output.trimmed()));
             } else {
                 m_pcStorageRelayPayload = payload;
                 m_pcStorageCommand->start({QStringLiteral("-s"), m_pcStorageSerial,
@@ -1133,7 +1143,7 @@ void HomePage::initPcStorageDrawer()
                 if (m_pcStorageName == session && !m_pcStoragePort) {
                     stopPcStorageForward();
                     updatePcStorageDrawer();
-                    notifyError(this, QStringLiteral("SMB 转发失败"), QStringLiteral("设备端转发未能启动。"));
+                    notifyError(this, QCoreApplication::translate("rs4a", "SMB 转发失败"), QCoreApplication::translate("rs4a", "设备端转发未能启动。"));
                 }
             });
         }
@@ -1147,12 +1157,12 @@ void HomePage::initPcStorageDrawer()
                 m_pcStoragePort = line.mid(5).toUShort();
                 if (m_pcStoragePort) {
                     TaskBus::instance()->finish(QStringLiteral("pc-disk"), true,
-                                                QStringLiteral("手机端可用 localhost:%1")
+                                                QCoreApplication::translate("rs4a", "手机端可用 localhost:%1")
                                                     .arg(m_pcStoragePort));
                     updatePcStorageDrawer();
                     if (m_capsInfoSerial == m_pcStorageSerial) applyCapabilityInfo(m_capsInfo);
-                    notifySuccess(this, QStringLiteral("SMB 转发已启动"),
-                                  QStringLiteral("在手机的文件管理器连接 localhost:%1。").arg(m_pcStoragePort));
+                    notifySuccess(this, QCoreApplication::translate("rs4a", "SMB 转发已启动"),
+                                  QCoreApplication::translate("rs4a", "在手机的文件管理器连接 localhost:%1。").arg(m_pcStoragePort));
                 }
             }
         }
@@ -1162,15 +1172,15 @@ void HomePage::initPcStorageDrawer()
         const bool wasActive = m_pcStoragePort != 0;
         stopPcStorageForward();
         updatePcStorageDrawer();
-        notifyError(this, QStringLiteral("SMB 转发已结束"),
-                    wasActive ? QStringLiteral("设备连接已断开。") : QStringLiteral("设备端转发未能启动。"));
+        notifyError(this, QCoreApplication::translate("rs4a", "SMB 转发已结束"),
+                    wasActive ? QCoreApplication::translate("rs4a", "设备连接已断开。") : QCoreApplication::translate("rs4a", "设备端转发未能启动。"));
     });
     connect(m_pcStorageRelay, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (m_pcStorageStopping || m_pcStorageName.isEmpty()) return;
         if (error == QProcess::FailedToStart) {
             stopPcStorageForward();
             updatePcStorageDrawer();
-            notifyError(this, QStringLiteral("SMB 转发失败"), m_pcStorageRelay->errorString());
+            notifyError(this, QCoreApplication::translate("rs4a", "SMB 转发失败"), m_pcStorageRelay->errorString());
         }
     });
     connect(SessionBus::instance(), &SessionBus::onlineAdbSerialsChanged, this, [this]() {
@@ -1194,14 +1204,14 @@ void HomePage::startPcStorageForward()
     const QString smbPayload = QCoreApplication::applicationDirPath() + QStringLiteral("/smb/");
     m_pcStorageAttemptedSerial = selectedSerial();
     if (AppConfig::pcStorageNodes.isEmpty()) {
-        notifyWarning(this, QStringLiteral("尚未配置共享节点"),
-            QStringLiteral("请在设置 → 投屏与设备 → 电脑文件系统共享设置中添加节点。"));
+        notifyWarning(this, QCoreApplication::translate("rs4a", "尚未配置共享节点"),
+            QCoreApplication::translate("rs4a", "请在设置 → 投屏与设备 → 电脑文件系统共享设置中添加节点。"));
         return;
     }
     const QString host = smbPayload + QStringLiteral("rs4a-pc-smb.exe");
     if (!AndroidAbi::hasAnyPayload(QDir(smbPayload), QStringLiteral("rs4a-smb-loopback"))
         || !QFileInfo(host).isFile()) {
-        notifyError(this, QStringLiteral("SMB 转发失败"), QStringLiteral("缺少 Android 转发组件。"));
+        notifyError(this, QCoreApplication::translate("rs4a", "SMB 转发失败"), QCoreApplication::translate("rs4a", "缺少 Android 转发组件。"));
         return;
     }
     const QString mode = AppConfig::pcSmbAuthMode;
@@ -1209,8 +1219,8 @@ void HomePage::startPcStorageForward()
     if (mode == "fixed") {
         credential = PcSmbCredentials::load();
         if (credential.username.isEmpty() || credential.password.isEmpty()) {
-            notifyWarning(this, QStringLiteral("尚未设置固定凭据"),
-                QStringLiteral("请在设置 → 投屏与设备 → 电脑文件系统共享设置中修改。"));
+            notifyWarning(this, QCoreApplication::translate("rs4a", "尚未设置固定凭据"),
+                QCoreApplication::translate("rs4a", "请在设置 → 投屏与设备 → 电脑文件系统共享设置中修改。"));
             return;
         }
     } else if (mode == "random") {
@@ -1243,16 +1253,16 @@ void HomePage::startPcStorageForward()
         m_pcSmbHost->setProcessEnvironment(environment);
     }
     m_pcSmbHost->start(host, {});
-    TaskBus::instance()->start(QStringLiteral("pc-disk"), QStringLiteral("启动 SMB 转发"),
-                               QStringLiteral("在手机上转发电脑的 SMB 服务…"));
+    TaskBus::instance()->start(QStringLiteral("pc-disk"), QCoreApplication::translate("rs4a", "启动 SMB 转发"),
+                               QCoreApplication::translate("rs4a", "在手机上转发电脑的 SMB 服务…"));
     m_pcSmbHost->write(QJsonDocument(config).toJson(QJsonDocument::Compact) + '\n');
     QTimer::singleShot(5000, this, [this, session = m_pcStorageName] {
         if (session != m_pcStorageName || m_pcSmbHostPort) return;
         stopPcStorageForward();
         updatePcStorageDrawer();
         TaskBus::instance()->finish(QStringLiteral("pc-disk"), false,
-                                    QStringLiteral("电脑 SMB 服务启动超时。"));
-        notifyError(this, QStringLiteral("SMB 转发失败"), QStringLiteral("电脑 SMB 服务启动超时。"));
+                                    QCoreApplication::translate("rs4a", "电脑 SMB 服务启动超时。"));
+        notifyError(this, QCoreApplication::translate("rs4a", "SMB 转发失败"), QCoreApplication::translate("rs4a", "电脑 SMB 服务启动超时。"));
     });
     updatePcStorageDrawer();
 }
@@ -1267,7 +1277,7 @@ void HomePage::stopPcSmbForCredentialChanges()
     }
     updatePcStorageDrawer();
     if (wasForwarding && !AppConfig::pcStorageAutoMount)
-        notifyWarning(this, QStringLiteral("SMB 凭据已更新"), QStringLiteral("请重新启动转发以应用新凭据。"));
+        notifyWarning(this, QCoreApplication::translate("rs4a", "SMB 凭据已更新"), QCoreApplication::translate("rs4a", "请重新启动转发以应用新凭据。"));
 }
 
 void HomePage::stopPcDiskForNodeChanges()
@@ -1278,7 +1288,7 @@ void HomePage::stopPcDiskForNodeChanges()
         stopPcStorageForward();
         updatePcStorageDrawer();
         if (!AppConfig::pcStorageAutoMount)
-            notifyWarning(this, QStringLiteral("SMB 共享设置已更新"), QStringLiteral("请重新启动转发以应用新设置。"));
+            notifyWarning(this, QCoreApplication::translate("rs4a", "SMB 共享设置已更新"), QCoreApplication::translate("rs4a", "请重新启动转发以应用新设置。"));
     }
     m_pcStorageAttemptedSerial.clear();
     if (m_pcDisk) {
@@ -1332,12 +1342,12 @@ bool HomePage::startPcDiskForceCleanup()
         m_pcDisk = nullptr;
         updatePcStorageDrawer();
         if (!error.isEmpty() && !m_pcStorageClosing) {
-            log(LogLevel::Error, QStringLiteral("清理模拟磁盘残留失败：") + withPortHint(error));
-            notifyError(this, QStringLiteral("无法清理残留卷"), error);
+            log(LogLevel::Error, QCoreApplication::translate("rs4a", "清理模拟磁盘残留失败：") + withPortHint(error));
+            notifyError(this, QCoreApplication::translate("rs4a", "无法清理残留卷"), error);
         } else if (!cancelled && error.isEmpty()) {
-            log(QStringLiteral("模拟磁盘残留卷已清理。"));
-            notifySuccess(this, QStringLiteral("残留卷已清理"),
-                          QStringLiteral("可以重新挂载模拟磁盘。"));
+            log(QCoreApplication::translate("rs4a", "模拟磁盘残留卷已清理。"));
+            notifySuccess(this, QCoreApplication::translate("rs4a", "残留卷已清理"),
+                          QCoreApplication::translate("rs4a", "可以重新挂载模拟磁盘。"));
         }
     });
     m_pcDisk->start();
@@ -1349,16 +1359,16 @@ bool HomePage::promptPcDiskForceCleanup(const QString& error)
 {
     const QString reason = pcDiskForceCleanupReason(error);
     if (reason.isEmpty()) return false;
-    log(LogLevel::Warn, QStringLiteral("模拟磁盘：") + withPortHint(error));
-    const bool clean = confirmAction(this, QStringLiteral("需要强制清理残留卷"),
-        QStringLiteral("检测到手机上有上次会话残留的模拟磁盘卷：\n%1\n\n"
+    log(LogLevel::Warn, QCoreApplication::translate("rs4a", "模拟磁盘：") + withPortHint(error));
+    const bool clean = confirmAction(this, QCoreApplication::translate("rs4a", "需要强制清理残留卷"),
+        QCoreApplication::translate("rs4a", "检测到手机上有上次会话残留的模拟磁盘卷：\n%1\n\n"
                        "请确认电脑和手机上没有其他程序正在使用该卷，然后执行强制清理。\n"
                        "该操作只处理属于本程序的残留卷，不会删除共享文件，需要 Root 授权。")
             .arg(reason),
-        QStringLiteral("强制清理"));
+        QCoreApplication::translate("rs4a", "强制清理"));
     if (clean && !startPcDiskForceCleanup()) {
-        notifyWarning(this, QStringLiteral("暂时无法强制清理"),
-                      QStringLiteral("请确认设备已连接，且没有正在运行的模拟磁盘会话。"));
+        notifyWarning(this, QCoreApplication::translate("rs4a", "暂时无法强制清理"),
+                      QCoreApplication::translate("rs4a", "请确认设备已连接，且没有正在运行的模拟磁盘会话。"));
     }
     return true;
 }
@@ -1374,26 +1384,26 @@ void HomePage::requestStopPcDisk()
     {
         if (m_openShell->isPreparingForMount(disk))
         {
-            m_openShell->cancelPreparation(QStringLiteral("模拟磁盘正在停止"));
+            m_openShell->cancelPreparation(QCoreApplication::translate("rs4a", "模拟磁盘正在停止"));
         }
         const int count = m_openShell->mountedShellCountFor(disk);
         if (count > 0)
         {
             log(LogLevel::Warn,
-                QStringLiteral("模拟磁盘正在停止，先关闭 %1 个关联的映射 Shell。").arg(count));
-            notifyWarning(this, QStringLiteral("关闭关联的 Shell"),
-                          QStringLiteral("模拟磁盘正在停止，正在关闭 %1 个使用 pcpath 映射的 Shell。")
+                QCoreApplication::translate("rs4a", "模拟磁盘正在停止，先关闭 %1 个关联的映射 Shell。").arg(count));
+            notifyWarning(this, QCoreApplication::translate("rs4a", "关闭关联的 Shell"),
+                          QCoreApplication::translate("rs4a", "模拟磁盘正在停止，正在关闭 %1 个使用 pcpath 映射的 Shell。")
                               .arg(count));
             int closed = 0;
             if (!m_openShell->stopMountedShellsFor(disk, &closed))
             {
                 log(LogLevel::Error,
-                    QStringLiteral("无法关闭关联的映射 Shell，已取消停止模拟磁盘。"));
-                notifyError(this, QStringLiteral("无法关闭 Shell"),
-                            QStringLiteral("关联的映射 Shell 未能退出，请手动关闭后再试。"));
+                    QCoreApplication::translate("rs4a", "无法关闭关联的映射 Shell，已取消停止模拟磁盘。"));
+                notifyError(this, QCoreApplication::translate("rs4a", "无法关闭 Shell"),
+                            QCoreApplication::translate("rs4a", "关联的映射 Shell 未能退出，请手动关闭后再试。"));
                 return;
             }
-            log(QStringLiteral("已关闭 %1 个关联的映射 Shell。").arg(closed));
+            log(QCoreApplication::translate("rs4a", "已关闭 %1 个关联的映射 Shell。").arg(closed));
         }
     }
     if (!disk->isInterruptionRequested())
@@ -1413,8 +1423,8 @@ void HomePage::mountPcDirectory(bool automatic)
     }
     const QString serial = selectedSerial();
     if (AppConfig::pcStorageNodes.isEmpty()) {
-        if (!automatic) notifyWarning(this, QStringLiteral("尚未配置挂载节点"),
-                      QStringLiteral("请在设置 → 投屏与设备 → 电脑文件系统共享设置中添加节点。"));
+        if (!automatic) notifyWarning(this, QCoreApplication::translate("rs4a", "尚未配置挂载节点"),
+                      QCoreApplication::translate("rs4a", "请在设置 → 投屏与设备 → 电脑文件系统共享设置中添加节点。"));
         return;
     }
     if (m_deviceStates.value(serial) != QStringLiteral("device") || m_pcStorageClosing)
@@ -1423,8 +1433,8 @@ void HomePage::mountPcDirectory(bool automatic)
     m_pcDisk = new PcDiskSession(AppConfig::adbPath, serial, AppConfig::pcStorageNodes,
                                  !AppConfig::pcStorageReadOnly, this, PcDiskSession::Action::Mount,
                                  AppConfig::pcDiskCleanup);
-    TaskBus::instance()->start(QStringLiteral("pc-disk"), QStringLiteral("挂载模拟磁盘"),
-                               QStringLiteral("在手机上创建 Windows 卷…"));
+    TaskBus::instance()->start(QStringLiteral("pc-disk"), QCoreApplication::translate("rs4a", "挂载模拟磁盘"),
+                               QCoreApplication::translate("rs4a", "在手机上创建 Windows 卷…"));
     connect(m_pcDisk, &PcDiskSession::mounted, this, [this](const QString& uuid) {
         if (m_pcDisk->isInterruptionRequested()) return;
         m_pcDiskUuid = uuid;
@@ -1435,27 +1445,27 @@ void HomePage::mountPcDirectory(bool automatic)
         m_pcDiskWaitReason = PcDiskWaitReason::None;
         updatePcStorageDrawer();
         if (!m_capsInfoSerial.isEmpty()) applyCapabilityInfo(m_capsInfo);
-        const QString message = QStringLiteral("Windows 卷已挂载，%1 个节点，%2。").arg(m_pcDisk->nodes.size()).arg(m_pcDisk->writable ? QStringLiteral("读写") : QStringLiteral("只读"));
+        const QString message = QCoreApplication::translate("rs4a", "Windows 卷已挂载，%1 个节点，%2。").arg(m_pcDisk->nodes.size()).arg(m_pcDisk->writable ? QCoreApplication::translate("rs4a", "读写") : QCoreApplication::translate("rs4a", "只读"));
         log(LogLevel::Success, message);
         TaskBus::instance()->finish(QStringLiteral("pc-disk"), true,
-                                    QStringLiteral("%1 个节点，%2")
+                                    QCoreApplication::translate("rs4a", "%1 个节点，%2")
                                         .arg(m_pcDisk->nodes.size())
-                                        .arg(m_pcDisk->writable ? QStringLiteral("读写")
-                                                                : QStringLiteral("只读")));
-        notifySuccess(this, QStringLiteral("模拟磁盘已挂载"), message);
+                                        .arg(m_pcDisk->writable ? QCoreApplication::translate("rs4a", "读写")
+                                                                : QCoreApplication::translate("rs4a", "只读")));
+        notifySuccess(this, QCoreApplication::translate("rs4a", "模拟磁盘已挂载"), message);
     });
     connect(m_pcDisk, &QThread::finished, this, [this]() {
         const QString error = m_pcDisk->failure();
         const bool intentional = error.isEmpty() || m_pcStorageClosing;
         if (m_openShell)
         {
-            m_openShell->cancelPreparationForMount(m_pcDisk, QStringLiteral("模拟磁盘连接已结束"));
+            m_openShell->cancelPreparationForMount(m_pcDisk, QCoreApplication::translate("rs4a", "模拟磁盘连接已结束"));
             int closed = 0;
             m_openShell->stopMountedShellsFor(m_pcDisk, &closed);
             if (closed > 0)
             {
                 log(LogLevel::Warn,
-                    QStringLiteral("模拟磁盘连接已结束，关闭了 %1 个关联的映射 Shell。").arg(closed));
+                    QCoreApplication::translate("rs4a", "模拟磁盘连接已结束，关闭了 %1 个关联的映射 Shell。").arg(closed));
             }
         }
         m_pcDisk->deleteLater();
@@ -1470,13 +1480,13 @@ void HomePage::mountPcDirectory(bool automatic)
         updatePcStorageDrawer();
         if (!m_capsInfoSerial.isEmpty()) applyCapabilityInfo(m_capsInfo);
         if (intentional) {
-            log(QStringLiteral("模拟磁盘会话已结束。"));
+            log(QCoreApplication::translate("rs4a", "模拟磁盘会话已结束。"));
             TaskBus::instance()->finish(QStringLiteral("pc-disk"), true,
-                                        QStringLiteral("会话已结束。"));
+                                        QCoreApplication::translate("rs4a", "会话已结束。"));
         } else if (!promptPcDiskForceCleanup(error)) {
-            log(LogLevel::Error, QStringLiteral("模拟磁盘：") + withPortHint(error));
+            log(LogLevel::Error, QCoreApplication::translate("rs4a", "模拟磁盘：") + withPortHint(error));
             TaskBus::instance()->finish(QStringLiteral("pc-disk"), false, error);
-            notifyError(this, QStringLiteral("模拟磁盘连接结束"), error);
+            notifyError(this, QCoreApplication::translate("rs4a", "模拟磁盘连接结束"), error);
         }
         maybeAutoStartPcStorage();
     });
@@ -1536,17 +1546,17 @@ void HomePage::updatePcStorageDrawer()
     if (!disk) m_pcDiskWaitRow->setVisible(false);
     const quint16 displayPort = m_pcStoragePort ? m_pcStoragePort : kPcStorageSmbPort;
     m_pcStorageSmbDescription->setText(
-        QStringLiteral("在安卓设备的 localhost:%1 转发 SMB 服务器，不需要 root 权限，但需要支持 SMB 的文件管理器")
+        QCoreApplication::translate("rs4a", "在安卓设备的 localhost:%1 转发 SMB 服务器，不需要 root 权限，但需要支持 SMB 的文件管理器")
             .arg(displayPort));
     m_btPcStorage->setEnabled(!m_pcStorageClosing && !busy && !m_pcDisk && (online || m_pcStoragePort));
     if (disk) {
         const bool stopping = m_pcDisk && m_pcDisk->isInterruptionRequested();
         m_btPcStorage->setEnabled(!m_pcStorageClosing && !m_pcStorageStopping && m_pcStorageName.isEmpty() && !stopping &&
                                   (!m_pcDisk || m_pcDisk->action == PcDiskSession::Action::Mount) && (online || m_pcDisk));
-        m_btPcStorage->setText(m_pcDisk && m_pcDisk->action == PcDiskSession::Action::ForceCleanup ? QStringLiteral("正在清理…")
-                               : m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Reset ? QStringLiteral("正在重置…")
-                               : stopping ? QStringLiteral("正在卸载…") : m_pcDiskMounted ? QStringLiteral("卸载")
-                               : m_pcDisk ? QStringLiteral("取消") : QStringLiteral("挂载"));
+        m_btPcStorage->setText(m_pcDisk && m_pcDisk->action == PcDiskSession::Action::ForceCleanup ? QCoreApplication::translate("rs4a", "正在清理…")
+                               : m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Reset ? QCoreApplication::translate("rs4a", "正在重置…")
+                               : stopping ? QCoreApplication::translate("rs4a", "正在卸载…") : m_pcDiskMounted ? QCoreApplication::translate("rs4a", "卸载")
+                               : m_pcDisk ? QCoreApplication::translate("rs4a", "取消") : QCoreApplication::translate("rs4a", "挂载"));
         // 卷路径与 SMB 那一组一样常驻显示；等解锁期间也能看出到底挂在哪。
         const QJsonObject nodes = m_pcDisk ? m_pcDisk->nodes : AppConfig::pcStorageNodes;
         QString uuid = m_pcDiskUuid;
@@ -1554,43 +1564,43 @@ void HomePage::updatePcStorageDrawer()
         const QString volume = uuid.isEmpty()
             ? QStringLiteral("<span>/storage/…</span>")
             : QStringLiteral(R"(<a href="/storage/%1">/storage/%1</a>)").arg(uuid);
-        const QString volumeStatus = QStringLiteral("挂载于 %1 （Windows）<br>挂载点：%2")
-            .arg(volume, nodes.isEmpty() ? QStringLiteral("未配置节点")
+        const QString volumeStatus = QCoreApplication::translate("rs4a", "挂载于 %1 （Windows）<br>挂载点：%2")
+            .arg(volume, nodes.isEmpty() ? QCoreApplication::translate("rs4a", "未配置节点")
                                          : nodes.keys().join(QStringLiteral("、")).toHtmlEscaped());
-        m_pcStorageStatus->setText(m_pcDisk && m_pcDisk->action == PcDiskSession::Action::ForceCleanup ? QStringLiteral("正在清理残留卷，请允许 Root 请求。")
-                                : m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Reset ? QStringLiteral("正在重置模拟磁盘标识，请允许 Root 请求。")
+        m_pcStorageStatus->setText(m_pcDisk && m_pcDisk->action == PcDiskSession::Action::ForceCleanup ? QCoreApplication::translate("rs4a", "正在清理残留卷，请允许 Root 请求。")
+                                : m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Reset ? QCoreApplication::translate("rs4a", "正在重置模拟磁盘标识，请允许 Root 请求。")
                                 : m_pcDisk ? volumeStatus
-                                           : QStringLiteral("在设置中配置节点后，可在手机的 Windows 卷中访问。"));
+                                           : QCoreApplication::translate("rs4a", "在设置中配置节点后，可在手机的 Windows 卷中访问。"));
         const bool waiting = m_pcDisk && m_pcDisk->action == PcDiskSession::Action::Mount
             && !m_pcDiskMounted && m_pcDiskWaitReason != PcDiskWaitReason::None;
         m_pcDiskWaitRow->setVisible(waiting);
         if (waiting) {
             m_pcDiskWaitWarning->setText(m_pcDiskWaitReason == PcDiskWaitReason::Locked
-                ? QStringLiteral("设备未解锁，等待解锁后挂载")
-                : QStringLiteral("仍在等待系统挂载，可以稍作等待，或取消后重试。"));
+                ? QCoreApplication::translate("rs4a", "设备未解锁，等待解锁后挂载")
+                : QCoreApplication::translate("rs4a", "仍在等待系统挂载，可以稍作等待，或取消后重试。"));
         }
     } else if (busy) {
-        m_btPcStorage->setText(QStringLiteral("正在转发…"));
-        m_pcStorageStatus->setText(QStringLiteral("正在建立 ADB 隧道…"));
+        m_btPcStorage->setText(QCoreApplication::translate("rs4a", "正在转发…"));
+        m_pcStorageStatus->setText(QCoreApplication::translate("rs4a", "正在建立 ADB 隧道…"));
     } else if (m_pcStoragePort) {
-        m_btPcStorage->setText(QStringLiteral("停止转发"));
-        m_pcStorageStatus->setText(QStringLiteral("smb://127.0.0.1:%1\n共享：%2")
+        m_btPcStorage->setText(QCoreApplication::translate("rs4a", "停止转发"));
+        m_pcStorageStatus->setText(QCoreApplication::translate("rs4a", "smb://127.0.0.1:%1\n共享：%2")
                                    .arg(m_pcStoragePort).arg(m_pcSmbNodes.keys().join(QStringLiteral("、"))));
         if (m_pcSmbAuthMode == "windows") {
-            m_pcSmbLogin->setText(QStringLiteral("请使用 Windows 凭据登录"));
+            m_pcSmbLogin->setText(QCoreApplication::translate("rs4a", "请使用 Windows 凭据登录"));
         } else if (m_pcSmbAuthMode == "fixed") {
-            m_pcSmbLogin->setText(QStringLiteral("用户名 %1，请使用您设置的密码登录").arg(m_pcSmbUser.toHtmlEscaped()));
+            m_pcSmbLogin->setText(QCoreApplication::translate("rs4a", "用户名 %1，请使用您设置的密码登录").arg(m_pcSmbUser.toHtmlEscaped()));
         } else {
-            m_pcSmbLogin->setText(QStringLiteral(R"(用户名 <a href="username">%1</a> · 密码 <a href="password">%2</a>)")
+            m_pcSmbLogin->setText(QCoreApplication::translate("rs4a", "用户名 <a href=\"username\">%1</a> · 密码 <a href=\"password\">%2</a>")
                                   .arg(m_pcSmbUser.toHtmlEscaped(), m_pcSmbPassword.toHtmlEscaped()));
         }
     } else {
-        m_btPcStorage->setText(QStringLiteral("开始转发"));
+        m_btPcStorage->setText(QCoreApplication::translate("rs4a", "开始转发"));
         m_pcStorageStatus->setText(AppConfig::pcSmb21ReadOnly
-            ? QStringLiteral("共享在设置中配置的节点。SMB 2.1 仅可只读访问。")
-            : QStringLiteral("共享在设置中配置的节点。读写模式需要客户端支持 SMB 3 加密。"));
+            ? QCoreApplication::translate("rs4a", "共享在设置中配置的节点。SMB 2.1 仅可只读访问。")
+            : QCoreApplication::translate("rs4a", "共享在设置中配置的节点。读写模式需要客户端支持 SMB 3 加密。"));
     }
-    if (m_pcStorageStopping) m_btPcStorage->setText(QStringLiteral("正在停止…"));
+    if (m_pcStorageStopping) m_btPcStorage->setText(QCoreApplication::translate("rs4a", "正在停止…"));
 }
 
 void HomePage::stopPcStorageForward()
@@ -1653,7 +1663,7 @@ void HomePage::initMdnsDrawer()
         if (m_mdnsEmpty && m_mdnsServices.isEmpty())
         {
             m_mdnsEmpty->setText(
-                QStringLiteral("未发现设备。请确认手机已打开“无线调试”，并与电脑连在同一局域网。"));
+                QCoreApplication::translate("rs4a", "未发现设备。请确认手机已打开“无线调试”，并与电脑连在同一局域网。"));
         }
     });
 
@@ -1663,8 +1673,9 @@ void HomePage::initMdnsDrawer()
     auto* header = new QWidget;
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    headerLayout->addWidget(
-        new ElaText(QStringLiteral("使用无线连接"), UiStyle::FontItemTitle, header));
+    auto* mdnsTitle = new ElaText(QCoreApplication::translate("rs4a", "使用无线连接"), UiStyle::FontItemTitle, header);
+    mdnsTitle->setWordWrap(false);
+    headerLayout->addWidget(mdnsTitle);
     headerLayout->addStretch();
     m_mdnsDrawer->setDrawerHeader(header);
 
@@ -1683,7 +1694,7 @@ void HomePage::initMdnsDrawer()
     toolbarLayout->addWidget(m_mdnsRefresh);
     bodyLayout->addWidget(toolbar);
 
-    m_mdnsEmpty = detailText(QStringLiteral("正在发现无线调试设备…"), body);
+    m_mdnsEmpty = detailText(QCoreApplication::translate("rs4a", "正在发现无线调试设备…"), body);
     m_mdnsEmpty->setWordWrap(true);
     m_mdnsEmpty->setContentsMargins(3, 0, 3, 0);
     bodyLayout->addWidget(m_mdnsEmpty);
@@ -1737,7 +1748,7 @@ void HomePage::startMdnsBrowser()
     m_mdnsStarted = true;
     if (m_mdnsEmpty)
     {
-        m_mdnsEmpty->setText(QStringLiteral("正在发现无线调试设备…"));
+        m_mdnsEmpty->setText(QCoreApplication::translate("rs4a", "正在发现无线调试设备…"));
         m_mdnsEmpty->setVisible(true);
     }
     if (m_mdnsEmptyTimer)
@@ -1756,16 +1767,16 @@ void HomePage::startMdnsBrowser()
         if (m_mdnsEmpty)
         {
             m_mdnsEmpty->setText(
-                QStringLiteral("系统 mDNS 发现不可用：%1（请确认 Windows DNS Client 服务已启动）")
+                QCoreApplication::translate("rs4a", "系统 mDNS 发现不可用：%1（请确认 Windows DNS Client 服务已启动）")
                     .arg(error));
             m_mdnsEmpty->setVisible(true);
         }
-        log(LogLevel::Error, QStringLiteral("mDNS 发现启动失败：%1").arg(error));
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "mDNS 发现启动失败：%1").arg(error));
         updateMdnsRows();
         return;
     }
 
-    log(QStringLiteral("开始 mDNS 无线设备发现"));
+    log(QCoreApplication::translate("rs4a", "开始 mDNS 无线设备发现"));
 }
 
 void HomePage::stopMdnsBrowser()
@@ -1808,7 +1819,7 @@ void HomePage::resetMdnsState()
     }
     if (m_mdnsEmpty)
     {
-        m_mdnsEmpty->setText(QStringLiteral("正在发现无线调试设备…"));
+        m_mdnsEmpty->setText(QCoreApplication::translate("rs4a", "正在发现无线调试设备…"));
         m_mdnsEmpty->setVisible(true);
     }
     updateMdnsRows();
@@ -1834,11 +1845,11 @@ void HomePage::onMdnsServiceFound(const MdnsDiscovery::Service& service)
         const QString name = service.model.trimmed().isEmpty()
             ? MdnsDiscovery::serialName(service.instanceName)
             : service.model.trimmed();
-        log(QStringLiteral("发现无线设备：%1 · %2:%3（%4）")
+        log(QCoreApplication::translate("rs4a", "发现无线设备：%1 · %2:%3（%4）")
                 .arg(name, service.host)
                 .arg(service.port)
-                .arg(service.kind == MdnsDiscovery::Kind::Pairing ? QStringLiteral("配对")
-                                                                  : QStringLiteral("连接")));
+                .arg(service.kind == MdnsDiscovery::Kind::Pairing ? QCoreApplication::translate("rs4a", "配对")
+                                                                  : QCoreApplication::translate("rs4a", "连接")));
     }
 
     if (m_mdnsEmptyTimer)
@@ -1857,7 +1868,7 @@ void HomePage::onMdnsServiceLost(const MdnsDiscovery::Kind kind, const QString& 
     const QString key = mdnsKey(kind, instanceName);
     if (m_mdnsServices.remove(key) > 0)
     {
-        log(QStringLiteral("无线设备服务消失：%1")
+        log(QCoreApplication::translate("rs4a", "无线设备服务消失：%1")
                 .arg(MdnsDiscovery::serialName(instanceName)));
     }
     rebuildMdnsDevices();
@@ -1885,11 +1896,11 @@ void HomePage::onMdnsBrowserFailed(const QString& message)
     if (m_mdnsEmpty)
     {
         m_mdnsEmpty->setText(
-            QStringLiteral("系统 mDNS 发现不可用：%1（请确认 Windows DNS Client 服务已启动）")
+            QCoreApplication::translate("rs4a", "系统 mDNS 发现不可用：%1（请确认 Windows DNS Client 服务已启动）")
                 .arg(message));
         m_mdnsEmpty->setVisible(true);
     }
-    log(LogLevel::Error, QStringLiteral("mDNS 发现失败：%1").arg(message));
+    log(LogLevel::Error, QCoreApplication::translate("rs4a", "mDNS 发现失败：%1").arg(message));
     updateMdnsRows();
 }
 
@@ -2084,8 +2095,9 @@ void HomePage::initManualWirelessDrawer()
     auto* header = new QWidget;
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    headerLayout->addWidget(
-        new ElaText(QStringLiteral("手动无线连接"), UiStyle::FontItemTitle, header));
+    auto* manualTitle = new ElaText(QCoreApplication::translate("rs4a", "手动无线连接"), UiStyle::FontItemTitle, header);
+    manualTitle->setWordWrap(false);
+    headerLayout->addWidget(manualTitle);
     headerLayout->addStretch();
     m_manualWirelessDrawer->setDrawerHeader(header);
 
@@ -2103,8 +2115,10 @@ void HomePage::initManualWirelessDrawer()
     auto* pairTextLayout = new QVBoxLayout(pairText);
     pairTextLayout->setContentsMargins(0, 0, 0, 0);
     pairTextLayout->setSpacing(UiStyle::TitleDescSpacing);
-    pairTextLayout->addWidget(new ElaText(QStringLiteral("配对设备"), UiStyle::FontItemTitle, pairText));
-    pairTextLayout->addWidget(detailText(QStringLiteral("如已配对直接连接即可"), pairText));
+    auto* pairTitle = new ElaText(QCoreApplication::translate("rs4a", "配对设备"), UiStyle::FontItemTitle, pairText);
+    pairTitle->setWordWrap(false);
+    pairTextLayout->addWidget(pairTitle);
+    pairTextLayout->addWidget(detailText(QCoreApplication::translate("rs4a", "如已配对直接连接即可"), pairText));
     pairLine->addWidget(pairText, 1);
 
     m_pairAddress = new ElaLineEdit(pairRow);
@@ -2113,12 +2127,12 @@ void HomePage::initManualWirelessDrawer()
     pairLine->addWidget(m_pairAddress);
 
     m_pairCode = new ElaLineEdit(pairRow);
-    m_pairCode->setPlaceholderText(QStringLiteral("六位数配对码"));
+    m_pairCode->setPlaceholderText(QCoreApplication::translate("rs4a", "六位数配对码"));
     m_pairCode->setMaxLength(6);
     m_pairCode->setFixedWidth(120);
     pairLine->addWidget(m_pairCode);
 
-    m_btPairRemote = new ElaPushButton(QStringLiteral("配对"), pairRow);
+    m_btPairRemote = new ElaPushButton(QCoreApplication::translate("rs4a", "配对"), pairRow);
     m_btPairRemote->setFixedWidth(64);
     pairLine->addWidget(m_btPairRemote);
     pairColumn->addLayout(pairLine);
@@ -2130,14 +2144,14 @@ void HomePage::initManualWirelessDrawer()
     m_manualWirelessDrawer->addDrawer(pairRow);
 
     const auto connectRow =
-        addDrawerRow(m_manualWirelessDrawer, QStringLiteral("连接设备"));
+        addDrawerRow(m_manualWirelessDrawer, QCoreApplication::translate("rs4a", "连接设备"));
     m_wirelessConnectAddress = new ElaLineEdit(connectRow.widget);
     m_wirelessConnectAddress->setPlaceholderText(
-        QStringLiteral("IP 地址(:端口)"));
+        QCoreApplication::translate("rs4a", "IP 地址(:端口)"));
     m_wirelessConnectAddress->setFixedWidth(220);
     connectRow.layout->addWidget(m_wirelessConnectAddress);
 
-    m_btWirelessConnect = new ElaPushButton(QStringLiteral("连接"), connectRow.widget);
+    m_btWirelessConnect = new ElaPushButton(QCoreApplication::translate("rs4a", "连接"), connectRow.widget);
     m_btWirelessConnect->setFixedWidth(64);
     connectRow.layout->addWidget(m_btWirelessConnect);
 
@@ -2176,7 +2190,9 @@ void HomePage::initCapabilityDrawer()
     auto* header = new QWidget;
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    headerLayout->addWidget(new ElaText(QStringLiteral("功能完整性"), UiStyle::FontItemTitle, header));
+    auto* capsTitle = new ElaText(QCoreApplication::translate("rs4a", "功能完整性"), UiStyle::FontItemTitle, header);
+    capsTitle->setWordWrap(false);
+    headerLayout->addWidget(capsTitle);
     headerLayout->addStretch();
     m_capsDrawer->setDrawerHeader(header);
 
@@ -2189,7 +2205,7 @@ void HomePage::initCapabilityDrawer()
     auto* hintRow = new QWidget(body);
     auto* hintLayout = new QHBoxLayout(hintRow);
     hintLayout->setContentsMargins(0, 0, 0, 0);
-    m_capsHint = new ElaText(QStringLiteral("选择设备后显示设备能力"), UiStyle::FontItemTitle, hintRow);
+    m_capsHint = new ElaText(QCoreApplication::translate("rs4a", "选择设备后显示设备能力"), UiStyle::FontItemTitle, hintRow);
     m_capsHint->setWordWrap(false);
     hintLayout->addWidget(m_capsHint);
     hintLayout->addStretch();
@@ -2207,13 +2223,13 @@ void HomePage::initCapabilityDrawer()
     rowsLayout->setSpacing(UiStyle::DrawerRowSpacing);
 
     // 行顺序固定，与 DeviceCaps::evaluate() 一一对应；探测完成只改文字/颜色。
-    const QStringList names{QStringLiteral("声音"),       QStringLiteral("虚拟屏"),
-                            QStringLiteral("输入法桥"),   QStringLiteral("阻止软键盘"),
-                            QStringLiteral("剪贴板同步"), QStringLiteral("屏幕控制"),
-                            QStringLiteral("应用列表与启动"), QStringLiteral("应用图标"),
-                            QStringLiteral("最大分辨率"), QStringLiteral("屏幕密度"),
-                            QStringLiteral("刷新率"),     QStringLiteral("摄像头镜像"),
-                            QStringLiteral("手机文件系统挂载"), QStringLiteral("电脑文件系统挂载")};
+    const QStringList names{QCoreApplication::translate("rs4a", "声音"),       QCoreApplication::translate("rs4a", "虚拟屏"),
+                            QCoreApplication::translate("rs4a", "输入法桥"),   QCoreApplication::translate("rs4a", "阻止软键盘"),
+                            QCoreApplication::translate("rs4a", "剪贴板同步"), QCoreApplication::translate("rs4a", "屏幕控制"),
+                            QCoreApplication::translate("rs4a", "应用列表与启动"), QCoreApplication::translate("rs4a", "应用图标"),
+                            QCoreApplication::translate("rs4a", "最大分辨率"), QCoreApplication::translate("rs4a", "屏幕密度"),
+                            QCoreApplication::translate("rs4a", "刷新率"),     QCoreApplication::translate("rs4a", "摄像头镜像"),
+                            QCoreApplication::translate("rs4a", "手机文件系统挂载"), QCoreApplication::translate("rs4a", "电脑文件系统挂载")};
     for (const QString& name : names)
     {
         auto* row = new QWidget(m_capsRowsHost);
@@ -2222,13 +2238,13 @@ void HomePage::initCapabilityDrawer()
         auto* nameLabel = new ElaText(name, UiStyle::FontItemTitle, row);
         nameLabel->setWordWrap(false);
         rowLayout->addWidget(nameLabel);
-        if (name == QStringLiteral("最大分辨率"))
+        if (name == QCoreApplication::translate("rs4a", "最大分辨率"))
         {
-            auto* info = makeInfoButton(row, QStringLiteral("最大分辨率说明"));
+            auto* info = makeInfoButton(row, QCoreApplication::translate("rs4a", "最大分辨率说明"));
             m_capsTip = new ElaTeachingTip(window());
             info->setObjectName(QStringLiteral("CapsInfoButton"));
-            m_capsTip->setTitle(QStringLiteral("最大分辨率"));
-            m_capsTip->setSubtitle(QStringLiteral("某些厂商报告分辨率与实际情况可能不一致"));
+            m_capsTip->setTitle(QCoreApplication::translate("rs4a", "最大分辨率"));
+            m_capsTip->setSubtitle(QCoreApplication::translate("rs4a", "某些厂商报告分辨率与实际情况可能不一致"));
             m_capsTip->attachTo(info);
             rowLayout->addWidget(info);
             rowLayout->addSpacing(4);
@@ -2264,7 +2280,7 @@ void HomePage::initCapabilityDrawer()
             [this](bool ok, const QString&, const QString& errorMessage) {
                 if (!ok || m_codecMaxSerial.isEmpty())
                 {
-                    log(LogLevel::Warn, QStringLiteral("编码器上限探测：推送 server 失败（%1）").arg(errorMessage));
+                    log(LogLevel::Warn, QCoreApplication::translate("rs4a", "编码器上限探测：推送 server 失败（%1）").arg(errorMessage));
                     return;
                 }
                 m_codecMaxProbe->start({
@@ -2283,7 +2299,7 @@ void HomePage::initCapabilityDrawer()
                     return;
                 }
                 const QSize codecMax(m.captured(1).toInt(), m.captured(2).toInt());
-                log(QStringLiteral("编码器上限：%1x%2").arg(codecMax.width()).arg(codecMax.height()));
+                log(QCoreApplication::translate("rs4a", "编码器上限：%1x%2").arg(codecMax.width()).arg(codecMax.height()));
                 SessionBus::instance()->setCodecMaxSize(m_codecMaxSerial, codecMax);
             });
 
@@ -2313,12 +2329,12 @@ void HomePage::scheduleCapabilityProbe(const QString& serial)
         m_capsProbeSerial.clear();
         m_capsRowsHost->setVisible(false);
         m_capsSdk->hide();
-        m_capsHint->setText(QStringLiteral("选择设备后显示设备能力"));
+        m_capsHint->setText(QCoreApplication::translate("rs4a", "选择设备后显示设备能力"));
         return;
     }
 
     m_capsProbeSerial = serial;
-    m_capsHint->setText(QStringLiteral("检测中…"));
+    m_capsHint->setText(QCoreApplication::translate("rs4a", "检测中…"));
 
     // 编码器上限探测（每台设备一次）：先推 jar，再跑 server 的 codec_max 探针。
     if (m_codecMaxPush && m_codecMaxProbe && !SessionBus::instance()->codecMaxSize(serial).isValid())
@@ -2360,7 +2376,7 @@ void HomePage::onCapabilityProbeFinished(bool ok, const QString& output,
     {
         m_capsRowsHost->setVisible(false);
         m_capsSdk->hide();
-        m_capsHint->setText(QStringLiteral("检测失败：%1").arg(errorMessage));
+        m_capsHint->setText(QCoreApplication::translate("rs4a", "检测失败：%1").arg(errorMessage));
         return;
     }
 
@@ -2397,7 +2413,7 @@ void HomePage::applyCapabilityInfo(const DeviceCaps::Info& info)
     {
         for (DeviceCaps::Row& row : m_capsRowsData)
         {
-            if (row.name == QStringLiteral("最大分辨率"))
+            if (row.name == QCoreApplication::translate("rs4a", "最大分辨率"))
             {
                 row.ability = QStringLiteral("%1×%2")
                                   .arg(codecMax.width())
@@ -2414,8 +2430,8 @@ void HomePage::applyCapabilityInfo(const DeviceCaps::Info& info)
         if (row.linkToSettings)
         {
             // “设置”渲染成链接，点了由主窗口 navigation() 跳到设置页。
-            text.replace(QStringLiteral("设置"),
-                         QStringLiteral("<a href=\"#settings\">设置</a>"));
+            text.replace(QCoreApplication::translate("rs4a", "设置"),
+                         QCoreApplication::translate("rs4a", "<a href=\"#settings\">设置</a>"));
             label->setTextFormat(Qt::RichText);
         }
         else
@@ -2424,7 +2440,7 @@ void HomePage::applyCapabilityInfo(const DeviceCaps::Info& info)
         }
         label->setText(text);
     }
-    m_capsHint->setText(QStringLiteral("当前SDK"));
+    m_capsHint->setText(QCoreApplication::translate("rs4a", "当前SDK"));
     m_capsSdk->setText(QString::number(info.sdk));
     m_capsSdk->show();
     m_capsRowsHost->setVisible(true);
@@ -2468,11 +2484,11 @@ void HomePage::updateCurrentDeviceLabel()
     const QString serial = selectedSerial();
     if (serial.isEmpty())
     {
-        m_currentLabel->setText(QStringLiteral("当前：未选择设备"));
+        m_currentLabel->setText(QCoreApplication::translate("rs4a", "当前：未选择设备"));
         return;
     }
     const QString name = m_deviceNames.value(serial, serial);
-    m_currentLabel->setText(QStringLiteral("当前：%1").arg(name));
+    m_currentLabel->setText(QCoreApplication::translate("rs4a", "当前：%1").arg(name));
 }
 
 void HomePage::initConnections()
@@ -2528,7 +2544,7 @@ void HomePage::onRefreshClicked()
     // 上一轮设备扫描正在执行时忽略重复触发
     if (m_refresh->isRunning())
     {
-        log(LogLevel::Warn, QStringLiteral("上一轮设备刷新尚未完成，忽略当前请求"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "上一轮设备刷新尚未完成，忽略当前请求"));
         return;
     }
     m_adbMdnsLookup->cancel();
@@ -2611,11 +2627,11 @@ void HomePage::applyDeviceList(bool ok, const QString& output, const QString& er
 
     if (serials.isEmpty())
     {
-        log(LogLevel::Warn, QStringLiteral("未发现设备（adb devices 结果为空）"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "未发现设备（adb devices 结果为空）"));
     }
     else
     {
-        log(QStringLiteral("发现 %1 台设备：%2").arg(m_deviceRows.size())
+        log(QCoreApplication::translate("rs4a", "发现 %1 台设备：%2").arg(m_deviceRows.size())
                 .arg(m_deviceRows.keys().join(QStringLiteral(", "))));
     }
 
@@ -2623,7 +2639,7 @@ void HomePage::applyDeviceList(bool ok, const QString& output, const QString& er
     if (!pending.isEmpty() && deviceRowSerial(pending).isEmpty())
     {
         log(LogLevel::Warn,
-            QStringLiteral("%1 没有出现在设备列表里（可能已被 adb 归一成别的名字）").arg(pending));
+            QCoreApplication::translate("rs4a", "%1 没有出现在设备列表里（可能已被 adb 归一成别的名字）").arg(pending));
     }
 }
 
@@ -2635,12 +2651,12 @@ void HomePage::maybePromptAdbRestart(const QString& errorMessage)
         return;
     }
     m_adbRestartPrompted = true;
-    if (!confirmAction(this, QStringLiteral("adb 服务无响应"),
-                       QStringLiteral("adb 守护进程无法启动或连接，可能已经卡死"
+    if (!confirmAction(this, QCoreApplication::translate("rs4a", "adb 服务无响应"),
+                       QCoreApplication::translate("rs4a", "adb 守护进程无法启动或连接，可能已经卡死"
                                       "（也可能是另一个 adb 版本占着 5037）。\n"
                                       "是否结束所有 adb 进程并重新启动服务？\n"
                                       "其他正在使用 adb 的工具会被断开。"),
-                       QStringLiteral("重启 adb 服务")))
+                       QCoreApplication::translate("rs4a", "重启 adb 服务")))
     {
         return;
     }
@@ -2653,7 +2669,7 @@ void HomePage::restartAdbServer()
     {
         return;
     }
-    log(LogLevel::Warn, QStringLiteral("adb 服务无响应：结束所有 adb.exe 后重新启动…"));
+    log(LogLevel::Warn, QCoreApplication::translate("rs4a", "adb 服务无响应：结束所有 adb.exe 后重新启动…"));
     auto* taskkill = new QProcess(this);
     m_adbRestartProcess = taskkill;
     connect(taskkill, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
@@ -2671,15 +2687,15 @@ void HomePage::restartAdbServer()
             m_adbRestartProcess = nullptr;
             if (status == QProcess::NormalExit && exitCode == 0)
             {
-                log(QStringLiteral("adb 服务已重启。"));
+                log(QCoreApplication::translate("rs4a", "adb 服务已重启。"));
                 onRefreshClicked();
                 return;
             }
             const QString reason = error.isEmpty()
-                ? QStringLiteral("退出码 %1").arg(exitCode)
+                ? QCoreApplication::translate("rs4a", "退出码 %1").arg(exitCode)
                 : error;
-            log(LogLevel::Error, QStringLiteral("adb 服务重启失败：%1").arg(reason));
-            notifyError(this, QStringLiteral("adb 服务重启失败"), reason);
+            log(LogLevel::Error, QCoreApplication::translate("rs4a", "adb 服务重启失败：%1").arg(reason));
+            notifyError(this, QCoreApplication::translate("rs4a", "adb 服务重启失败"), reason);
         });
         start->start(AppConfig::adbPath, {QStringLiteral("start-server")});
     });
@@ -2901,11 +2917,11 @@ void HomePage::updateDeviceRows()
         QString busyText;
         if (serial == m_deviceConnectingSerial)
         {
-            busyText = QStringLiteral("连接中…");
+            busyText = QCoreApplication::translate("rs4a", "连接中…");
         }
         else if (serial == m_deviceRemovingSerial)
         {
-            busyText = QStringLiteral("断开中…");
+            busyText = QCoreApplication::translate("rs4a", "断开中…");
         }
 
         row->setDevice(m_deviceNames.value(serial, serial), serial, wirelessEndpoint(serial), state, online, tcp,
@@ -2922,11 +2938,11 @@ void HomePage::onConnectClicked()
     const QString serial = selectedSerial();
     if (serial.isEmpty())
     {
-        log(LogLevel::Warn, QStringLiteral("没有可用设备。"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "没有可用设备。"));
         return;
     }
 
-    log(QStringLiteral("正在测试设备：%1").arg(serial));
+    log(QCoreApplication::translate("rs4a", "正在测试设备：%1").arg(serial));
     m_test->start({QStringLiteral("-s"), serial,
                    QStringLiteral("shell"), QStringLiteral("getprop"),
                    QStringLiteral("ro.product.model")});
@@ -2937,17 +2953,17 @@ void HomePage::onTestFinished(bool ok, const QString& output, const QString& err
     const QString serial = selectedSerial();
     if (!ok)
     {
-        notifyError(this, QStringLiteral("设备测试失败"), errorMessage);
-        log(LogLevel::Error, QStringLiteral("设备测试失败：%1").arg(errorMessage));
+        notifyError(this, QCoreApplication::translate("rs4a", "设备测试失败"), errorMessage);
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "设备测试失败：%1").arg(errorMessage));
         return;
     }
 
     const QString model = output.trimmed();
-    notifySuccess(this, QStringLiteral("设备可用"),
+    notifySuccess(this, QCoreApplication::translate("rs4a", "设备可用"),
                   model.isEmpty() ? serial : QStringLiteral("%1 · %2").arg(serial, model));
     log(LogLevel::Success,
-        model.isEmpty() ? QStringLiteral("设备可用：%1").arg(serial)
-                        : QStringLiteral("设备可用：%1 · %2").arg(serial, model));
+        model.isEmpty() ? QCoreApplication::translate("rs4a", "设备可用：%1").arg(serial)
+                        : QCoreApplication::translate("rs4a", "设备可用：%1 · %2").arg(serial, model));
 }
 
 void HomePage::onStartShellClicked()
@@ -2955,9 +2971,9 @@ void HomePage::onStartShellClicked()
     const QString serial = selectedSerial();
     if (serial.isEmpty() || m_deviceStates.value(serial) != QStringLiteral("device"))
     {
-        notifyError(this, QStringLiteral("没有可用设备"),
-                    QStringLiteral("请先选择一个在线的设备。"));
-        log(LogLevel::Warn, QStringLiteral("没有可用设备。"));
+        notifyError(this, QCoreApplication::translate("rs4a", "没有可用设备"),
+                    QCoreApplication::translate("rs4a", "请先选择一个在线的设备。"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "没有可用设备。"));
         return;
     }
     if (!m_openShell || m_openShell->isPreparing())
@@ -2979,11 +2995,11 @@ void HomePage::onStartShellClicked()
 
     if (mountedSession)
     {
-        log(QStringLiteral("打开设备 Shell（含 pcpath）：%1").arg(serial));
+        log(QCoreApplication::translate("rs4a", "打开设备 Shell（含 pcpath）：%1").arg(serial));
     }
     else
     {
-        log(QStringLiteral("打开设备 Shell：%1").arg(serial));
+        log(QCoreApplication::translate("rs4a", "打开设备 Shell：%1").arg(serial));
     }
     m_openShell->start(serial, adb, mountedSession != nullptr, volume,
                        mountedSession ? mountedSession->nodes : QJsonObject{},
@@ -2995,7 +3011,7 @@ void HomePage::startSession()
     const QString serial = selectedSerial();
     if (serial.isEmpty())
     {
-        log(LogLevel::Warn, QStringLiteral("没有可用设备。"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "没有可用设备。"));
         return;
     }
 
@@ -3019,7 +3035,7 @@ void HomePage::startSession()
 
     // 只有 Auto 才需要知道设备是哪个 Android。一条 getprop，几十毫秒。
     m_pendingStartSerial = serial;
-    log(QStringLiteral("声音共享：确认设备 Android 版本…"));
+    log(QCoreApplication::translate("rs4a", "声音共享：确认设备 Android 版本…"));
     m_sdkProbe->start({QStringLiteral("-s"), serial, QStringLiteral("shell"),
                        QStringLiteral("getprop"), QStringLiteral("ro.build.version.sdk")});
 }
@@ -3047,7 +3063,7 @@ HomePage::AudioRoute HomePage::audioRouteFor(int sdk) const
     if (sdk > 0)
     {
         log(LogLevel::Warn,
-            QStringLiteral("Android SDK %1 不支持声音共享（需要 10 及以上）").arg(sdk));
+            QCoreApplication::translate("rs4a", "Android SDK %1 不支持声音共享（需要 10 及以上）").arg(sdk));
         return AudioRoute::None;
     }
 
@@ -3085,8 +3101,8 @@ void HomePage::startSessionWithSdk(const QString& serial, int sdk)
     else if (route == AudioRoute::Scrcpy && sdk > 0 && sdk < 33)
     {
         // 与“强制混合”开关无关：这是系统能力缺失，独立提示一次。
-        Toast::show(this, Toast::Warning, QStringLiteral("音频将混合输出"),
-                    QStringLiteral("设备 Android 版本低于 13，无法按应用分离声音，"
+        Toast::show(this, Toast::Warning, QCoreApplication::translate("rs4a", "音频将混合输出"),
+                    QCoreApplication::translate("rs4a", "设备 Android 版本低于 13，无法按应用分离声音，"
                                    "将混合采集所有应用的音频。"),
                     6000);
     }
@@ -3135,8 +3151,8 @@ void HomePage::onConnectRequested()
     // 会话正在握手建立中时忽略重复请求，避免中断正在建立的会话
     if (m_conn && m_conn->isActive())
     {
-        log(QStringLiteral("会话正在连接中（%1），跳过重复连接请求")
-                .arg(m_conn->serial().isEmpty() ? QStringLiteral("正在建连") : m_conn->serial()));
+        log(QCoreApplication::translate("rs4a", "会话正在连接中（%1），跳过重复连接请求")
+                .arg(m_conn->serial().isEmpty() ? QCoreApplication::translate("rs4a", "正在建连") : m_conn->serial()));
         return;
     }
 
@@ -3147,15 +3163,15 @@ void HomePage::onConnectRequested()
         if (first.isEmpty())
         {
             const QString hint =
-                QStringLiteral("没有可用设备，无法启动投屏。先在“连接到设备”页刷新或连接设备。");
-            notifyError(this, QStringLiteral("无法投屏"), hint);
+                QCoreApplication::translate("rs4a", "没有可用设备，无法启动投屏。先在“连接到设备”页刷新或连接设备。");
+            notifyError(this, QCoreApplication::translate("rs4a", "无法投屏"), hint);
             log(LogLevel::Warn, hint);
             return;
         }
         selectSerial(first);
     }
 
-    log(QStringLiteral("收到投屏连接请求，正在建立会话…"));
+    log(QCoreApplication::translate("rs4a", "收到投屏连接请求，正在建立会话…"));
     startSession();
 }
 
@@ -3172,7 +3188,7 @@ void HomePage::onShutdownRequested()
     stopAudioSideChannels();
     if (m_conn && m_conn->isActive())
     {
-        log(QStringLiteral("程序退出：正在断开设备连接…"));
+        log(QCoreApplication::translate("rs4a", "程序退出：正在断开设备连接…"));
         m_conn->stop();
     }
 }
@@ -3181,7 +3197,7 @@ void HomePage::onRemoveDevice(const QString& serial)
 {
     if (m_remove->isRunning())
     {
-        log(LogLevel::Warn, QStringLiteral("上一轮断开操作尚未完成，忽略当前请求"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "上一轮断开操作尚未完成，忽略当前请求"));
         return;
     }
 
@@ -3194,7 +3210,7 @@ void HomePage::onRemoveDevice(const QString& serial)
     // 不然 adb 一断，会话会吊在半路，要等它自己发现 socket 没了才收场。
     if (m_conn->isActive() && m_removeRemaining.contains(m_conn->serial()))
     {
-        log(QStringLiteral("%1 正在镜像中，先停止会话").arg(serial));
+        log(QCoreApplication::translate("rs4a", "%1 正在镜像中，先停止会话").arg(serial));
         m_conn->stop();
     }
 
@@ -3203,7 +3219,7 @@ void HomePage::onRemoveDevice(const QString& serial)
         stopPcStorageForward();
         updatePcStorageDrawer();
     }
-    log(QStringLiteral("断开 %1 …").arg(serial));
+    log(QCoreApplication::translate("rs4a", "断开 %1 …").arg(serial));
     m_deviceRemovingSerial = deviceRowSerial(serial);
     m_removeTarget = m_removeRemaining.takeFirst();
     m_remove->start({QStringLiteral("disconnect"), m_removeTarget});
@@ -3220,7 +3236,7 @@ void HomePage::onRemoveFinished(bool ok, const QString& output, const QString& e
     {
         const QString text = output.trimmed();
         log(LogLevel::Success,
-            text.isEmpty() ? QStringLiteral("已断开 %1").arg(serial) : text);
+            text.isEmpty() ? QCoreApplication::translate("rs4a", "已断开 %1").arg(serial) : text);
     }
     else if (Utils::disconnectWasNoop(errorMessage))
     {
@@ -3231,12 +3247,12 @@ void HomePage::onRemoveFinished(bool ok, const QString& output, const QString& e
         // `error: no such device` 并以退出码 1 结束。而 USB 设备本来就没有
         // "断开"这一说 —— 所以表现就是"删了它还在"，这正是同事描述的正常现象。
         log(LogLevel::Info,
-            QStringLiteral("%1 无可断开的无线连接（USB 设备不会从列表消失，属正常）").arg(serial));
+            QCoreApplication::translate("rs4a", "%1 无可断开的无线连接（USB 设备不会从列表消失，属正常）").arg(serial));
     }
     else
     {
         // 用户主动点的操作，真失败了要让他立刻看见（和“无线连接失败”一致）。
-        notifyError(this, QStringLiteral("断开失败"), errorMessage);
+        notifyError(this, QCoreApplication::translate("rs4a", "断开失败"), errorMessage);
         log(LogLevel::Error, errorMessage);
     }
 
@@ -3269,14 +3285,14 @@ void HomePage::onPairRemoteClicked()
     int port = kDefaultRemotePort;
     if (!parseRemoteAddress(m_pairAddress->text(), &host, &port))
     {
-        notifyError(this, QStringLiteral("无线配对"), QStringLiteral("配对地址格式无效"));
+        notifyError(this, QCoreApplication::translate("rs4a", "无线配对"), QCoreApplication::translate("rs4a", "配对地址格式无效"));
         return;
     }
 
     const QString code = m_pairCode->text().trimmed();
     if (!isPairingCodeValid(code))
     {
-        notifyError(this, QStringLiteral("无线配对"), QStringLiteral("请输入 6 位数字配对码"));
+        notifyError(this, QCoreApplication::translate("rs4a", "无线配对"), QCoreApplication::translate("rs4a", "请输入 6 位数字配对码"));
         return;
     }
 
@@ -3323,7 +3339,7 @@ bool HomePage::startPairing(const QString& host, int port, const QString& code,
         m_wirelessConnectAddress->setEnabled(false);
     }
 
-    log(QStringLiteral("正在配对 %1…").arg(target));
+    log(QCoreApplication::translate("rs4a", "正在配对 %1…").arg(target));
     m_pair->start({QStringLiteral("pair"), target, code});
     updateMdnsRows();
     updateDeviceRows();
@@ -3343,7 +3359,7 @@ bool HomePage::startWirelessConnect(const QString& target, bool showSpinner)
     }
 
     m_remoteTarget = target;
-    log(QStringLiteral("正在连接 %1…").arg(target));
+    log(QCoreApplication::translate("rs4a", "正在连接 %1…").arg(target));
     setRemoteBusy(true, showSpinner);
     m_remote->start({QStringLiteral("connect"), target});
     // start() 之后 m_remote->isRunning() 才是 true；这时再刷一遍才能把
@@ -3372,7 +3388,7 @@ void HomePage::onPairFinished(bool ok, const QString& output,
     if (!paired)
     {
         const QString reason = errorMessage.isEmpty()
-            ? text.isEmpty() ? QStringLiteral("配对失败") : text
+            ? text.isEmpty() ? QCoreApplication::translate("rs4a", "配对失败") : text
             : errorMessage;
 
         m_pairingInProgress = false;
@@ -3383,10 +3399,10 @@ void HomePage::onPairFinished(bool ok, const QString& output,
         if (!fromMdns && m_pairStatus)
         {
             m_pairStatus->setVisible(true);
-            m_pairStatus->setText(QStringLiteral("配对失败：%1").arg(reason));
+            m_pairStatus->setText(QCoreApplication::translate("rs4a", "配对失败：%1").arg(reason));
         }
-        notifyError(this, QStringLiteral("无线配对失败"), reason);
-        log(LogLevel::Error, QStringLiteral("无线配对失败：%1").arg(reason));
+        notifyError(this, QCoreApplication::translate("rs4a", "无线配对失败"), reason);
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "无线配对失败：%1").arg(reason));
         updateMdnsRows();
         return;
     }
@@ -3412,7 +3428,7 @@ void HomePage::onPairFinished(bool ok, const QString& output,
         {
             m_pairStatus->setVisible(true);
             m_pairStatus->setText(
-                QStringLiteral("已配对，正在连接设备 %1…").arg(connectTarget));
+                QCoreApplication::translate("rs4a", "已配对，正在连接设备 %1…").arg(connectTarget));
         }
     }
 
@@ -3421,10 +3437,10 @@ void HomePage::onPairFinished(bool ok, const QString& output,
         m_pairingInProgress = false;
         m_pairFromMdns = false;
         setRemoteBusy(false);
-        notifyWarning(this, QStringLiteral("已配对"),
-                      QStringLiteral("未发现连接端口，请稍后点“连接”。"));
+        notifyWarning(this, QCoreApplication::translate("rs4a", "已配对"),
+                      QCoreApplication::translate("rs4a", "未发现连接端口，请稍后点“连接”。"));
         log(LogLevel::Warn,
-            QStringLiteral("已配对 %1，但当前没有可用的连接端口").arg(m_pairDeviceName));
+            QCoreApplication::translate("rs4a", "已配对 %1，但当前没有可用的连接端口").arg(m_pairDeviceName));
         updateMdnsRows();
         return;
     }
@@ -3432,7 +3448,7 @@ void HomePage::onPairFinished(bool ok, const QString& output,
     if (fromMdns)
     {
         m_mdnsConnectingTarget = connectTarget;
-        log(QStringLiteral("已配对 %1，准备连接 %2").arg(m_pairDeviceName, connectTarget));
+        log(QCoreApplication::translate("rs4a", "已配对 %1，准备连接 %2").arg(m_pairDeviceName, connectTarget));
     }
 
     if (!startWirelessConnect(connectTarget, !fromMdns))
@@ -3442,7 +3458,7 @@ void HomePage::onPairFinished(bool ok, const QString& output,
         m_mdnsConnectingTarget.clear();
         setRemoteBusy(false);
         log(LogLevel::Warn,
-            QStringLiteral("已配对，但没能发起连接（另一条 adb 命令正在运行）"));
+            QCoreApplication::translate("rs4a", "已配对，但没能发起连接（另一条 adb 命令正在运行）"));
         updateMdnsRows();
     }
 }
@@ -3465,9 +3481,9 @@ void HomePage::on_btConnectRemote_clicked()
     {
         // 输入本身有问题，不是外部命令失败 —— 走提示而不是异常分支。
         const QString hint = input.trimmed().isEmpty()
-                                 ? QStringLiteral("请先填设备地址，例如 192.168.1.5:5555")
-                                 : QStringLiteral("地址格式无法识别：%1").arg(input.trimmed());
-        notifyError(this, QStringLiteral("无线连接"), hint);
+                                 ? QCoreApplication::translate("rs4a", "请先填设备地址，例如 192.168.1.5:5555")
+                                 : QCoreApplication::translate("rs4a", "地址格式无法识别：%1").arg(input.trimmed());
+        notifyError(this, QCoreApplication::translate("rs4a", "无线连接"), hint);
         log(LogLevel::Warn, hint);
         return;
     }
@@ -3513,7 +3529,7 @@ void HomePage::setRemoteBusy(bool busy, bool showSpinner)
     {
         m_btWirelessConnect->setFont(m_remoteIdleFont);
         m_btWirelessConnect->setText(
-            busy && showSpinner ? QStringLiteral("连接中…") : m_remoteIdleText);
+            busy && showSpinner ? QCoreApplication::translate("rs4a", "连接中…") : m_remoteIdleText);
     }
     updateMdnsRows();
 }
@@ -3539,13 +3555,13 @@ void HomePage::onRemoteConnectFinished(bool ok, const QString& output, const QSt
     const auto fail = [&](const QString& reason) {
         const QString hint = pairingHintFor(reason, fromMdnsRow, fromDeviceRow);
         const QString text = hint.isEmpty() ? reason : reason + QLatin1Char('\n') + hint;
-        notifyError(this, QStringLiteral("无线连接失败"), text);
+        notifyError(this, QCoreApplication::translate("rs4a", "无线连接失败"), text);
         log(LogLevel::Error,
             hint.isEmpty() ? reason : QStringLiteral("%1 %2").arg(reason, hint));
 
         if (m_pairingInProgress && !fromMdnsPairing && m_pairStatus)
         {
-            m_pairStatus->setText(QStringLiteral("已配对，但连接失败：%1").arg(reason));
+            m_pairStatus->setText(QCoreApplication::translate("rs4a", "已配对，但连接失败：%1").arg(reason));
             m_pairStatus->setVisible(true);
         }
         m_pairingInProgress = false;
@@ -3555,7 +3571,7 @@ void HomePage::onRemoteConnectFinished(bool ok, const QString& output, const QSt
 
     if (!ok)
     {
-        fail(errorMessage.isEmpty() ? QStringLiteral("adb connect 失败") : errorMessage);
+        fail(errorMessage.isEmpty() ? QCoreApplication::translate("rs4a", "adb connect 失败") : errorMessage);
         return;
     }
 
@@ -3570,19 +3586,19 @@ void HomePage::onRemoteConnectFinished(bool ok, const QString& output, const QSt
 
     if (m_pairingInProgress)
     {
-        notifySuccess(this, QStringLiteral("已配对并连接设备"), target);
-        log(LogLevel::Success, QStringLiteral("已配对并连接设备 %1").arg(target));
+        notifySuccess(this, QCoreApplication::translate("rs4a", "已配对并连接设备"), target);
+        log(LogLevel::Success, QCoreApplication::translate("rs4a", "已配对并连接设备 %1").arg(target));
         if (m_pairStatus && !fromMdnsPairing)
         {
-            m_pairStatus->setText(QStringLiteral("已配对并连接设备 %1").arg(target));
+            m_pairStatus->setText(QCoreApplication::translate("rs4a", "已配对并连接设备 %1").arg(target));
             m_pairStatus->setVisible(true);
         }
         m_pairingInProgress = false;
     }
     else
     {
-        notifySuccess(this, QStringLiteral("已连接"), target);
-        log(LogLevel::Success, QStringLiteral("已连接 %1").arg(target));
+        notifySuccess(this, QCoreApplication::translate("rs4a", "已连接"), target);
+        log(LogLevel::Success, QCoreApplication::translate("rs4a", "已连接 %1").arg(target));
     }
     updateMdnsRows();
 
@@ -3622,8 +3638,8 @@ void HomePage::onSessionReady(const QString& deviceName, quint32 codecId, const 
     // 握手完成 = 已连接。尺寸 / 编码都是握手产物，此刻已知，不必等任何一帧。
     m_wasStreaming = true;
     log(LogLevel::Success,
-        QStringLiteral("已连接：%1 · %2 · %3x%4")
-            .arg(deviceName.isEmpty() ? QStringLiteral("(设备名未上报)") : deviceName,
+        QCoreApplication::translate("rs4a", "已连接：%1 · %2 · %3x%4")
+            .arg(deviceName.isEmpty() ? QCoreApplication::translate("rs4a", "(设备名未上报)") : deviceName,
                  ScrcpyProtocol::codecName(codecId))
             .arg(size.width())
             .arg(size.height()));
@@ -3640,8 +3656,8 @@ void HomePage::onSessionReady(const QString& deviceName, quint32 codecId, const 
 
 void HomePage::onConnectionFinished(const QString& reason)
 {
-    log(reason.isEmpty() ? QStringLiteral("已断开")
-                         : QStringLiteral("会话结束：%1").arg(reason));
+    log(reason.isEmpty() ? QCoreApplication::translate("rs4a", "已断开")
+                         : QCoreApplication::translate("rs4a", "会话结束：%1").arg(reason));
 
     // 只有"设备真的不在了"才提示，用户主动停（原因为空）什么都不做。
     //
@@ -3700,11 +3716,11 @@ void HomePage::updateActionState()
         const QString preparing = m_openShell->preparingSerial();
         if (selectedSerial() != preparing)
         {
-            m_openShell->cancelPreparation(QStringLiteral("选择已改变"));
+            m_openShell->cancelPreparation(QCoreApplication::translate("rs4a", "选择已改变"));
         }
         else if (m_deviceStates.value(preparing) != QStringLiteral("device"))
         {
-            m_openShell->cancelPreparation(QStringLiteral("设备已离线"));
+            m_openShell->cancelPreparation(QCoreApplication::translate("rs4a", "设备已离线"));
         }
     }
     if (selectedSerial() != m_pcStorageAttemptedSerial) m_pcStorageAttemptedSerial.clear();
@@ -3726,6 +3742,6 @@ void HomePage::updateActionState()
     {
         const bool preparing = m_openShell && m_openShell->isPreparing();
         m_btStartShell->setEnabled(online && !preparing);
-        m_btStartShell->setText(preparing ? QStringLiteral("准备中…") : QStringLiteral("打开 Shell"));
+        m_btStartShell->setText(preparing ? QCoreApplication::translate("rs4a", "准备中…") : QCoreApplication::translate("rs4a", "打开 Shell"));
     }
 }

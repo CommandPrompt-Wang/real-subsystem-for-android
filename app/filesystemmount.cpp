@@ -125,19 +125,19 @@ void FilesystemMount::toggleMount()
 
 void FilesystemMount::updateButton()
 {
-    QString label = QStringLiteral("挂载");
+    QString label = QCoreApplication::translate("rs4a", "挂载");
     bool enabled = false;
 #ifdef Q_OS_WIN
     const auto* bus = SessionBus::instance();
     enabled = !m_shuttingDown && AppConfig::mountFilesystem &&
               bus->onlineAdbSerials().contains(bus->selectedSerial());
     if (m_stopping) {
-        label = QStringLiteral("正在卸载…");
+        label = QCoreApplication::translate("rs4a", "正在卸载…");
         enabled = false;
     } else if (m_ready) {
-        label = QStringLiteral("卸载卷 %1").arg(m_drive);
+        label = QCoreApplication::translate("rs4a", "卸载卷 %1").arg(m_drive);
     } else if (!m_controlDir.isEmpty()) {
-        label = QStringLiteral("取消");
+        label = QCoreApplication::translate("rs4a", "取消");
     }
 #endif
     emit buttonStateChanged(label, enabled, m_ready ? m_activeSerial : QString());
@@ -153,13 +153,13 @@ void FilesystemMount::requestStop()
         m_stopping = true;
         updateButton();
     } else {
-        LogBus::instance()->append(LogLevel::Warn, QStringLiteral("无法通知文件系统挂载进程卸载。"));
+        LogBus::instance()->append(LogLevel::Warn, QCoreApplication::translate("rs4a", "无法通知文件系统挂载进程卸载。"));
     }
 }
 
 void FilesystemMount::reportMountFailure(const QString& reason)
 {
-    LogBus::instance()->append(LogLevel::Warn, QStringLiteral("手机文件系统：%1").arg(reason));
+    LogBus::instance()->append(LogLevel::Warn, QCoreApplication::translate("rs4a", "手机文件系统：%1").arg(reason));
     // 转发的端口绑不上时（Windows 把动态端口段里的保留区间分配出来了），
     // 只写"没有监听"会让人以为是程序写错了 —— 把本机端口问题一起说明。
     const QString portHint = Utils::portExclusionHint(reason);
@@ -169,9 +169,9 @@ void FilesystemMount::reportMountFailure(const QString& reason)
     }
     QString summary = reason.section(QStringLiteral(" SMB: "), 0, 0).simplified();
     if (Utils::adbDaemonUnavailable(summary))
-        summary = QStringLiteral("本机 ADB 服务不可用，请在设置中重启 adb 服务。");
+        summary = QCoreApplication::translate("rs4a", "本机 ADB 服务不可用，请在设置中重启 adb 服务。");
     else if (const auto gone = DeviceState::adbGoneReason(summary); !gone.isEmpty())
-        summary = gone + QStringLiteral("，请检查设备连接。");
+        summary = gone + QCoreApplication::translate("rs4a", "，请检查设备连接。");
     emit mountFailed(summary);
     TaskBus::instance()->finish(QStringLiteral("phone-disk"), false, summary);
 }
@@ -189,14 +189,14 @@ void FilesystemMount::startIfNeeded()
     const QString script = payload.filePath(QStringLiteral("mount-session.ps1"));
     const QString powershell = mountPowerShell();
     if (powershell.isEmpty()) {
-        reportMountFailure(QStringLiteral("文件系统挂载组件未安装。"));
+        reportMountFailure(QCoreApplication::translate("rs4a", "文件系统挂载组件未安装。"));
         return;
     }
     const QDir configDir = QFileInfo(AppConfig::settingsFilePath()).dir();
     const QString controlName = QStringLiteral("rs4a-smb-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString controlPath = configDir.filePath(controlName);
     if (!configDir.mkdir(controlName)) {
-        reportMountFailure(QStringLiteral("无法创建文件系统挂载会话：%1").arg(controlPath));
+        reportMountFailure(QCoreApplication::translate("rs4a", "无法创建文件系统挂载会话：%1").arg(controlPath));
         return;
     }
     QString shareName = SessionBus::instance()->selectedDeviceName().simplified();
@@ -244,7 +244,7 @@ void FilesystemMount::startIfNeeded()
     qint64 pid = 0;
     if (!worker.startDetached(&pid)) {
         configDir.rmdir(controlName);
-        reportMountFailure(QStringLiteral("无法启动文件系统挂载进程：%1").arg(worker.errorString()));
+        reportMountFailure(QCoreApplication::translate("rs4a", "无法启动文件系统挂载进程：%1").arg(worker.errorString()));
         return;
     }
     m_numericAlias = !m_numericAlias;
@@ -253,9 +253,9 @@ void FilesystemMount::startIfNeeded()
     m_proxyBytes = 0;
     m_activeOptions = m_wantedOptions;
     m_workerHandle = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
-    LogBus::instance()->append(QStringLiteral("正在挂载手机文件系统…"));
-    TaskBus::instance()->start(QStringLiteral("phone-disk"), QStringLiteral("挂载手机文件系统"),
-                               QStringLiteral("把手机存储挂成电脑上的盘符…"));
+    LogBus::instance()->append(QCoreApplication::translate("rs4a", "正在挂载手机文件系统…"));
+    TaskBus::instance()->start(QStringLiteral("phone-disk"), QCoreApplication::translate("rs4a", "挂载手机文件系统"),
+                               QCoreApplication::translate("rs4a", "把手机存储挂成电脑上的盘符…"));
     m_poll.start();
 #endif
 }
@@ -290,9 +290,9 @@ void FilesystemMount::pollWorker()
         m_ready = true;
         m_drive = state.mid(6).trimmed();
         LogBus::instance()->append(LogLevel::Success,
-            QStringLiteral("手机文件系统已挂载为 %1").arg(m_drive));
+            QCoreApplication::translate("rs4a", "手机文件系统已挂载为 %1").arg(m_drive));
         TaskBus::instance()->finish(QStringLiteral("phone-disk"), true,
-                                    QStringLiteral("已挂载为 %1").arg(m_drive));
+                                    QCoreApplication::translate("rs4a", "已挂载为 %1").arg(m_drive));
         updateButton();
         emit mountSucceeded(m_drive, m_activeOptions.root);
     }
@@ -304,13 +304,13 @@ void FilesystemMount::pollWorker()
         m_workerHandle = nullptr;
     }
     const QString reason = state.startsWith(QStringLiteral("DONE "))
-        ? state.mid(5).trimmed() : QStringLiteral("手机文件系统挂载进程异常退出。");
+        ? state.mid(5).trimmed() : QCoreApplication::translate("rs4a", "手机文件系统挂载进程异常退出。");
     if (!m_ready && !m_stopping) {
-        reportMountFailure(reason.isEmpty() ? QStringLiteral("进程退出时尚未建立盘符映射。") : reason);
+        reportMountFailure(reason.isEmpty() ? QCoreApplication::translate("rs4a", "进程退出时尚未建立盘符映射。") : reason);
     } else if (!reason.isEmpty()) {
-        LogBus::instance()->append(LogLevel::Warn, QStringLiteral("手机文件系统：%1").arg(reason));
+        LogBus::instance()->append(LogLevel::Warn, QCoreApplication::translate("rs4a", "手机文件系统：%1").arg(reason));
     } else if (m_ready) {
-        LogBus::instance()->append(QStringLiteral("手机文件系统已卸载。"));
+        LogBus::instance()->append(QCoreApplication::translate("rs4a", "手机文件系统已卸载。"));
     }
     if (m_stopping) {
         m_attemptedSerial.clear();

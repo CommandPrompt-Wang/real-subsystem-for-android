@@ -1,4 +1,5 @@
 #include "logpage.h"
+#include <QCoreApplication>
 #include "bandwidth.h"
 #include "bandwidthchart.h"
 #include "sessionbus.h"
@@ -93,7 +94,8 @@ LogPage::LogPage(QWidget* parent)
 
 void LogPage::initResources()
 {
-    auto* resourceTitle = new ElaText(QStringLiteral("资源占用"), UiStyle::FontSectionTitle, m_content);
+    auto* resourceTitle = new ElaText(QCoreApplication::translate("rs4a", "资源占用"), UiStyle::FontSectionTitle, m_content);
+    resourceTitle->setWordWrap(false);
     UiStyle::ApplySemibold(resourceTitle);
     ui->layRoot->insertWidget(0, resourceTitle);
 
@@ -110,6 +112,7 @@ void LogPage::initResources()
         layout->setSpacing(UiStyle::TitleDescSpacing);
         auto* header = new QHBoxLayout;
         auto* title = new ElaText(name, UiStyle::FontItemTitle, card);
+        title->setWordWrap(false);
         UiStyle::ApplySemibold(title);
         header->addWidget(title);
         header->addStretch();
@@ -123,7 +126,7 @@ void LogPage::initResources()
         UiStyle::ApplyDetailTextColor(detail);
         layout->addWidget(detail);
         auto* chart = new BandwidthChart(card);
-        chart->setAccessibleName(name + QStringLiteral("近 60 秒吞吐量"));
+        chart->setAccessibleName(name + QCoreApplication::translate("rs4a", "近 60 秒吞吐量"));
         layout->addWidget(chart);
         row->addWidget(card, 1);
         connect(eTheme, &ElaTheme::themeModeChanged, card, [chart, detail]() {
@@ -133,13 +136,14 @@ void LogPage::initResources()
         return chart;
     };
     m_usbChart = addChart(QStringLiteral("USB"), m_usbRate, m_usbDetail);
-    m_usbDetail->setText(QStringLiteral("未连接 USB 设备"));
+    m_usbDetail->setText(QCoreApplication::translate("rs4a", "未连接 USB 设备"));
     ElaText* networkDetail = nullptr;
-    m_networkChart = addChart(QStringLiteral("网络"), m_networkRate, networkDetail);
-    networkDetail->setText(QStringLiteral("RSA 投屏、音频、控制和 SMB"));
+    m_networkChart = addChart(QCoreApplication::translate("rs4a", "网络"), m_networkRate, networkDetail);
+    networkDetail->setText(QCoreApplication::translate("rs4a", "RSA 投屏、音频、控制和 SMB"));
     ui->layRoot->insertLayout(1, row);
 
-    auto* logTitle = new ElaText(QStringLiteral("程序日志"), UiStyle::FontSectionTitle, m_content);
+    auto* logTitle = new ElaText(QCoreApplication::translate("rs4a", "程序日志"), UiStyle::FontSectionTitle, m_content);
+    logTitle->setWordWrap(false);
     UiStyle::ApplySemibold(logTitle);
     ui->layRoot->insertWidget(2, logTitle);
     const auto updateSectionColors = [resourceTitle, logTitle]() {
@@ -217,14 +221,14 @@ void LogPage::sampleBandwidth()
     m_networkRate->setText(BandwidthChart::rateText(networkRate));
 
     if (sample.usbSerial.isEmpty()) {
-        m_usbDetail->setText(sample.multipleUsbDevices ? QStringLiteral("请选择要监测的 USB 设备")
-                                                     : QStringLiteral("未连接 USB 设备"));
+        m_usbDetail->setText(sample.multipleUsbDevices ? QCoreApplication::translate("rs4a", "请选择要监测的 USB 设备")
+                                                     : QCoreApplication::translate("rs4a", "未连接 USB 设备"));
     } else if (speed.bitsPerSecond <= 0) {
-        m_usbDetail->setText(QStringLiteral("协商速率未知 · 仅显示吞吐量"));
+        m_usbDetail->setText(QCoreApplication::translate("rs4a", "协商速率未知 · 仅显示吞吐量"));
     } else if (speed.lowerBound) {
-        m_usbDetail->setText(QStringLiteral("协商速率至少 %1").arg(BandwidthChart::rateText(speed.bitsPerSecond)));
+        m_usbDetail->setText(QCoreApplication::translate("rs4a", "协商速率至少 %1").arg(BandwidthChart::rateText(speed.bitsPerSecond)));
     } else {
-        m_usbDetail->setText(QStringLiteral("协商 %1 · 约 %2%")
+        m_usbDetail->setText(QCoreApplication::translate("rs4a", "协商 %1 · 约 %2%")
                                 .arg(BandwidthChart::rateText(speed.bitsPerSecond),
                                      QString::number(100 * usbRate / speed.bitsPerSecond, 'f', 2)));
     }
@@ -278,16 +282,17 @@ void LogPage::initFileSync()
     auto* row = new QHBoxLayout;
     row->setSpacing(UiStyle::DrawerRowSpacing);
     m_syncLogs = new ElaCheckBox(ui->cardLog);
-    m_syncLogs->setText(QStringLiteral("同步写入"));
+    m_syncLogs->setText(QCoreApplication::translate("rs4a", "同步写入"));
     m_logPath = new ElaLineEdit(ui->cardLog);
-    m_logPath->setAccessibleName(QStringLiteral("日志文件路径"));
-    auto* browse = new ElaPushButton(QStringLiteral("浏览"), ui->cardLog);
+    m_logPath->setAccessibleName(QCoreApplication::translate("rs4a", "日志文件路径"));
+    auto* browse = new ElaPushButton(QCoreApplication::translate("rs4a", "浏览"), ui->cardLog);
     row->addWidget(m_syncLogs);
     row->addWidget(m_logPath, 1);
     row->addWidget(browse);
     ui->layLog->addLayout(row);
-    auto* detail = new ElaText(QStringLiteral("使用 --log <path> 可在启动时指定"),
+    auto* detail = new ElaText(QCoreApplication::translate("rs4a", "使用 --log <path> 可在启动时指定"),
                                UiStyle::FontDescription, ui->cardLog);
+    detail->setWordWrap(false);
     UiStyle::ApplyDetailTextColor(detail);
     ui->layLog->addWidget(detail);
     connect(eTheme, &ElaTheme::themeModeChanged, detail, [detail]() {
@@ -305,8 +310,8 @@ void LogPage::initFileSync()
     });
     connect(browse, &ElaPushButton::clicked, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
-            this, QStringLiteral("选择日志文件"), m_logPath->text(),
-            QStringLiteral("日志文件 (*.log *.txt);;所有文件 (*)"), nullptr,
+            this, QCoreApplication::translate("rs4a", "选择日志文件"), m_logPath->text(),
+            QCoreApplication::translate("rs4a", "日志文件 (*.log *.txt);;所有文件 (*)"), nullptr,
             QFileDialog::DontConfirmOverwrite);
         if (!path.isEmpty()) {
             m_logPath->setText(path);
@@ -336,8 +341,8 @@ void LogPage::showFileSyncError(const QString& reason)
     LogBus::instance()->stopFileSync();
     const QSignalBlocker blocker(m_syncLogs);
     m_syncLogs->setChecked(false);
-    ui->lbLogHint->setText(QStringLiteral("日志同步失败"));
-    LogBus::instance()->append(LogLevel::Error, QStringLiteral("日志同步失败（%1）").arg(reason));
+    ui->lbLogHint->setText(QCoreApplication::translate("rs4a", "日志同步失败"));
+    LogBus::instance()->append(LogLevel::Error, QCoreApplication::translate("rs4a", "日志同步失败（%1）").arg(reason));
 }
 
 void LogPage::initConnections()
@@ -423,12 +428,12 @@ void LogPage::onCleared()
 void LogPage::onCopyAllClicked()
 {
     QGuiApplication::clipboard()->setText(LogBus::instance()->toPlainText());
-    ui->lbLogHint->setText(QStringLiteral("已复制 %1 条到剪贴板。")
+    ui->lbLogHint->setText(QCoreApplication::translate("rs4a", "已复制 %1 条到剪贴板。")
                                .arg(LogBus::instance()->entries().size()));
 }
 
 void LogPage::onClearClicked()
 {
     LogBus::instance()->clear();
-    ui->lbLogHint->setText(QStringLiteral("已清空。"));
+    ui->lbLogHint->setText(QCoreApplication::translate("rs4a", "已清空。"));
 }

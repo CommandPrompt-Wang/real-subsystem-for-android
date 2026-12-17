@@ -69,7 +69,7 @@ void PcDiskSession::run()
     const QString jar = "rs4a-volume.jar";
     const QString jarHash = digest(payload + jar);
     if (jarHash.isEmpty()) {
-        m_failure = QStringLiteral("缺少 Android 模拟磁盘组件。");
+        m_failure = QCoreApplication::translate("rs4a", "缺少 Android 模拟磁盘组件。");
         return;
     }
     const QString sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper();
@@ -92,7 +92,7 @@ void PcDiskSession::run()
             proc.waitForFinished(100);
             if ((!cleanup && isInterruptionRequested()) || timer.elapsed() > (cleanup ? 1500 : 30000)) {
                 ProcessCleanup::stop(proc);
-                if (!cleanup && !isInterruptionRequested()) m_failure = QStringLiteral("ADB 操作超时。");
+                if (!cleanup && !isInterruptionRequested()) m_failure = QCoreApplication::translate("rs4a", "ADB 操作超时。");
                 return false;
             }
         }
@@ -106,8 +106,8 @@ void PcDiskSession::run()
         if (device.state() != QProcess::NotRunning) {
             const bool finished = ProcessCleanup::waitOrStop(device, 12000);
             if (isInterruptionRequested() && (!finished || device.exitStatus() != QProcess::NormalExit || device.exitCode() != 0)) {
-                m_failure = finished ? QStringLiteral("模拟磁盘清理失败：") + diagnostic(device)
-                                     : QStringLiteral("模拟磁盘清理超时，请检查手机上的残留卷。");
+                m_failure = finished ? QCoreApplication::translate("rs4a", "模拟磁盘清理失败：") + diagnostic(device)
+                                     : QCoreApplication::translate("rs4a", "模拟磁盘清理超时，请检查手机上的残留卷。");
             }
         }
         host.closeWriteChannel();
@@ -120,7 +120,7 @@ void PcDiskSession::run()
     client = AndroidAbi::payloadName(QStringLiteral("rs4a-diskclient"), adbOutput);
     const QString clientHash = client.isEmpty() ? QString() : digest(payload + client);
     if (clientHash.isEmpty()) {
-        m_failure = QStringLiteral("缺少适用于设备架构 %1 的模拟磁盘组件。").arg(adbOutput);
+        m_failure = QCoreApplication::translate("rs4a", "缺少适用于设备架构 %1 的模拟磁盘组件。").arg(adbOutput);
         return;
     }
 
@@ -145,7 +145,7 @@ void PcDiskSession::run()
         forwarded = port != 0;
         if (isInterruptionRequested()) return;
         if (!forwarded) {
-            m_failure = QStringLiteral("电脑目录服务启动失败。") + diagnostic(host);
+            m_failure = QCoreApplication::translate("rs4a", "电脑目录服务启动失败。") + diagnostic(host);
             return;
         }
     }
@@ -196,7 +196,7 @@ void PcDiskSession::run()
                 const qulonglong files = fields.size() == 4 ? fields.at(3).toULongLong(&filesOk) : 0;
                 if (fields.size() == 4 && uuidPattern.match(QString::fromLatin1(fields.at(1))).hasMatch()
                         && foldersOk && filesOk) {
-                    residueMessage = QStringLiteral("/storage/%1 被应用写入，包含 %2 个文件夹、%3 个文件或其他条目。请清理，或更换挂载点（不建议）。")
+                    residueMessage = QCoreApplication::translate("rs4a", "/storage/%1 被应用写入，包含 %2 个文件夹、%3 个文件或其他条目。请清理，或更换挂载点（不建议）。")
                                          .arg(QString::fromLatin1(fields.at(1))).arg(folders).arg(files);
                 }
                 continue;
@@ -205,7 +205,7 @@ void PcDiskSession::run()
                 const auto fields = line.split(' ');
                 static const QRegularExpression uuidPattern(QStringLiteral("^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"));
                 if (fields.size() != 3 || !uuidPattern.match(QString::fromLatin1(fields.at(2))).hasMatch()) {
-                    m_failure = QStringLiteral("Android 模拟磁盘组件返回了无效的卷标识。");
+                    m_failure = QCoreApplication::translate("rs4a", "Android 模拟磁盘组件返回了无效的卷标识。");
                     return;
                 }
                 ready = true;
@@ -230,19 +230,19 @@ void PcDiskSession::run()
             // 输出的若是无关噪音，就完全看不出会话为什么断。
             const bool deviceEnded = device.state() == QProcess::NotRunning;
             const QProcess& ended = deviceEnded ? device : host;
-            const QString note = QStringLiteral("%1已退出（%2）。")
-                                     .arg(deviceEnded ? QStringLiteral("模拟磁盘客户端")
-                                                      : QStringLiteral("电脑目录服务"),
+            const QString note = QCoreApplication::translate("rs4a", "%1已退出（%2）。")
+                                     .arg(deviceEnded ? QCoreApplication::translate("rs4a", "模拟磁盘客户端")
+                                                      : QCoreApplication::translate("rs4a", "电脑目录服务"),
                                           ended.exitStatus() == QProcess::NormalExit
-                                              ? QStringLiteral("退出码 %1").arg(ended.exitCode())
-                                              : QStringLiteral("被强制结束"));
+                                              ? QCoreApplication::translate("rs4a", "退出码 %1").arg(ended.exitCode())
+                                              : QCoreApplication::translate("rs4a", "被强制结束"));
             m_failure = !residueMessage.isEmpty() ? residueMessage
                         : lastMessage.isEmpty() ? note
-                                                : note + QStringLiteral("最后输出：") + lastMessage;
+                                                : note + QCoreApplication::translate("rs4a", "最后输出：") + lastMessage;
             return;
         }
         if (!ready && timer.elapsed() > 90000) {
-            m_failure = QStringLiteral("等待系统挂载超时，请确认手机已解锁并已授予 Root。");
+            m_failure = QCoreApplication::translate("rs4a", "等待系统挂载超时，请确认手机已解锁并已授予 Root。");
             return;
         }
     }

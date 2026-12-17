@@ -1,4 +1,5 @@
 #include "ffmpegvideodecoder.h"
+#include <QCoreApplication>
 
 #include <QDebug>
 
@@ -63,7 +64,7 @@ QString avErrorString(int err)
     char buf[AV_ERROR_MAX_STRING_SIZE] = {};
     if (av_strerror(err, buf, sizeof(buf)) < 0)
     {
-        return QStringLiteral("错误码 %1").arg(err);
+        return QCoreApplication::translate("rs4a", "错误码 %1").arg(err);
     }
     return QString::fromLatin1(buf);
 }
@@ -101,7 +102,7 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     const int avCodecId = toAvCodecId(info.codecId);
     if (avCodecId == AV_CODEC_ID_NONE)
     {
-        m_lastError = QStringLiteral("不支持的视频编码：%1")
+        m_lastError = QCoreApplication::translate("rs4a", "不支持的视频编码：%1")
                           .arg(ScrcpyProtocol::codecName(info.codecId));
         return false;
     }
@@ -110,7 +111,7 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     if (!codec)
     {
         // 找到了 codec id 但本机这个 FFmpeg 构建里没编进对应解码器。
-        m_lastError = QStringLiteral("本机 FFmpeg 未提供 %1 解码器")
+        m_lastError = QCoreApplication::translate("rs4a", "本机 FFmpeg 未提供 %1 解码器")
                           .arg(ScrcpyProtocol::codecName(info.codecId));
         return false;
     }
@@ -118,7 +119,7 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     m_ctx = avcodec_alloc_context3(codec);
     if (!m_ctx)
     {
-        m_lastError = QStringLiteral("分配解码上下文失败");
+        m_lastError = QCoreApplication::translate("rs4a", "分配解码上下文失败");
         return false;
     }
 
@@ -154,7 +155,7 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     if (openRet < 0 && m_ctx->hw_device_ctx) {
         avcodec_free_context(&m_ctx);
         m_ctx = avcodec_alloc_context3(codec);
-        if (!m_ctx) { m_lastError = QStringLiteral("分配软件解码上下文失败"); return false; }
+        if (!m_ctx) { m_lastError = QCoreApplication::translate("rs4a", "分配软件解码上下文失败"); return false; }
         m_ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
         m_ctx->flags2 |= AV_CODEC_FLAG2_FAST;
         m_ctx->thread_count = 0;
@@ -165,7 +166,7 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     }
     if (openRet < 0)
     {
-        m_lastError = QStringLiteral("打开 %1 解码器失败：%2")
+        m_lastError = QCoreApplication::translate("rs4a", "打开 %1 解码器失败：%2")
                           .arg(ScrcpyProtocol::codecName(info.codecId), avErrorString(openRet));
         releaseCodec();
         return false;
@@ -176,7 +177,7 @@ bool FfmpegVideoDecoder::open(const SessionInfo& info)
     m_packet = av_packet_alloc();
     if (!m_frame || !m_download || !m_packet)
     {
-        m_lastError = QStringLiteral("分配解码缓冲失败");
+        m_lastError = QCoreApplication::translate("rs4a", "分配解码缓冲失败");
         releaseCodec();
         return false;
     }
@@ -234,7 +235,7 @@ bool FfmpegVideoDecoder::submit(qint64 pts, bool keyFrame, const QByteArray& dat
 {
     if (!m_ctx)
     {
-        m_lastError = QStringLiteral("解码器未打开");
+        m_lastError = QCoreApplication::translate("rs4a", "解码器未打开");
         return false;
     }
     if (data.isEmpty())
@@ -251,7 +252,7 @@ bool FfmpegVideoDecoder::submit(qint64 pts, bool keyFrame, const QByteArray& dat
     const int allocRet = av_new_packet(m_packet, int(data.size()));
     if (allocRet < 0)
     {
-        m_lastError = QStringLiteral("分配解码包失败：%1").arg(avErrorString(allocRet));
+        m_lastError = QCoreApplication::translate("rs4a", "分配解码包失败：%1").arg(avErrorString(allocRet));
         return false;
     }
     std::memcpy(m_packet->data, data.constData(), size_t(data.size()));
@@ -270,7 +271,7 @@ bool FfmpegVideoDecoder::submit(qint64 pts, bool keyFrame, const QByteArray& dat
     }
     if (sendRet < 0)
     {
-        m_lastError = QStringLiteral("送包给解码器失败：%1").arg(avErrorString(sendRet));
+        m_lastError = QCoreApplication::translate("rs4a", "送包给解码器失败：%1").arg(avErrorString(sendRet));
         return false;
     }
 
@@ -292,7 +293,7 @@ bool FfmpegVideoDecoder::drainFrames()
         }
         if (ret < 0)
         {
-            m_lastError = QStringLiteral("取解码帧失败：%1").arg(avErrorString(ret));
+            m_lastError = QCoreApplication::translate("rs4a", "取解码帧失败：%1").arg(avErrorString(ret));
             return false;
         }
 
@@ -321,7 +322,7 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
         const auto* hwFrames = reinterpret_cast<const AVHWFramesContext*>(m_frame->hw_frames_ctx->data);
         const int swFormat = hwFrames ? hwFrames->sw_format : AV_PIX_FMT_NONE;
         if (!isSupportedDecodedFormat(swFormat)) {
-            m_lastError = QStringLiteral("不支持的解码像素格式：%1（支持 8 位 YUV420P / NV12）").arg(swFormat);
+            m_lastError = QCoreApplication::translate("rs4a", "不支持的解码像素格式：%1（支持 8 位 YUV420P / NV12）").arg(swFormat);
             return out;
         }
         const int w = m_frame->width;
@@ -339,13 +340,13 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
             m_download->height = h;
             const int allocRet = av_frame_get_buffer(m_download, 0);
             if (allocRet < 0) {
-                m_lastError = QStringLiteral("分配硬件回读缓冲失败：%1").arg(avErrorString(allocRet));
+                m_lastError = QCoreApplication::translate("rs4a", "分配硬件回读缓冲失败：%1").arg(avErrorString(allocRet));
                 return out;
             }
         }
         const int result = av_hwframe_transfer_data(m_download, m_frame, 0);
         if (result < 0) {
-            m_lastError = QStringLiteral("硬件解码帧传输失败：%1").arg(avErrorString(result));
+            m_lastError = QCoreApplication::translate("rs4a", "硬件解码帧传输失败：%1").arg(avErrorString(result));
             return out;
         }
         m_download->pts = m_frame->pts;
@@ -354,7 +355,7 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
     const int format = source->format;
     if (!isSupportedDecodedFormat(format))
     {
-        m_lastError = QStringLiteral("不支持的解码像素格式：%1（支持 8 位 YUV420P / NV12）").arg(format);
+        m_lastError = QCoreApplication::translate("rs4a", "不支持的解码像素格式：%1（支持 8 位 YUV420P / NV12）").arg(format);
         return out;
     }
 
@@ -370,7 +371,7 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
     if (source->linesize[0] < 0 || source->linesize[1] < 0
         || (format != AV_PIX_FMT_NV12 && source->linesize[2] < 0))
     {
-        m_lastError = QStringLiteral("解码帧 stride 为负（翻转布局），暂不支持");
+        m_lastError = QCoreApplication::translate("rs4a", "解码帧 stride 为负（翻转布局），暂不支持");
         return VideoFrame{};
     }
 
@@ -449,5 +450,5 @@ VideoFrame FfmpegVideoDecoder::takeFrame()
 
 QString FfmpegVideoDecoder::backendName() const
 {
-    return m_hardwareUsed ? QStringLiteral("FFmpeg / D3D11VA 硬件解码") : QStringLiteral("FFmpeg / CPU 软件解码");
+    return m_hardwareUsed ? QCoreApplication::translate("rs4a", "FFmpeg / D3D11VA 硬件解码") : QCoreApplication::translate("rs4a", "FFmpeg / CPU 软件解码");
 }

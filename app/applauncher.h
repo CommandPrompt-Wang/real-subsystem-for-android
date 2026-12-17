@@ -1,5 +1,6 @@
 #pragma once
 #include <QProcess>
+#include <QCoreApplication>
 #include <QTimer>
 #include <QPointer>
 #include <functional>
@@ -42,7 +43,7 @@ public:
         auto* job = new Job(std::move(request), owner, std::move(done));
         job->m_companion = std::move(companion);
         if (job->m_request.serial.isEmpty() || job->m_request.display < 0 || job->m_request.intent.isEmpty()) {
-            job->finish(Outcome::Failed, QStringLiteral("启动请求缺少设备、显示器或 Intent。"));
+            job->finish(Outcome::Failed, QCoreApplication::translate("rs4a", "启动请求缺少设备、显示器或 Intent。"));
             return;
         }
         if (initial == Backend::Root) job->startRoot();
@@ -62,7 +63,7 @@ private:
         m_timer.setSingleShot(true);
         connect(&m_timer, &QTimer::timeout, this, [this] {
             finish(m_probing ? Outcome::Unavailable : Outcome::Unknown,
-                   QStringLiteral("启动操作超时，未自动重复执行。"));
+                   QCoreApplication::translate("rs4a", "启动操作超时，未自动重复执行。"));
         });
         connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
             if (error == QProcess::FailedToStart) finish(Outcome::Unavailable, m_process->errorString());
@@ -74,7 +75,7 @@ private:
             if (m_probing) {
                 m_probing = false;
                 if (status != QProcess::NormalExit || code != 0 || output != "0") {
-                    finish(Outcome::Unavailable, QStringLiteral("Root 未授权或不可用：") + output); return;
+                    finish(Outcome::Unavailable, QCoreApplication::translate("rs4a", "Root 未授权或不可用：") + output); return;
                 }
                 m_backend = selectBackend(m_request, true);
                 run("su -c " + quote(command(m_request))); return;
@@ -92,7 +93,7 @@ private:
     }
     void startRoot() {
         if (!m_request.allowRoot || m_request.shortcutId.isEmpty()) {
-            finish(Outcome::PermissionDenied, QStringLiteral("快捷方式启动权限不足；APK 不可用，Root 启动未启用。")); return;
+            finish(Outcome::PermissionDenied, QCoreApplication::translate("rs4a", "快捷方式启动权限不足；APK 不可用，Root 启动未启用。")); return;
         }
         m_backend = Backend::Root; m_probing = true;
         run("su -c 'id -u'");

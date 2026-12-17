@@ -1,4 +1,5 @@
 #include "sessionbus.h"
+#include <QCoreApplication>
 
 #include "scrcpy/scrcpyconnection.h"
 #include "scrcpy/scrcpyprotocol.h"
@@ -177,8 +178,8 @@ void SessionBus::reportDeviceLost(const QString& serial, const QString& reason)
 
     // 日志也只在去重后写一条：三处同时发现同一件事时，日志页不该出现三行一样的。
     LogBus::instance()->append(LogLevel::Warn,
-                               text.isEmpty() ? QStringLiteral("设备已断开")
-                                              : QStringLiteral("设备已断开：%1").arg(text));
+                               text.isEmpty() ? QCoreApplication::translate("rs4a", "设备已断开")
+                                              : QCoreApplication::translate("rs4a", "设备已断开：%1").arg(text));
 
     emit deviceLost(serial, reason);
 }

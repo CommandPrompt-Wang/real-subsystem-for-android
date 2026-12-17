@@ -31,7 +31,9 @@ Row add(ElaDrawerArea* drawer, const QString& title, const QString& description)
     detail->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     UiStyle::ApplyDetailTextColor(detail);
 
-    textLayout->addWidget(new ElaText(title, UiStyle::FontItemTitle, text));
+    auto* titleLabel = new ElaText(title, UiStyle::FontItemTitle, text);
+    titleLabel->setWordWrap(false);
+    textLayout->addWidget(titleLabel);
     if (description.isEmpty())
     {
         // 没有说明也把那一行的高度留出来（行高与有说明的行一致），

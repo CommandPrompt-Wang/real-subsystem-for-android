@@ -108,14 +108,14 @@ void SndcpySession::start(const QString& serial)
     m_serial = serial;
     if (m_serial.isEmpty())
     {
-        fail(QStringLiteral("没有可用的设备序列号"));
+        fail(QCoreApplication::translate("rs4a", "没有可用的设备序列号"));
         return;
     }
 
     const QString apk = apkPath();
     if (!QFile::exists(apk))
     {
-        fail(QStringLiteral("找不到 sndcpy.apk：%1").arg(apk));
+        fail(QCoreApplication::translate("rs4a", "找不到 sndcpy.apk：%1").arg(apk));
         return;
     }
 
@@ -149,7 +149,7 @@ void SndcpySession::start(const QString& serial)
           QStringLiteral("start"), QStringLiteral("-n"), QString::fromLatin1(kActivity)}},
     };
 
-    logLine(QStringLiteral("声音共享（Android 10）：准备 sndcpy…"));
+    logLine(QCoreApplication::translate("rs4a", "声音共享（Android 10）：准备 sndcpy…"));
     runNextStep();
 }
 
@@ -177,12 +177,12 @@ void SndcpySession::onStepFinished(bool ok, const QString& output, const QString
     const bool required = m_stepIndex < m_steps.size() ? m_steps.at(m_stepIndex).required : true;
     if (!ok && required)
     {
-        fail(QStringLiteral("sndcpy 第 %1 步失败：%2").arg(m_stepIndex + 1).arg(errorMessage));
+        fail(QCoreApplication::translate("rs4a", "sndcpy 第 %1 步失败：%2").arg(m_stepIndex + 1).arg(errorMessage));
         return;
     }
     if (!ok)
     {
-        logWarn(QStringLiteral("sndcpy 第 %1 步失败（可忽略）：%2")
+        logWarn(QCoreApplication::translate("rs4a", "sndcpy 第 %1 步失败（可忽略）：%2")
                     .arg(m_stepIndex + 1)
                     .arg(errorMessage));
     }
@@ -199,7 +199,7 @@ void SndcpySession::onStepFinished(bool ok, const QString& output, const QString
     if (m_stepIndex == 1 && !output.contains(QStringLiteral("Success")))
     {
         // adb install 失败时退出码也可能是 0，只能看输出。
-        fail(QStringLiteral("安装 sndcpy.apk 失败：%1").arg(output.trimmed()));
+        fail(QCoreApplication::translate("rs4a", "安装 sndcpy.apk 失败：%1").arg(output.trimmed()));
         return;
     }
 
@@ -214,7 +214,7 @@ void SndcpySession::connectSocket()
         return;
     }
 
-    logLine(QStringLiteral("声音共享（Android 10）：连接 sndcpy，"
+    logLine(QCoreApplication::translate("rs4a", "声音共享（Android 10）：连接 sndcpy，"
                            "请在设备上允许“录制或投放”"));
 
     startConnectAttempt();
@@ -233,7 +233,7 @@ void SndcpySession::startConnectAttempt()
         connect(m_socket, &QTcpSocket::connected, this, [this]() {
             m_socketEverConnected = true;
             m_retryPending = false;
-            logLine(QStringLiteral("声音共享（Android 10）：sndcpy 已连上"));
+            logLine(QCoreApplication::translate("rs4a", "声音共享（Android 10）：sndcpy 已连上"));
         });
         connect(m_socket, &QTcpSocket::readyRead, this, [this]() {
             if (!m_socket)
@@ -247,7 +247,7 @@ void SndcpySession::startConnectAttempt()
                 if (!m_gotPcm)
                 {
                     m_gotPcm = true;
-                    logLine(QStringLiteral("声音共享（Android 10）：收到音频数据"));
+                    logLine(QCoreApplication::translate("rs4a", "声音共享（Android 10）：收到音频数据"));
                 }
                 Q_EMIT pcmArrived(pcm);
             }
@@ -272,7 +272,7 @@ void SndcpySession::onLinkLost()
     if (m_gotPcm)
     {
         // 真通过之后又断开：只记一条，不再重连（用户可能刚把授权撤了）。
-        logWarn(QStringLiteral("sndcpy 连接中断：%1")
+        logWarn(QCoreApplication::translate("rs4a", "sndcpy 连接中断：%1")
                     .arg(m_socket ? m_socket->errorString() : QString()));
         return;
     }
@@ -300,7 +300,7 @@ void SndcpySession::scheduleRetry()
     constexpr int kMaxAttempts = 60;   // 1 秒一次，最多等 1 分钟
     if (m_connectAttempts >= kMaxAttempts)
     {
-        fail(QStringLiteral("等待设备授权超时（%1 秒）").arg(kMaxAttempts));
+        fail(QCoreApplication::translate("rs4a", "等待设备授权超时（%1 秒）").arg(kMaxAttempts));
         return;
     }
 
@@ -341,7 +341,7 @@ void SndcpySession::fail(const QString& reason)
     {
         m_cmd->cancel();
     }
-    logWarn(QStringLiteral("声音共享不可用（Android 10）：%1").arg(reason));
+    logWarn(QCoreApplication::translate("rs4a", "声音共享不可用（Android 10）：%1").arg(reason));
     Q_EMIT failed(reason);
 
     // 失败也要把残留（forward / 设备端进程）收掉。

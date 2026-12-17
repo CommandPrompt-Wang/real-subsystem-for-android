@@ -69,6 +69,7 @@ void resetGlobals()
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::Light;
     AppConfig::appearanceAccent = AppConfig::AppearanceAccent::Custom;
     AppConfig::appearanceAccentCustom = QStringLiteral("#123456");
+    AppConfig::language = AppConfig::Language::Chinese;
     AppConfig::audioBackend = AppConfig::AudioBackend::Scrcpy;
 }
 
@@ -131,6 +132,7 @@ void testDefaults()
     CHECK(AppConfig::appearanceTheme == AppConfig::AppearanceTheme::System);
     CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::Default);
     CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#0067C0"));
+    CHECK(AppConfig::language == AppConfig::Language::System);
     // 声音没有总开关；链路选择默认 auto（按设备 Android 版本决定）。
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Auto);
     // 首次运行就要落盘：文件是配置项的唯一说明，用户得能看到能改。
@@ -144,6 +146,7 @@ void testDefaults()
     CHECK(text.contains(QStringLiteral("theme: system")));
     CHECK(text.contains(QStringLiteral("accent: default")));
     CHECK(text.contains(QStringLiteral("accentColor:")));
+    CHECK(text.contains(QStringLiteral("language: system")));
     CHECK(text.contains(QStringLiteral("audio:")));
     CHECK(text.contains(QStringLiteral("backend: auto")));
 }
@@ -184,6 +187,7 @@ void testRoundTrip()
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::Dark;
     AppConfig::appearanceAccent = AppConfig::AppearanceAccent::System;
     AppConfig::appearanceAccentCustom = QStringLiteral("#12AB34");
+    AppConfig::language = AppConfig::Language::English;
     AppConfig::audioBackend = AppConfig::AudioBackend::Sndcpy;
     AppConfig::audioRoutes = {3, 0, 2};
     AppConfig::syncSystemVolume = false;
@@ -235,6 +239,7 @@ void testRoundTrip()
     CHECK(AppConfig::appearanceTheme == AppConfig::AppearanceTheme::Dark);
     CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::System);
     CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#12AB34"));
+    CHECK(AppConfig::language == AppConfig::Language::English);
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
     CHECK(!AppConfig::syncSystemVolume);
     CHECK(AppConfig::rootShortcutLaunch);
@@ -346,6 +351,37 @@ void testAppearanceAccent()
     AppConfig::load();
     CHECK(AppConfig::appearanceAccent == AppConfig::AppearanceAccent::Default);
     CHECK(AppConfig::appearanceAccentCustom == QStringLiteral("#0067C0"));
+}
+
+// -----------------------------------------------------------------------------
+//  2e) 界面语言：system / zh_CN / en 都能读回，认不出的退回跟随系统
+// -----------------------------------------------------------------------------
+void testLanguage()
+{
+    qInfo("[2e] 界面语言");
+
+    resetEnvironment();
+    writeSettingsFile(QByteArray("appearance:\n  language: zh_CN\n"));
+    AppConfig::load();
+    CHECK(AppConfig::language == AppConfig::Language::Chinese);
+
+    writeSettingsFile(QByteArray("appearance:\n  language: en\n"));
+    AppConfig::load();
+    CHECK(AppConfig::language == AppConfig::Language::English);
+
+    writeSettingsFile(QByteArray("appearance:\n  language: system\n"));
+    AppConfig::load();
+    CHECK(AppConfig::language == AppConfig::Language::System);
+
+    writeSettingsFile(QByteArray("appearance:\n  language: klingon\n"));
+    AppConfig::load();
+    CHECK(AppConfig::language == AppConfig::Language::System);
+
+    // 老配置没有这个键：默认跟随系统。
+    resetEnvironment();
+    writeSettingsFile(QByteArray("appearance:\n  theme: dark\n"));
+    AppConfig::load();
+    CHECK(AppConfig::language == AppConfig::Language::System);
 }
 
 // -----------------------------------------------------------------------------
@@ -481,6 +517,7 @@ int main(int argc, char** argv)
     testRoundTrip();
     testAppearanceTheme();
     testAppearanceAccent();
+    testLanguage();
     testAudioBackend();
     testHandEditedFile();
     testMalformedValues();

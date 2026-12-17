@@ -1,4 +1,5 @@
 #include "app/applauncher.h"
+#include <QCoreApplication>
 #include "mirrorpage.h"
 #include "pinyinsearch.h"
 #include <QShortcut>
@@ -249,6 +250,8 @@ MirrorPage::MirrorPage(QWidget* parent)
 {
     m_content = new QWidget(this);
     ui->setupUi(m_content);
+    ui->lbDesktop->setWordWrap(false);
+    ui->lbAppSection->setWordWrap(false);
     addCentralWidget(m_content);
     setPageTitlePixelSize(UiStyle::FontPageTitle);
 
@@ -285,7 +288,7 @@ MirrorPage::MirrorPage(QWidget* parent)
     connect(ui->btSortApps, &ElaPushButton::clicked, this, &MirrorPage::showAppSortMenu);
 
     // 搜索只影响"显示哪些行"，不动 m_apps —— 所以不用重扫，输入即时生效。
-    ui->lineAppSearch->setPlaceholderText(QStringLiteral("搜索应用名或包名 (Ctrl+F)"));
+    ui->lineAppSearch->setPlaceholderText(QCoreApplication::translate("rs4a", "搜索应用名或包名 (Ctrl+F)"));
     auto* findApps = new QShortcut(QKeySequence::Find, this);
     findApps->setContext(Qt::WidgetWithChildrenShortcut);
     auto* refreshApps = new QShortcut(QKeySequence(QStringLiteral("Ctrl+R")), this);
@@ -354,12 +357,12 @@ MirrorPage::MirrorPage(QWidget* parent)
         return [what](bool ok, const QString&, const QString& errorMessage) {
             if (!ok)
             {
-                log(LogLevel::Error, QStringLiteral("%1 失败：%2").arg(what, errorMessage));
+                log(LogLevel::Error, QCoreApplication::translate("rs4a", "%1 失败：%2").arg(what, errorMessage));
             }
         };
     };
-    connect(m_appLaunch, &AdbCommand::finished, this, reportFailure(QStringLiteral("在主屏启动")));
-    connect(m_appForceStop, &AdbCommand::finished, this, reportFailure(QStringLiteral("强行终止")));
+    connect(m_appLaunch, &AdbCommand::finished, this, reportFailure(QCoreApplication::translate("rs4a", "在主屏启动")));
+    connect(m_appForceStop, &AdbCommand::finished, this, reportFailure(QCoreApplication::translate("rs4a", "强行终止")));
 
     // 应用图标：线程现在就建好（构造很轻），真正干活要等扫描出列表。
     //
@@ -378,7 +381,7 @@ MirrorPage::MirrorPage(QWidget* parent)
     connect(m_iconLoader, &AppIconLoader::failed, this, [this](const QString& reason) {
         // 只警告、不动主链：没有图标的应用列表照样能用。
         log(LogLevel::Warn,
-            QStringLiteral("应用图标不可用：%1（应用列表不受影响）").arg(reason));
+            QCoreApplication::translate("rs4a", "应用图标不可用：%1（应用列表不受影响）").arg(reason));
         TaskBus::instance()->finish(QStringLiteral("icons"), false, reason);
 
         // 断开导致的失败交给统一出口（8 秒去重，只会有一条提示）；
@@ -396,12 +399,12 @@ MirrorPage::MirrorPage(QWidget* parent)
             [this](int fresh, qint64 elapsedMs) {
                 if (fresh > 0)
                 {
-                    log(QStringLiteral("应用图标：本轮导出 %1 个，耗时 %2 ms")
+                    log(QCoreApplication::translate("rs4a", "应用图标：本轮导出 %1 个，耗时 %2 ms")
                             .arg(fresh)
                             .arg(elapsedMs));
                 }
                 TaskBus::instance()->finish(QStringLiteral("icons"), true,
-                                            QStringLiteral("%1 个图标，%2 ms")
+                                            QCoreApplication::translate("rs4a", "%1 个图标，%2 ms")
                                                 .arg(fresh)
                                                 .arg(elapsedMs));
             });
@@ -440,8 +443,8 @@ MirrorPage::MirrorPage(QWidget* parent)
             m_pendingAppAction = PendingAppAction::None;
             m_pendingAppActionApp = {};
             m_pendingAppActionShortcut = {};
-            log(QStringLiteral("切换设备：关闭旧设备投屏会话，应用列表改为 %1")
-                .arg(serial.isEmpty() ? QStringLiteral("(无)") : serial));
+            log(QCoreApplication::translate("rs4a", "切换设备：关闭旧设备投屏会话，应用列表改为 %1")
+                .arg(serial.isEmpty() ? QCoreApplication::translate("rs4a", "(无)") : serial));
             if (m_session) m_session->stop();
             const QList<AppDisplay> displays = m_appDisplays;
             for (const auto& display : displays) display.session->stop();
@@ -516,8 +519,8 @@ void MirrorPage::initRefreshButton()
     ui->btRefreshApps->setFont(iconFont);
     ui->btRefreshApps->setText(QString(QChar(kGlyphRefresh)));
 
-    ui->btRefreshApps->setToolTip(QStringLiteral("刷新 (Ctrl+R)"));
-    ui->btRefreshApps->setAccessibleName(QStringLiteral("刷新"));
+    ui->btRefreshApps->setToolTip(QCoreApplication::translate("rs4a", "刷新 (Ctrl+R)"));
+    ui->btRefreshApps->setAccessibleName(QCoreApplication::translate("rs4a", "刷新"));
 
     // 方形图标，和 ElaPushButton 固定的 38px 行高对齐。
     ui->btRefreshApps->setFixedWidth(38);
@@ -537,7 +540,7 @@ void MirrorPage::initAppSortButton()
 
     ui->btSortApps->setFixedWidth(38);
     ui->btSortApps->setToolTip(sortMenuTooltip());
-    ui->btSortApps->setAccessibleName(QStringLiteral("排序"));
+    ui->btSortApps->setAccessibleName(QCoreApplication::translate("rs4a", "排序"));
 }
 
 QString MirrorPage::sortMenuTooltip() const
@@ -546,18 +549,18 @@ QString MirrorPage::sortMenuTooltip() const
     switch (AppConfig::appSortKey)
     {
     case AppConfig::AppSortKey::Package:
-        key = QStringLiteral("包名");
+        key = QCoreApplication::translate("rs4a", "包名");
         break;
     case AppConfig::AppSortKey::SystemFirst:
-        key = QStringLiteral("系统应用优先");
+        key = QCoreApplication::translate("rs4a", "系统应用优先");
         break;
     case AppConfig::AppSortKey::Name:
-        key = QStringLiteral("名称");
+        key = QCoreApplication::translate("rs4a", "名称");
         break;
     }
-    return QStringLiteral("排序：%1（%2）")
-        .arg(key, AppConfig::appSortDescending ? QStringLiteral("递减")
-                                               : QStringLiteral("递增"));
+    return QCoreApplication::translate("rs4a", "排序：%1（%2）")
+        .arg(key, AppConfig::appSortDescending ? QCoreApplication::translate("rs4a", "递减")
+                                               : QCoreApplication::translate("rs4a", "递增"));
 }
 
 void MirrorPage::showAppSortMenu()
@@ -579,9 +582,9 @@ void MirrorPage::showAppSortMenu()
     };
 
     // 顺序照资源管理器：先排序依据，分隔线，再递增/递减。
-    addKey(QStringLiteral("名称"), AppConfig::AppSortKey::Name);
-    addKey(QStringLiteral("包名"), AppConfig::AppSortKey::Package);
-    addKey(QStringLiteral("系统应用优先"), AppConfig::AppSortKey::SystemFirst);
+    addKey(QCoreApplication::translate("rs4a", "名称"), AppConfig::AppSortKey::Name);
+    addKey(QCoreApplication::translate("rs4a", "包名"), AppConfig::AppSortKey::Package);
+    addKey(QCoreApplication::translate("rs4a", "系统应用优先"), AppConfig::AppSortKey::SystemFirst);
 
     menu->addSeparator();
 
@@ -595,8 +598,8 @@ void MirrorPage::showAppSortMenu()
             updateAppSortUi();
         });
     };
-    addOrder(QStringLiteral("递增"), false);
-    addOrder(QStringLiteral("递减"), true);
+    addOrder(QCoreApplication::translate("rs4a", "递增"), false);
+    addOrder(QCoreApplication::translate("rs4a", "递减"), true);
 
     menu->popup(ui->btSortApps->mapToGlobal(QPoint(0, ui->btSortApps->height())));
 }
@@ -618,22 +621,26 @@ void MirrorPage::initScreenDrawer()
     auto* header = new QWidget;
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(12, 12, 0, 12);
-    headerLayout->addWidget(new ElaText(QStringLiteral("屏幕"), 15));
+    auto* screenTitle = new ElaText(QCoreApplication::translate("rs4a", "屏幕"), 15);
+    screenTitle->setWordWrap(false);
+    headerLayout->addWidget(screenTitle);
     headerLayout->addStretch();
 
     auto* body = new QWidget;
     auto* bodyLayout = new QHBoxLayout(body);
     bodyLayout->setContentsMargins(12, 12, 12, 12);
     bodyLayout->addStretch();
-    bodyLayout->addWidget(new ElaText(QStringLiteral("保持物理屏幕熄灭"), 15));
+    auto* keepPhysOffLabel = new ElaText(QCoreApplication::translate("rs4a", "保持物理屏幕熄灭"), 15);
+    keepPhysOffLabel->setWordWrap(false);
+    bodyLayout->addWidget(keepPhysOffLabel);
     m_swKeepPhysScreenOff = new ElaToggleSwitch;
     m_swKeepPhysScreenOff->setIsToggled(SessionBus::instance()->keepPhysScreenOff());
     bodyLayout->addWidget(m_swKeepPhysScreenOff);
 
-    m_btScreenOn = new ElaPushButton(QStringLiteral("亮屏"));
+    m_btScreenOn = new ElaPushButton(QCoreApplication::translate("rs4a", "亮屏"));
     bodyLayout->addWidget(m_btScreenOn);
 
-    m_btScreenOff = new ElaPushButton(QStringLiteral("熄屏"));
+    m_btScreenOff = new ElaPushButton(QCoreApplication::translate("rs4a", "熄屏"));
     bodyLayout->addWidget(m_btScreenOff);
 
     m_drawerScreen->setDrawerHeader(header);
@@ -661,7 +668,7 @@ void MirrorPage::updateScreenControls()
     const bool usable = SessionBus::instance()->hasScreenControl();
 
     const QString noSession =
-        QStringLiteral("需要先在“连接到设备”页连上设备：屏幕控制走的是那条会话的控制通道。");
+        QCoreApplication::translate("rs4a", "需要先在“连接到设备”页连上设备：屏幕控制走的是那条会话的控制通道。");
 
     // 两个按钮永远都在，不做形态切换。
     //
@@ -670,14 +677,14 @@ void MirrorPage::updateScreenControls()
     // keepDisplayPowerOff 置上。两者叠加的效果（开关开着时"只闪一下"）见 scrcpyprotocol.h。
     m_btScreenOn->setEnabled(true);
     m_btScreenOn->setToolTip(
-        usable ? QStringLiteral("让设备醒过来（KEYCODE_WAKEUP），投屏画面恢复。\n"
+        usable ? QCoreApplication::translate("rs4a", "让设备醒过来（KEYCODE_WAKEUP），投屏画面恢复。\n"
                                 "“保持物理屏幕熄灭”关着时，物理屏也一起亮；\n"
                                 "开着时物理屏只会闪一下、保持熄灭。")
                : noSession);
 
     m_btScreenOff->setEnabled(true);
     m_btScreenOff->setToolTip(
-        usable ? QStringLiteral("让设备睡下去（KEYCODE_SLEEP），投屏画面随之变黑。\n"
+        usable ? QCoreApplication::translate("rs4a", "让设备睡下去（KEYCODE_SLEEP），投屏画面随之变黑。\n"
                                 "这是真睡，编码器会停帧 —— 想“屏黑但投屏还在”"
                                 "请用上面那个开关。")
                : noSession);
@@ -695,16 +702,16 @@ void MirrorPage::updateLaunchEnabled()
     if (busy)
     {
         ui->btLaunchDesktop->setToolTip(
-            QStringLiteral("已经在投屏了。原型阶段一次只支持一路，先关掉现有窗口。"));
+            QCoreApplication::translate("rs4a", "已经在投屏了。原型阶段一次只支持一路，先关掉现有窗口。"));
         return;
     }
 
     const bool connected = SessionBus::instance()->deviceConnected();
     const bool pending = m_launchAfterConnect;
     ui->btLaunchDesktop->setToolTip(
-        pending ? QStringLiteral("正在建立连接，连上后会自动开始投屏…")
-                : connected ? QStringLiteral("开始投屏（设备已连接）。")
-                            : QStringLiteral("连接设备并开始投屏。\n"
+        pending ? QCoreApplication::translate("rs4a", "正在建立连接，连上后会自动开始投屏…")
+                : connected ? QCoreApplication::translate("rs4a", "开始投屏（设备已连接）。")
+                            : QCoreApplication::translate("rs4a", "连接设备并开始投屏。\n"
                                              "会在“连接到设备”页建会话，连上后自动投屏；\n"
                                              "成功后下方的屏幕控件也会随之可用。"));
 }
@@ -719,7 +726,7 @@ void MirrorPage::onScreenOnClicked()
     // 这正是"物理屏保持熄灭、投屏照常"要的效果。
     if (!SessionBus::instance()->wakeDevice())
     {
-        log(LogLevel::Warn, QStringLiteral("亮屏被忽略：设备尚未连接或控制通道未就绪"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "亮屏被忽略：设备尚未连接或控制通道未就绪"));
     }
 }
 
@@ -728,7 +735,7 @@ void MirrorPage::onScreenOffClicked()
     // 注入 KEYCODE_SLEEP：设备真睡下去，投屏画面随之变黑（编码器停帧）。
     if (!SessionBus::instance()->sleepDevice())
     {
-        log(LogLevel::Warn, QStringLiteral("熄屏被忽略：设备尚未连接或控制通道未就绪"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "熄屏被忽略：设备尚未连接或控制通道未就绪"));
     }
 }
 
@@ -744,12 +751,12 @@ void MirrorPage::onDeviceConnectedChanged(bool connected)
         if (m_appWmSize->isRunning())
         {
             m_appWmSize->cancel();
-            log(LogLevel::Warn, QStringLiteral("设备连接已结束，取消分辨率查询和待启动的应用"));
+            log(LogLevel::Warn, QCoreApplication::translate("rs4a", "设备连接已结束，取消分辨率查询和待启动的应用"));
         }
         if (m_appStackList->isRunning())
         {
             m_appStackList->cancel();
-            log(LogLevel::Warn, QStringLiteral("设备连接已结束，取消主屏任务查询和待启动的应用"));
+            log(LogLevel::Warn, QCoreApplication::translate("rs4a", "设备连接已结束，取消主屏任务查询和待启动的应用"));
         }
         m_stackListPackage.clear();
         m_stackListLabel.clear();
@@ -783,7 +790,7 @@ void MirrorPage::onDeviceConnectedChanged(bool connected)
     if (connected && m_launchAfterConnect && !m_session && Scrcpy::hasVideoDecoder())
     {
         m_launchAfterConnect = false;
-        log(QStringLiteral("连接已就绪，开始投屏。"));
+        log(QCoreApplication::translate("rs4a", "连接已就绪，开始投屏。"));
         startMirrorSession();
     }
     else if (connected && m_pendingAppAction != PendingAppAction::None)
@@ -824,7 +831,7 @@ void MirrorPage::onShutdownRequested()
 {
     if (m_session)
     {
-        log(QStringLiteral("退出中：关闭投屏窗口…"));
+        log(QCoreApplication::translate("rs4a", "退出中：关闭投屏窗口…"));
         m_session->stop(); // teardown 会关窗口 / 解码器 / 连接
     }
 
@@ -833,7 +840,7 @@ void MirrorPage::onShutdownRequested()
     const QList<AppDisplay> displays = m_appDisplays;
     for (const AppDisplay& display : displays)
     {
-        log(QStringLiteral("退出中：关闭应用虚拟屏窗口…"));
+        log(QCoreApplication::translate("rs4a", "退出中：关闭应用虚拟屏窗口…"));
         display.session->stop();
     }
 }
@@ -843,20 +850,20 @@ void MirrorPage::onLaunchDesktopClicked()
     // 先问画面链路缺不缺解码器 —— 那是另一类失败，和"连没连上"分开说。
     if (!Scrcpy::hasVideoDecoder())
     {
-        const QString hint = QStringLiteral(
+        const QString hint = QCoreApplication::translate("rs4a", 
             "未找到 FFmpeg 解码库，无法解码画面。\n"
             "Windows 上建议装 MSYS2 的 mingw-w64-ucrt-x86_64-ffmpeg，"
             "再以 -DFFMPEG_ROOT=<msys2>/ucrt64 重新 configure。");
-        notifyError(this, QStringLiteral("画面解码不可用"), hint);
-        log(LogLevel::Error, QStringLiteral("启动桌面投屏失败：%1").arg(hint));
+        notifyError(this, QCoreApplication::translate("rs4a", "画面解码不可用"), hint);
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "启动桌面投屏失败：%1").arg(hint));
         return;
     }
 
     if (m_session)
     {
         // 原型阶段只支持一路。与其默默再开一个窗口，不如明说。
-        notifyError(this, QStringLiteral("已在投屏"),
-                    QStringLiteral("原型阶段一次只支持一路，请先关掉现有的投屏窗口。"));
+        notifyError(this, QCoreApplication::translate("rs4a", "已在投屏"),
+                    QCoreApplication::translate("rs4a", "原型阶段一次只支持一路，请先关掉现有的投屏窗口。"));
         return;
     }
 
@@ -869,7 +876,7 @@ void MirrorPage::onLaunchDesktopClicked()
     // 没连接 → 这一步就是"连接 + 投屏"里的连接：请 HomePage 建会话，
     // 连上后由 onDeviceConnectedChanged() 接着把投屏起起来。
     m_launchAfterConnect = true;
-    log(QStringLiteral("启动投屏：尚未连接，先请求建立会话…"));
+    log(QCoreApplication::translate("rs4a", "启动投屏：尚未连接，先请求建立会话…"));
     SessionBus::instance()->requestConnect();
     updateLaunchEnabled();
 }
@@ -899,7 +906,7 @@ bool MirrorPage::startMirrorSession()
             [](const QString& line) { log(line); });
     connect(m_session, &MirrorSession::finished, this, &MirrorPage::onSessionFinished);
 
-    log(QStringLiteral("启动桌面投屏：复用已连接会话 %1").arg(conn->serial()));
+    log(QCoreApplication::translate("rs4a", "启动桌面投屏：复用已连接会话 %1").arg(conn->serial()));
 
     // attach 失败时会同步走 fail() → finished → onSessionFinished，把 m_session 收掉；
     // 所以这里不能无条件再 delete 一次，得看它还在不在。
@@ -940,7 +947,7 @@ void MirrorPage::onSessionFinished(const QString& reason)
         // 就被这条红条替换掉了，用户根本看不到"设备已断开"。
         if (!reportDeviceLostIfAny(reason, appAdbSerial()))
         {
-            notifyError(this, QStringLiteral("投屏结束"), reason);
+            notifyError(this, QCoreApplication::translate("rs4a", "投屏结束"), reason);
         }
     }
 }
@@ -983,7 +990,7 @@ void MirrorPage::onAppSessionFinished(MirrorSession* session, const QString& rea
         if (!reportDeviceLostIfAny(reason, appAdbSerial()))
         {
             // 带上包名：同时开着好几路时，"某一窗结束了"不说清是哪个等于没说。
-            notifyError(this, QStringLiteral("应用虚拟屏结束"),
+            notifyError(this, QCoreApplication::translate("rs4a", "应用虚拟屏结束"),
                         package.isEmpty() ? reason
                                           : QStringLiteral("%1：%2").arg(package, reason));
         }
@@ -1056,7 +1063,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
     {
         if (!m_taskWatchFailureReported)
         {
-            log(LogLevel::Warn, QStringLiteral("窗口任务观察失败：%1").arg(errorMessage));
+            log(LogLevel::Warn, QCoreApplication::translate("rs4a", "窗口任务观察失败：%1").arg(errorMessage));
             m_taskWatchFailureReported = true;
         }
         return;
@@ -1083,7 +1090,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
             snapshotFailure = true;
             if (!m_taskWatchFailureReported)
             {
-                log(LogLevel::Warn, QStringLiteral("窗口任务观察输出无法解析，保留上次快照"));
+                log(LogLevel::Warn, QCoreApplication::translate("rs4a", "窗口任务观察输出无法解析，保留上次快照"));
                 m_taskWatchFailureReported = true;
             }
             continue;
@@ -1097,7 +1104,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
             snapshotFailure = true;
             if (!m_taskWatchFailureReported)
             {
-                log(LogLevel::Warn, QStringLiteral("窗口任务观察遇到跨包根任务，保留上次快照"));
+                log(LogLevel::Warn, QCoreApplication::translate("rs4a", "窗口任务观察遇到跨包根任务，保留上次快照"));
                 m_taskWatchFailureReported = true;
             }
             continue;
@@ -1122,7 +1129,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
         {
             if (AppConfig::activityEventLog)
             {
-                log(QStringLiteral("[D_ACTIVITY] 任务观察基线 display=%1 package=%2 count=%3 ids=[%4]")
+                log(QCoreApplication::translate("rs4a", "[D_ACTIVITY] 任务观察基线 display=%1 package=%2 count=%3 ids=[%4]")
                         .arg(display.displayId).arg(display.package).arg(current.size())
                         .arg(formatTaskIds(current)));
             }
@@ -1132,7 +1139,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
         {
             if (AppConfig::activityEventLog)
             {
-                log(QStringLiteral("[D_ACTIVITY] 任务观察变化 display=%1 package=%2 count=%3->%4 added=[%5] removed=[%6]")
+                log(QCoreApplication::translate("rs4a", "[D_ACTIVITY] 任务观察变化 display=%1 package=%2 count=%3->%4 added=[%5] removed=[%6]")
                         .arg(display.displayId).arg(display.package)
                         .arg(previousCount).arg(current.size())
                         .arg(formatTaskIds(changes.added), formatTaskIds(changes.removed)));
@@ -1147,7 +1154,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
         {
             if (AppConfig::activityEventLog)
             {
-                log(QStringLiteral("[D_ACTIVITY] 任务可见性变化 display=%1 package=%2 visible=[%3] hidden=[%4]")
+                log(QCoreApplication::translate("rs4a", "[D_ACTIVITY] 任务可见性变化 display=%1 package=%2 visible=[%3] hidden=[%4]")
                         .arg(display.displayId).arg(display.package)
                         .arg(formatTaskIds(changes.becameVisible), formatTaskIds(changes.becameHidden)));
             }
@@ -1157,10 +1164,10 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
         {
             if (AppConfig::activityEventLog)
             {
-                log(QStringLiteral("[D_ACTIVITY] 窗口候选 display=%1 package=%2 task=%3 %4")
+                log(QCoreApplication::translate("rs4a", "[D_ACTIVITY] 窗口候选 display=%1 package=%2 task=%3 %4")
                         .arg(display.displayId).arg(display.package).arg(candidate.taskId)
                         .arg(candidate.kind == WindowCandidate::Kind::Created
-                                 ? QStringLiteral("新建") : QStringLiteral("重新激活")));
+                                 ? QCoreApplication::translate("rs4a", "新建") : QCoreApplication::translate("rs4a", "重新激活")));
             }
             if (forkRequests.isEmpty())
             {
@@ -1210,10 +1217,10 @@ void MirrorPage::forkWindowForTask(const QString& package, const QString& label,
     if (!startAppDisplaySession(package, {}, text, text, taskId, true, sourceDisplayId))
     {
         m_forkingTasks.remove(taskId);
-        log(LogLevel::Warn, QStringLiteral("为应用 %1 创建窗口失败（任务 ID：%2）").arg(package).arg(taskId));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "为应用 %1 创建窗口失败（任务 ID：%2）").arg(package).arg(taskId));
         return;
     }
-    log(QStringLiteral("为应用 %1 创建独立投屏窗口（任务 ID：%2）").arg(package).arg(taskId));
+    log(QCoreApplication::translate("rs4a", "为应用 %1 创建独立投屏窗口（任务 ID：%2）").arg(package).arg(taskId));
 }
 
 void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
@@ -1231,10 +1238,10 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
         {
             ++m_taskWatchGeneration;
             log(AppConfig::syncWindowCreation ? LogLevel::Info : LogLevel::Warn,
-                QStringLiteral("窗口任务观察已启用；%1")
+                QCoreApplication::translate("rs4a", "窗口任务观察已启用；%1")
                     .arg(AppConfig::syncWindowCreation
-                             ? QStringLiteral("自动补窗已开启")
-                             : QStringLiteral("自动补窗已关闭，新窗口留在原窗口")));
+                             ? QCoreApplication::translate("rs4a", "自动补窗已开启")
+                             : QCoreApplication::translate("rs4a", "自动补窗已关闭，新窗口留在原窗口")));
         }
         updateTaskWatch();
 
@@ -1255,7 +1262,7 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
         if (display.pendingIntent.isEmpty())
         {
             m_intentLabel = display.label.isEmpty() ? display.package : display.label;
-            log(QStringLiteral("在虚拟屏 %1 启动 %2")
+            log(QCoreApplication::translate("rs4a", "在虚拟屏 %1 启动 %2")
                     .arg(displayId)
                     .arg(display.package));
             return;
@@ -1271,7 +1278,7 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
         // 启动回调携带请求标签，避免并行启动时混淆错误来源。
         m_intentLabel = display.label;
 
-        log(QStringLiteral("在虚拟屏 %1 上启动 Intent：%2")
+        log(QCoreApplication::translate("rs4a", "在虚拟屏 %1 上启动 Intent：%2")
                 .arg(displayId)
                 .arg(intent.join(QLatin1Char(' '))));
 
@@ -1286,7 +1293,7 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
         const QString launchLabel = display.label;
         AppLaunch::Job::start(request, session, [this, launchLabel](const AppLaunch::Result& result) {
             m_intentLabel = launchLabel;
-            log(QStringLiteral("启动后端：%1").arg(result.backend == AppLaunch::Backend::Root ? "Root" : result.backend == AppLaunch::Backend::Companion ? "APK" : "Shell"));
+            log(QCoreApplication::translate("rs4a", "启动后端：%1").arg(result.backend == AppLaunch::Backend::Root ? "Root" : result.backend == AppLaunch::Backend::Companion ? "APK" : "Shell"));
             onAppIntentFinished(result.outcome == AppLaunch::Outcome::Started, result.detail,
                                 result.outcome == AppLaunch::Outcome::Started ? QString() : result.detail);
         });
@@ -1329,7 +1336,7 @@ void MirrorPage::startNextTaskMove()
         m_movePackage = display.package;
         m_moveLabel = display.label.isEmpty() ? display.package : display.label;
         m_moveTaskId = display.moveRootTaskId;
-        log(QStringLiteral("检查 root task %1 是否仍在 display %2…")
+        log(QCoreApplication::translate("rs4a", "检查 root task %1 是否仍在 display %2…")
                 .arg(m_moveTaskId).arg(display.sourceDisplayId));
         m_appMoveVerify->start({QStringLiteral("-s"), display.session->serial(),
                                 QStringLiteral("shell"), QStringLiteral("am"),
@@ -1360,10 +1367,10 @@ void MirrorPage::onTaskMoveVerified(bool ok, const QString& output, const QStrin
         || !canMoveDisplayTask(tasks, m_moveTaskId, m_movePackage, target->sourceDisplayId > 0))
     {
         const QString detail = !ok ? errorMessage
-            : !target ? QStringLiteral("目标窗口已关闭")
-            : !valid ? QStringLiteral("无法解析来源屏幕任务")
-                     : QStringLiteral("任务已不在来源屏幕或不可见");
-        log(LogLevel::Warn, QStringLiteral("取消搬移 task %1：%2").arg(m_moveTaskId).arg(detail));
+            : !target ? QCoreApplication::translate("rs4a", "目标窗口已关闭")
+            : !valid ? QCoreApplication::translate("rs4a", "无法解析来源屏幕任务")
+                     : QCoreApplication::translate("rs4a", "任务已不在来源屏幕或不可见");
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "取消搬移 task %1：%2").arg(m_moveTaskId).arg(detail));
         if (m_forkingTasks.contains(m_moveTaskId))
         {
             m_forkIgnoredTasks.insert(m_moveTaskId);
@@ -1383,7 +1390,7 @@ void MirrorPage::onTaskMoveVerified(bool ok, const QString& output, const QStrin
 
     const int displayId = target->displayId;
     target->moveRootTaskId = 0;
-    log(QStringLiteral("正在将根任务 %1 迁移至虚拟屏 %2…").arg(m_moveTaskId).arg(displayId));
+    log(QCoreApplication::translate("rs4a", "正在将根任务 %1 迁移至虚拟屏 %2…").arg(m_moveTaskId).arg(displayId));
     m_appMoveTask->start({QStringLiteral("-s"), session->serial(),
                           QStringLiteral("shell"), QStringLiteral("am"),
                           QStringLiteral("display"), QStringLiteral("move-stack"),
@@ -1469,11 +1476,11 @@ void MirrorPage::retargetDevice(const QString& serial)
     if (serial.isEmpty())
     {
         setAppsBusy(false);
-        log(QStringLiteral("当前没有选中设备，已清空应用列表。"));
+        log(QCoreApplication::translate("rs4a", "当前没有选中设备，已清空应用列表。"));
         return;
     }
 
-    log(QStringLiteral("当前设备已切换为 %1，重新扫描应用列表…").arg(serial));
+    log(QCoreApplication::translate("rs4a", "当前设备已切换为 %1，重新扫描应用列表…").arg(serial));
     startAppScan();
 }
 
@@ -1499,7 +1506,7 @@ void MirrorPage::startAppScan()
     }
 
     m_appSerial.clear();
-    log(QStringLiteral("扫描桌面应用…"));
+    log(QCoreApplication::translate("rs4a", "扫描桌面应用…"));
     m_appDevices->start(QStringList{QStringLiteral("devices")});
 }
 
@@ -1510,7 +1517,7 @@ void MirrorPage::onAppsDevicesFinished(bool ok, const QString& output, const QSt
         if (!ok)
         {
             setAppsBusy(false);
-            const QString hint = QStringLiteral("读取设备列表失败：%1").arg(errorMessage);
+            const QString hint = QCoreApplication::translate("rs4a", "读取设备列表失败：%1").arg(errorMessage);
             log(LogLevel::Error, hint);
             // 守护进程起不来时单独记一条处置建议（弹窗只放原始错误）。
             const QString advice = Utils::adbFailureHint(errorMessage);
@@ -1520,7 +1527,7 @@ void MirrorPage::onAppsDevicesFinished(bool ok, const QString& output, const QSt
             }
             if (!reportDeviceLostIfAny(errorMessage, m_appSerial))
             {
-                notifyError(this, QStringLiteral("无法扫描应用"), hint);
+                notifyError(this, QCoreApplication::translate("rs4a", "无法扫描应用"), hint);
             }
             // 没有目标设备时卡片里要有一句说明，否则只剩一条空边看着像坏了。
             // （rebuildAppRows 只在 m_appSerial 为空时才会摆这句）
@@ -1536,9 +1543,9 @@ void MirrorPage::onAppsDevicesFinished(bool ok, const QString& output, const QSt
         {
             setAppsBusy(false);
             const QString hint =
-                QStringLiteral("没有已连接的设备。先在“连接到设备”页连上设备再扫描。");
+                QCoreApplication::translate("rs4a", "没有已连接的设备。先在“连接到设备”页连上设备再扫描。");
             log(LogLevel::Warn, hint);
-            notifyError(this, QStringLiteral("没有设备"), hint);
+            notifyError(this, QCoreApplication::translate("rs4a", "没有设备"), hint);
             // 同上：把"未选择设备"那句摆出来，别让卡片空着。
             if (m_apps.isEmpty())
             {
@@ -1551,11 +1558,11 @@ void MirrorPage::onAppsDevicesFinished(bool ok, const QString& output, const QSt
         if (serials.size() > 1)
         {
             log(LogLevel::Warn,
-                QStringLiteral("检测到 %1 台设备，本轮只扫描第一台：%2")
+                QCoreApplication::translate("rs4a", "检测到 %1 台设备，本轮只扫描第一台：%2")
                     .arg(serials.size())
                     .arg(m_appSerial));
         }
-        log(QStringLiteral("扫描桌面应用（设备 %1）…").arg(m_appSerial));
+        log(QCoreApplication::translate("rs4a", "扫描桌面应用（设备 %1）…").arg(m_appSerial));
     }
 
     // 第二步：把服务端 jar 推上去。`list_apps` 要靠它跑（应用名只有设备端
@@ -1564,8 +1571,8 @@ void MirrorPage::onAppsDevicesFinished(bool ok, const QString& output, const QSt
     // 顺带把 `dumpsys shortcut` 也发出去 —— 它与这条主链**没有依赖**（不碰 jar、
     // 不碰 scrcpy），并行跑省一轮往返。它失败只记警告，不拖累应用列表。
     // 走到这里才算"真的开始扫了"：任务中心从这里挂上条目。
-    TaskBus::instance()->start(QStringLiteral("apps"), QStringLiteral("扫描应用列表"),
-                               QStringLiteral("读取 %1 上的桌面入口…").arg(m_appSerial));
+    TaskBus::instance()->start(QStringLiteral("apps"), QCoreApplication::translate("rs4a", "扫描应用列表"),
+                               QCoreApplication::translate("rs4a", "读取 %1 上的桌面入口…").arg(m_appSerial));
     m_appShortcuts->start(QStringList{QStringLiteral("-s"),
                                       m_appSerial,
                                       QStringLiteral("shell"),
@@ -1576,9 +1583,9 @@ void MirrorPage::onAppsDevicesFinished(bool ok, const QString& output, const QSt
     if (!QFile::exists(jar))
     {
         setAppsBusy(false);
-        const QString hint = QStringLiteral("找不到 scrcpy-server jar：%1").arg(jar);
+        const QString hint = QCoreApplication::translate("rs4a", "找不到 scrcpy-server jar：%1").arg(jar);
         log(LogLevel::Error, hint);
-        notifyError(this, QStringLiteral("无法扫描应用"), hint);
+        notifyError(this, QCoreApplication::translate("rs4a", "无法扫描应用"), hint);
         return;
     }
 
@@ -1594,11 +1601,11 @@ void MirrorPage::onAppsPushFinished(bool ok, const QString& output, const QStrin
     if (!ok)
     {
         setAppsBusy(false);
-        const QString hint = QStringLiteral("推送 server 失败：%1").arg(errorMessage);
+        const QString hint = QCoreApplication::translate("rs4a", "推送 server 失败：%1").arg(errorMessage);
         log(LogLevel::Error, hint);
         if (!reportDeviceLostIfAny(errorMessage, m_appSerial))
         {
-            notifyError(this, QStringLiteral("无法扫描应用"), hint);
+            notifyError(this, QCoreApplication::translate("rs4a", "无法扫描应用"), hint);
         }
         return;
     }
@@ -1606,7 +1613,7 @@ void MirrorPage::onAppsPushFinished(bool ok, const QString& output, const QStrin
     // 第三步：跑服务端的 list_apps 模式。它在开 socket **之前**就 return
     // （Server.java:268-269 "Just print the requested data, do not mirror"），
     // 所以不需要建会话，一条 adb shell 就够。
-    log(QStringLiteral("读取应用列表（设备端解析应用名）…"));
+    log(QCoreApplication::translate("rs4a", "读取应用列表（设备端解析应用名）…"));
     m_appList->start(QStringList{QStringLiteral("-s"),
                                  m_appSerial,
                                  QStringLiteral("shell"),
@@ -1629,11 +1636,11 @@ void MirrorPage::onAppsListFinished(bool ok, const QString& output, const QStrin
     if (!ok)
     {
         setAppsBusy(false);
-        const QString hint = QStringLiteral("读取应用列表失败：%1").arg(errorMessage);
+        const QString hint = QCoreApplication::translate("rs4a", "读取应用列表失败：%1").arg(errorMessage);
         log(LogLevel::Error, hint);
         if (!reportDeviceLostIfAny(errorMessage, m_appSerial))
         {
-            notifyError(this, QStringLiteral("无法扫描应用"), hint);
+            notifyError(this, QCoreApplication::translate("rs4a", "无法扫描应用"), hint);
         }
         return;
     }
@@ -1643,10 +1650,10 @@ void MirrorPage::onAppsListFinished(bool ok, const QString& output, const QStrin
     {
         setAppsBusy(false);
         const QString hint =
-            QStringLiteral("没能从服务端输出里解析出应用。原始输出已记入日志，便于核对格式。");
+            QCoreApplication::translate("rs4a", "没能从服务端输出里解析出应用。原始输出已记入日志，便于核对格式。");
         log(LogLevel::Error, hint);
         log(LogLevel::Info, output);
-        notifyError(this, QStringLiteral("没有解析到应用"), hint);
+        notifyError(this, QCoreApplication::translate("rs4a", "没有解析到应用"), hint);
         return;
     }
 
@@ -1677,11 +1684,11 @@ void MirrorPage::onAppsActivitiesFinished(bool ok,
 
     if (!ok)
     {
-        const QString hint = QStringLiteral("读取桌面入口失败：%1").arg(errorMessage);
+        const QString hint = QCoreApplication::translate("rs4a", "读取桌面入口失败：%1").arg(errorMessage);
         log(LogLevel::Error, hint);
         if (!reportDeviceLostIfAny(errorMessage, m_appSerial))
         {
-            notifyError(this, QStringLiteral("无法扫描应用"), hint);
+            notifyError(this, QCoreApplication::translate("rs4a", "无法扫描应用"), hint);
         }
         return;
     }
@@ -1689,10 +1696,10 @@ void MirrorPage::onAppsActivitiesFinished(bool ok,
     const QHash<QString, QString> launchable = Utils::parseLaunchableActivities(output);
     if (launchable.isEmpty())
     {
-        const QString hint = QStringLiteral("没能解析出桌面入口，原始输出已记入日志。");
+        const QString hint = QCoreApplication::translate("rs4a", "没能解析出桌面入口，原始输出已记入日志。");
         log(LogLevel::Error, hint);
         log(LogLevel::Info, output);
-        notifyError(this, QStringLiteral("没有解析到桌面入口"), hint);
+        notifyError(this, QCoreApplication::translate("rs4a", "没有解析到桌面入口"), hint);
         return;
     }
 
@@ -1720,24 +1727,24 @@ void MirrorPage::onAppsActivitiesFinished(bool ok,
     // 走的是另一条线程 + 另一条 adb 命令，失败也不影响上面这张列表。
     loadAppIcons();
 
-    ui->lbAppSection->setToolTip(QStringLiteral("设备：%1\n服务端列出 %2 条，其中 %3 条有桌面入口")
+    ui->lbAppSection->setToolTip(QCoreApplication::translate("rs4a", "设备：%1\n服务端列出 %2 条，其中 %3 条有桌面入口")
                                      .arg(m_appSerial)
                                      .arg(listed)
                                      .arg(m_apps.size()));
 
     // 三个数一起报：万一数量还是不对，一眼就能看出丢在哪一步
     //（服务端没列全？还是桌面入口解析漏了？还是交集不匹配？）
-    log(QStringLiteral("桌面应用扫描完成：%1 个（服务端列出 %2 条，桌面入口 %3 条）")
+    log(QCoreApplication::translate("rs4a", "桌面应用扫描完成：%1 个（服务端列出 %2 条，桌面入口 %3 条）")
             .arg(m_apps.size())
             .arg(listed)
             .arg(launchable.size()));
     TaskBus::instance()->finish(QStringLiteral("apps"), true,
-                                QStringLiteral("%1 个桌面应用").arg(m_apps.size()));
+                                QCoreApplication::translate("rs4a", "%1 个桌面应用").arg(m_apps.size()));
 
     if (m_apps.isEmpty())
     {
-        notifyError(this, QStringLiteral("没有桌面应用"),
-                    QStringLiteral("设备上没找到任何有桌面入口的应用。"));
+        notifyError(this, QCoreApplication::translate("rs4a", "没有桌面应用"),
+                    QCoreApplication::translate("rs4a", "设备上没找到任何有桌面入口的应用。"));
     }
 }
 
@@ -1746,7 +1753,7 @@ void MirrorPage::onAppsShortcutsFinished(bool ok, const QString& output, const Q
     if (!ok)
     {
         // 只警告，不弹窗、不动主链 —— 快捷项缺失不影响应用列表可用。
-        log(LogLevel::Warn, QStringLiteral("读取应用快捷项失败（不影响应用列表）：%1")
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "读取应用快捷项失败（不影响应用列表）：%1")
                                 .arg(errorMessage));
         return;
     }
@@ -1760,7 +1767,7 @@ void MirrorPage::onAppsShortcutsFinished(bool ok, const QString& output, const Q
     }
 
     // 记录包数与条目数，便于校验快捷方式解析完整性
-    log(QStringLiteral("应用快捷方式扫描完成：%1 个应用，共 %2 项")
+    log(QCoreApplication::translate("rs4a", "应用快捷方式扫描完成：%1 个应用，共 %2 项")
             .arg(m_shortcuts.size())
             .arg(total));
 }
@@ -1776,7 +1783,7 @@ void MirrorPage::onAppIntentFinished(bool ok, const QString& output, const QStri
         reason = errorMessage.trimmed();
         if (reason.isEmpty())
         {
-            reason = QStringLiteral("adb 命令执行失败。");
+            reason = QCoreApplication::translate("rs4a", "adb 命令执行失败。");
         }
     }
     else
@@ -1789,20 +1796,20 @@ void MirrorPage::onAppIntentFinished(bool ok, const QString& output, const QStri
         return; // 成功（输出就是一句 "Starting: Intent { … }"）
     }
 
-    const QString what = m_intentLabel.isEmpty() ? QStringLiteral("这个入口") : m_intentLabel;
-    const QString hint = QStringLiteral("无法打开“%1”。\n\n%2\n\n"
+    const QString what = m_intentLabel.isEmpty() ? QCoreApplication::translate("rs4a", "这个入口") : m_intentLabel;
+    const QString hint = QCoreApplication::translate("rs4a", "无法打开“%1”。\n\n%2\n\n"
                                         "（可在设置 → 兼容性 → 输入与键盘启用 Root 快捷方式启动。部分应用把界面设成"
                                         "不对外导出，只允许它自己拉起。）")
                              .arg(what, reason);
 
-    log(LogLevel::Warn, QStringLiteral("打开“%1”失败：%2").arg(what, reason));
-    notifyError(this, QStringLiteral("打不开这个入口"), hint);
+    log(LogLevel::Warn, QCoreApplication::translate("rs4a", "打开“%1”失败：%2").arg(what, reason));
+    notifyError(this, QCoreApplication::translate("rs4a", "打不开这个入口"), hint);
 }
 
 void MirrorPage::setAppsBusy(bool busy)
 {
     ui->btRefreshApps->setEnabled(!busy);
-    ui->btRefreshApps->setToolTip(busy ? QStringLiteral("扫描中…") : QStringLiteral("刷新 (Ctrl+R)"));
+    ui->btRefreshApps->setToolTip(busy ? QCoreApplication::translate("rs4a", "扫描中…") : QCoreApplication::translate("rs4a", "刷新 (Ctrl+R)"));
 
     // 收口：所有提前返回的路径（没设备、找不到 jar、推送失败…）都会走到这里，
     // 不在这里收掉的话任务中心会一直转圈。
@@ -1814,8 +1821,8 @@ void MirrorPage::setAppsBusy(bool busy)
             if (task.id == QStringLiteral("apps") && task.state == TaskBus::State::Running)
             {
                 bus->finish(QStringLiteral("apps"), false,
-                            m_apps.isEmpty() ? QStringLiteral("没有拿到应用列表")
-                                             : QStringLiteral("%1 个桌面应用").arg(m_apps.size()));
+                            m_apps.isEmpty() ? QCoreApplication::translate("rs4a", "没有拿到应用列表")
+                                             : QCoreApplication::translate("rs4a", "%1 个桌面应用").arg(m_apps.size()));
                 break;
             }
         }
@@ -1879,8 +1886,8 @@ void MirrorPage::rebuildAppRows()
     {
         auto* count = new ElaText(
             m_appFilter.isEmpty()
-                ? QStringLiteral("共 %1 个应用").arg(m_apps.size())
-                : QStringLiteral("匹配到 %1 个应用").arg(visible.size()),
+                ? QCoreApplication::translate("rs4a", "共 %1 个应用").arg(m_apps.size())
+                : QCoreApplication::translate("rs4a", "匹配到 %1 个应用").arg(visible.size()),
             UiStyle::FontDescription);
         count->setWordWrap(false);
         count->setStyleSheet(QStringLiteral("color:%1;").arg(weakColor.name()));
@@ -1892,7 +1899,7 @@ void MirrorPage::rebuildAppRows()
         // 没有目标设备（换设备时被清空、或从来就没选过）：留一句说明，
         // 不然卡片里空空如也，看着像坏了。
         auto* hint = new ElaText(
-            QStringLiteral("未选择设备。先在“连接到设备”页选中一台设备，再点刷新。"),
+            QCoreApplication::translate("rs4a", "未选择设备。先在“连接到设备”页选中一台设备，再点刷新。"),
             UiStyle::FontDescription);
         hint->setWordWrap(false);
         hint->setStyleSheet(QStringLiteral("color:%1;").arg(weakColor.name()));
@@ -1966,12 +1973,12 @@ void MirrorPage::rebuildAppRows()
         auto* btLaunch = new ElaPushButton(row);
         btLaunch->setObjectName(QStringLiteral("AppLaunchButton"));
         btLaunch->installEventFilter(this);
-        btLaunch->setToolTip(QStringLiteral("启动 %1").arg(app.name));
-        btLaunch->setAccessibleName(QStringLiteral("启动 %1").arg(app.name));
+        btLaunch->setToolTip(QCoreApplication::translate("rs4a", "启动 %1").arg(app.name));
+        btLaunch->setAccessibleName(QCoreApplication::translate("rs4a", "启动 %1").arg(app.name));
         if (iconFamily.isEmpty())
         {
             // 一个图标字体都没装：退回文字，不显示豆腐块。
-            btLaunch->setText(QStringLiteral("启动"));
+            btLaunch->setText(QCoreApplication::translate("rs4a", "启动"));
             btLaunch->setFixedWidth(64);
         }
         else
@@ -1997,7 +2004,7 @@ void MirrorPage::rebuildAppRows()
         // “...”是**开关**，不是一次性按钮：按下弹出子菜单并保持"按住"的样子，
         // 再点一下就收回去，菜单自己丢焦点（点到别处 / Esc）也收回去。
         btMore->setCheckable(true);
-        btMore->setToolTip(QStringLiteral("更多操作"));
+        btMore->setToolTip(QCoreApplication::translate("rs4a", "更多操作"));
         btMore->setFixedWidth(38);
         if (iconFamily.isEmpty())
         {
@@ -2092,9 +2099,9 @@ void MirrorPage::loadAppIcons()
         rebuildAppRows();
     }
 
-    log(QStringLiteral("读取应用图标（设备端渲染）…"));
-    TaskBus::instance()->start(QStringLiteral("icons"), QStringLiteral("读取应用图标"),
-                               QStringLiteral("设备端渲染，逐个回传…"));
+    log(QCoreApplication::translate("rs4a", "读取应用图标（设备端渲染）…"));
+    TaskBus::instance()->start(QStringLiteral("icons"), QCoreApplication::translate("rs4a", "读取应用图标"),
+                               QCoreApplication::translate("rs4a", "设备端渲染，逐个回传…"));
     m_iconLoader->reload(serial);
 }
 
@@ -2208,7 +2215,7 @@ void MirrorPage::launchAppOnMainDisplay(const DeviceApp& app)
 {
     if (app.component.isEmpty())
     {
-        log(LogLevel::Warn, QStringLiteral("%1 没有桌面入口，无法在主屏启动").arg(app.package));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "%1 没有桌面入口，无法在主屏启动").arg(app.package));
         return;
     }
 
@@ -2219,7 +2226,7 @@ void MirrorPage::launchAppOnMainDisplay(const DeviceApp& app)
     // ⚠️ 组件名必须过 shellQuote()：里面带 `$` 的内部类 activity 很常见
     //    （Settings$WifiSettingsActivity 这种），而设备端 sh 会把 `$X` 当变量展开成空，
     //    结果**不报错、只是打到另一个界面**去。详见 Utils::shellQuote 的说明。
-    log(QStringLiteral("在主屏启动 %1（%2）").arg(app.name, app.component));
+    log(QCoreApplication::translate("rs4a", "在主屏启动 %1（%2）").arg(app.name, app.component));
     m_appLaunch->start(QStringList{QStringLiteral("-s"),
                                    appAdbSerial(),
                                    QStringLiteral("shell"),
@@ -2239,12 +2246,12 @@ void MirrorPage::launchAppOnMainDisplay(const DeviceApp& app)
     if (!Scrcpy::hasVideoDecoder())
     {
         // 应用**已经**在设备上起来了，只是看不到画面。说清楚，别让人以为启动失败。
-        const QString hint = QStringLiteral(
+        const QString hint = QCoreApplication::translate("rs4a", 
             "应用已在设备上启动，但没有 FFmpeg 解码库，无法显示画面。\n"
             "Windows 上建议装 MSYS2 的 mingw-w64-ucrt-x86_64-ffmpeg，"
             "再以 -DFFMPEG_ROOT=<msys2>/ucrt64 重新 configure。");
-        notifyError(this, QStringLiteral("无法显示画面"), hint);
-        log(LogLevel::Error, QStringLiteral("投屏不可用：%1").arg(hint));
+        notifyError(this, QCoreApplication::translate("rs4a", "无法显示画面"), hint);
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "投屏不可用：%1").arg(hint));
         return;
     }
 
@@ -2255,7 +2262,7 @@ void MirrorPage::launchAppOnMainDisplay(const DeviceApp& app)
 
     // 没连接 → 请 HomePage 建会话，连上后由 onDeviceConnectedChanged() 把窗口起起来。
     m_launchAfterConnect = true;
-    log(QStringLiteral("尚未连接，先请求建立会话；连上后会打开投屏窗口…"));
+    log(QCoreApplication::translate("rs4a", "尚未连接，先请求建立会话；连上后会打开投屏窗口…"));
     SessionBus::instance()->requestConnect();
     updateLaunchEnabled();
 }
@@ -2264,12 +2271,12 @@ void MirrorPage::launchAppInVirtualDisplay(const DeviceApp& app)
 {
     if (!Scrcpy::hasVideoDecoder())
     {
-        const QString hint = QStringLiteral(
+        const QString hint = QCoreApplication::translate("rs4a", 
             "未找到 FFmpeg 解码库，无法显示画面。\n"
             "Windows 上建议装 MSYS2 的 mingw-w64-ucrt-x86_64-ffmpeg，"
             "再以 -DFFMPEG_ROOT=<msys2>/ucrt64 重新 configure。");
-        notifyError(this, QStringLiteral("画面解码不可用"), hint);
-        log(LogLevel::Error, QStringLiteral("启动 %1 失败：%2").arg(app.name, hint));
+        notifyError(this, QCoreApplication::translate("rs4a", "画面解码不可用"), hint);
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "启动 %1 失败：%2").arg(app.name, hint));
         return;
     }
 
@@ -2279,7 +2286,7 @@ void MirrorPage::launchAppInVirtualDisplay(const DeviceApp& app)
         m_pendingAppAction = PendingAppAction::Launch;
         m_pendingAppActionApp = app;
         m_pendingAppActionShortcut = {};
-        log(QStringLiteral("尚未连接，先请求建立会话；连上后会为 %1 打开虚拟屏…").arg(app.name));
+        log(QCoreApplication::translate("rs4a", "尚未连接，先请求建立会话；连上后会为 %1 打开虚拟屏…").arg(app.name));
         SessionBus::instance()->requestConnect();
         return;
     }
@@ -2295,7 +2302,7 @@ void MirrorPage::launchAppInVirtualDisplay(const DeviceApp& app)
         m_pendingAppIntent.clear(); // “启动”不用 adb intent，走 START_APP
         m_pendingAppLabel.clear();
         m_wmSizeRequestSerial = conn->serial();
-        log(QStringLiteral("正在查询设备分辨率…"));
+        log(QCoreApplication::translate("rs4a", "正在查询设备分辨率…"));
         m_appWmSize->start(QStringList{QStringLiteral("-s"),
                                        conn->serial(),
                                        QStringLiteral("shell"),
@@ -2317,7 +2324,7 @@ void MirrorPage::findMainTaskThenLaunch(const QString& package,
     m_stackListLabel = label;
     m_stackListTitle = title;
 
-    log(QStringLiteral("正在检查 %1 是否在主屏运行…").arg(package));
+    log(QCoreApplication::translate("rs4a", "正在检查 %1 是否在主屏运行…").arg(package));
     m_appStackList->start(QStringList{QStringLiteral("-s"),
                                       appAdbSerial(),
                                       QStringLiteral("shell"),
@@ -2349,12 +2356,12 @@ void MirrorPage::onAppStackListFinished(bool ok, const QString& output, const QS
     else
     {
         log(LogLevel::Warn,
-            QStringLiteral("查找主屏任务失败（%1），按常规启动流程处理").arg(errorMessage));
+            QCoreApplication::translate("rs4a", "查找主屏任务失败（%1），按常规启动流程处理").arg(errorMessage));
     }
 
     if (rootTaskId > 0)
     {
-        log(QStringLiteral("检测到 %1 正在主屏运行（根任务 ID：%2），正在迁移至虚拟屏")
+        log(QCoreApplication::translate("rs4a", "检测到 %1 正在主屏运行（根任务 ID：%2），正在迁移至虚拟屏")
                 .arg(package)
                 .arg(rootTaskId));
     }
@@ -2386,7 +2393,7 @@ void MirrorPage::onAppMoveTaskFinished(bool ok, const QString& output, const QSt
                         || output.contains(QLatin1String("Error:"));
     if (!failed)
     {
-        log(QStringLiteral("已将应用 %1 迁移至虚拟屏").arg(package));
+        log(QCoreApplication::translate("rs4a", "已将应用 %1 迁移至虚拟屏").arg(package));
         startNextTaskMove();
         return;
     }
@@ -2398,15 +2405,15 @@ void MirrorPage::onAppMoveTaskFinished(bool ok, const QString& output, const QSt
     }
     if (reason.isEmpty())
     {
-        reason = QStringLiteral("am display move-stack 没有返回原因");
+        reason = QCoreApplication::translate("rs4a", "am display move-stack 没有返回原因");
     }
 
-    log(LogLevel::Error, QStringLiteral("搬移 %1 失败：%2").arg(package, reason));
+    log(LogLevel::Error, QCoreApplication::translate("rs4a", "搬移 %1 失败：%2").arg(package, reason));
     if (forkedMove && movedTask > 0)
     {
         m_forkIgnoredTasks.insert(movedTask);
     }
-    notifyError(this, QStringLiteral("搬移失败"),
+    notifyError(this, QCoreApplication::translate("rs4a", "搬移失败"),
                 QStringLiteral("%1：%2").arg(label.isEmpty() ? package : label, reason));
 
     // 空窗口没有意义：搬移失败就收掉，别留一块黑屏让用户猜。
@@ -2434,7 +2441,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     // 虚拟屏尺寸遵循设备主屏实际分辨率，未知时需先查询确认
     if (m_deviceSize.isEmpty() || m_deviceSizeSerial != conn->serial())
     {
-        log(LogLevel::Error, QStringLiteral("尚未获取设备分辨率，无法创建虚拟屏"));
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "尚未获取设备分辨率，无法创建虚拟屏"));
         return false;
     }
 
@@ -2447,7 +2454,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     }
     if (MirrorSession* existing = appDisplayFor(key))
     {
-        log(QStringLiteral("虚拟屏窗口已存在，已激活至前台"));
+        log(QCoreApplication::translate("rs4a", "虚拟屏窗口已存在，已激活至前台"));
         if (MirrorWindow* window = existing->mirrorWindow())
         {
             window->raise();
@@ -2509,7 +2516,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
         // 搬移：不发 START_APP，任务由 am display move-stack 搬进来。
         // 生命周期目标仍由 session 接管：应用退出时自动关闭对应窗口
         session->setVirtualBackTarget(package);
-        log(QStringLiteral("正在将 %1（根任务 ID：%2）迁移至虚拟屏（%3）…")
+        log(QCoreApplication::translate("rs4a", "正在将 %1（根任务 ID：%2）迁移至虚拟屏（%3）…")
                 .arg(package)
                 .arg(moveRootTaskId)
                 .arg(params.newDisplay));
@@ -2517,17 +2524,17 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     else if (!restoreCandidates.isEmpty())
     {
         session->setVirtualBackTarget(backTargetPackage(package, intentArgs));
-        log(QStringLiteral("正在恢复 %1 的后台任务…").arg(windowTitle));
+        log(QCoreApplication::translate("rs4a", "正在恢复 %1 的后台任务…").arg(windowTitle));
     }
     else if (intentArgs.isEmpty())
     {
         // 常规启动：由 scrcpy 协议启动应用
         session->setStartApp(package);
-        log(QStringLiteral("在虚拟屏 %1 上打开 %2…").arg(params.newDisplay, package));
+        log(QCoreApplication::translate("rs4a", "在虚拟屏 %1 上打开 %2…").arg(params.newDisplay, package));
     }
     else
     {
-        log(QStringLiteral("正在为 %1 创建虚拟屏（%2）…")
+        log(QCoreApplication::translate("rs4a", "正在为 %1 创建虚拟屏（%2）…")
                 .arg(package, params.newDisplay));
     }
 
@@ -2550,7 +2557,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                 if (display.session == session && display.moveRootTaskId > 0
                     && (display.displayId <= 0 || !display.videoReady))
                 {
-                    log(LogLevel::Warn, QStringLiteral("等待虚拟屏和编码器超时，取消搬移 task %1")
+                    log(LogLevel::Warn, QCoreApplication::translate("rs4a", "等待虚拟屏和编码器超时，取消搬移 task %1")
                                             .arg(display.moveRootTaskId));
                     session->stop();
                     return;
@@ -2568,11 +2575,11 @@ void MirrorPage::forceStopApp(const DeviceApp& app)
     const QString serial = appAdbSerial();
     if (serial.isEmpty())
     {
-        log(LogLevel::Warn, QStringLiteral("没有已知的设备，无法强行终止 %1").arg(app.package));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "没有已知的设备，无法强行终止 %1").arg(app.package));
         return;
     }
 
-    log(QStringLiteral("强行终止 %1").arg(app.package));
+    log(QCoreApplication::translate("rs4a", "强行终止 %1").arg(app.package));
     m_appForceStop->start(QStringList{QStringLiteral("-s"),
                                       serial,
                                       QStringLiteral("shell"),
@@ -2589,7 +2596,7 @@ void MirrorPage::forceStopApp(const DeviceApp& app)
     // 拿着指向列表元素的引用去跨越那次调用是自找麻烦。
     if (MirrorSession* target = appDisplayFor(app.package))
     {
-        log(QStringLiteral("应用正在虚拟屏中显示，正在关闭对应投屏窗口…"));
+        log(QCoreApplication::translate("rs4a", "应用正在虚拟屏中显示，正在关闭对应投屏窗口…"));
         target->stop(); // teardown 会经由 onAppSessionFinished 从显示列表中移除
     }
 }
@@ -2598,12 +2605,12 @@ void MirrorPage::openAppSettings(const DeviceApp& app)
 {
     if (!Scrcpy::hasVideoDecoder())
     {
-        const QString hint = QStringLiteral(
+        const QString hint = QCoreApplication::translate("rs4a", 
             "未找到 FFmpeg 解码库，无法显示画面。\n"
             "Windows 上建议装 MSYS2 的 mingw-w64-ucrt-x86_64-ffmpeg，"
             "再以 -DFFMPEG_ROOT=<msys2>/ucrt64 重新 configure。");
-        notifyError(this, QStringLiteral("画面解码不可用"), hint);
-        log(LogLevel::Error, QStringLiteral("打开 %1 的应用设置失败：%2").arg(app.name, hint));
+        notifyError(this, QCoreApplication::translate("rs4a", "画面解码不可用"), hint);
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "打开 %1 的应用设置失败：%2").arg(app.name, hint));
         return;
     }
 
@@ -2613,7 +2620,7 @@ void MirrorPage::openAppSettings(const DeviceApp& app)
         m_pendingAppAction = PendingAppAction::Settings;
         m_pendingAppActionApp = app;
         m_pendingAppActionShortcut = {};
-        log(QStringLiteral("尚未连接，先请求建立会话；连上后会打开 %1 的应用设置…").arg(app.name));
+        log(QCoreApplication::translate("rs4a", "尚未连接，先请求建立会话；连上后会打开 %1 的应用设置…").arg(app.name));
         SessionBus::instance()->requestConnect();
         return;
     }
@@ -2638,10 +2645,10 @@ void MirrorPage::openAppSettings(const DeviceApp& app)
         m_pendingAppPackage = app.package;
         m_pendingAppIntent = intent;
         m_pendingShortcutId.clear();
-        m_pendingAppLabel = QStringLiteral("应用设置");
+        m_pendingAppLabel = QCoreApplication::translate("rs4a", "应用设置");
         m_pendingAppTitle = app.name;
         m_wmSizeRequestSerial = conn->serial();
-        log(QStringLiteral("正在查询设备分辨率…"));
+        log(QCoreApplication::translate("rs4a", "正在查询设备分辨率…"));
         m_appWmSize->start(QStringList{QStringLiteral("-s"),
                                        conn->serial(),
                                        QStringLiteral("shell"),
@@ -2650,19 +2657,19 @@ void MirrorPage::openAppSettings(const DeviceApp& app)
         return;
     }
 
-    startAppDisplaySession(app.package, intent, QStringLiteral("应用设置"), app.name);
+    startAppDisplaySession(app.package, intent, QCoreApplication::translate("rs4a", "应用设置"), app.name);
 }
 
 void MirrorPage::openShortcut(const DeviceApp& app, const AppShortcut& shortcut)
 {
     if (!Scrcpy::hasVideoDecoder())
     {
-        const QString hint = QStringLiteral(
+        const QString hint = QCoreApplication::translate("rs4a", 
             "未找到 FFmpeg 解码库，无法显示画面。\n"
             "Windows 上建议装 MSYS2 的 mingw-w64-ucrt-x86_64-ffmpeg，"
             "再以 -DFFMPEG_ROOT=<msys2>/ucrt64 重新 configure。");
-        notifyError(this, QStringLiteral("画面解码不可用"), hint);
-        log(LogLevel::Error, QStringLiteral("打开 %1 失败：%2").arg(shortcut.label, hint));
+        notifyError(this, QCoreApplication::translate("rs4a", "画面解码不可用"), hint);
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "打开 %1 失败：%2").arg(shortcut.label, hint));
         return;
     }
 
@@ -2672,7 +2679,7 @@ void MirrorPage::openShortcut(const DeviceApp& app, const AppShortcut& shortcut)
         m_pendingAppAction = PendingAppAction::Shortcut;
         m_pendingAppActionApp = app;
         m_pendingAppActionShortcut = shortcut;
-        log(QStringLiteral("尚未连接，先请求建立会话；连上后会打开 %1 的“%2”…")
+        log(QCoreApplication::translate("rs4a", "尚未连接，先请求建立会话；连上后会打开 %1 的“%2”…")
                 .arg(app.name, shortcut.label));
         SessionBus::instance()->requestConnect();
         return;
@@ -2686,7 +2693,7 @@ void MirrorPage::openShortcut(const DeviceApp& app, const AppShortcut& shortcut)
         m_pendingAppLabel = shortcut.label;
         m_pendingAppTitle = app.name;
         m_wmSizeRequestSerial = conn->serial();
-        log(QStringLiteral("正在查询设备分辨率…"));
+        log(QCoreApplication::translate("rs4a", "正在查询设备分辨率…"));
         m_appWmSize->start(QStringList{QStringLiteral("-s"),
                                        conn->serial(),
                                        QStringLiteral("shell"),
@@ -2715,13 +2722,13 @@ void MirrorPage::onAppsWmSizeFinished(bool ok, const QString& output, const QStr
     ScrcpyConnection* conn = SessionBus::instance()->connection();
     if (!conn || !SessionBus::instance()->deviceConnected() || conn->serial() != serial)
     {
-        log(LogLevel::Warn, QStringLiteral("设备已切换，忽略旧设备的分辨率查询结果"));
+        log(LogLevel::Warn, QCoreApplication::translate("rs4a", "设备已切换，忽略旧设备的分辨率查询结果"));
         return;
     }
 
     if (!ok)
     {
-        log(LogLevel::Error, QStringLiteral("查询设备分辨率失败：%1").arg(errorMessage));
+        log(LogLevel::Error, QCoreApplication::translate("rs4a", "查询设备分辨率失败：%1").arg(errorMessage));
         return;
     }
 
@@ -2730,11 +2737,11 @@ void MirrorPage::onAppsWmSizeFinished(bool ok, const QString& output, const QStr
     if (m_deviceSize.isEmpty())
     {
         log(LogLevel::Error,
-            QStringLiteral("没能从 wm size 的输出里认出分辨率：%1").arg(output.trimmed()));
+            QCoreApplication::translate("rs4a", "没能从 wm size 的输出里认出分辨率：%1").arg(output.trimmed()));
         return;
     }
 
-    log(QStringLiteral("设备分辨率 %1x%2").arg(m_deviceSize.width()).arg(m_deviceSize.height()));
+    log(QCoreApplication::translate("rs4a", "设备分辨率 %1x%2").arg(m_deviceSize.width()).arg(m_deviceSize.height()));
 
     if (!package.isEmpty())
     {
@@ -2821,27 +2828,27 @@ void MirrorPage::showAppMenu(const DeviceApp& app, ElaPushButton* opener)
         }
     };
 
-    QAction* actLaunchVirtual = menu->addAction(QStringLiteral("启动"));
+    QAction* actLaunchVirtual = menu->addAction(QCoreApplication::translate("rs4a", "启动"));
     actLaunchVirtual->setToolTip(
-        QStringLiteral("在独立的虚拟屏里打开；主屏上已经开着的话，把那个任务整体搬过去，不重启"));
+        QCoreApplication::translate("rs4a", "在独立的虚拟屏里打开；主屏上已经开着的话，把那个任务整体搬过去，不重启"));
     setGlyph(actLaunchVirtual, kGlyphPlay);
     connect(actLaunchVirtual, &QAction::triggered, this,
             [this, app]() { launchAppInVirtualDisplay(app); });
 
-    QAction* actLaunchMain = menu->addAction(QStringLiteral("在主屏幕启动"));
-    actLaunchMain->setToolTip(QStringLiteral("直接在主屏幕上把应用切到前台"));
+    QAction* actLaunchMain = menu->addAction(QCoreApplication::translate("rs4a", "在主屏幕启动"));
+    actLaunchMain->setToolTip(QCoreApplication::translate("rs4a", "直接在主屏幕上把应用切到前台"));
     setGlyph(actLaunchMain, kGlyphLaunchOnMain);
     connect(actLaunchMain, &QAction::triggered, this,
             [this, app]() { launchAppOnMainDisplay(app); });
 
-    QAction* actForceStop = menu->addAction(QStringLiteral("强行终止"));
-    actForceStop->setToolTip(QStringLiteral("杀掉应用进程（am force-stop），不重新启动"));
+    QAction* actForceStop = menu->addAction(QCoreApplication::translate("rs4a", "强行终止"));
+    actForceStop->setToolTip(QCoreApplication::translate("rs4a", "杀掉应用进程（am force-stop），不重新启动"));
     setGlyph(actForceStop, kGlyphForceStop);
     connect(actForceStop, &QAction::triggered, this, [this, app]() { forceStopApp(app); });
 
-    QAction* actSettings = menu->addAction(QStringLiteral("应用设置"));
+    QAction* actSettings = menu->addAction(QCoreApplication::translate("rs4a", "应用设置"));
     actSettings->setToolTip(
-        QStringLiteral("在它自己的一块虚拟屏窗口里打开应用详情页（权限、存储、通知…）"));
+        QCoreApplication::translate("rs4a", "在它自己的一块虚拟屏窗口里打开应用详情页（权限、存储、通知…）"));
     setGlyph(actSettings, kGlyphAppSettings);
     connect(actSettings, &QAction::triggered, this, [this, app]() { openAppSettings(app); });
 
@@ -2867,7 +2874,7 @@ void MirrorPage::showAppMenu(const DeviceApp& app, ElaPushButton* opener)
     for (const AppShortcut& shortcut : shortcuts)
     {
         QAction* act = menu->addAction(shortcut.label);
-        act->setToolTip(QStringLiteral("在它自己的虚拟屏窗口里打开这个入口"));
+        act->setToolTip(QCoreApplication::translate("rs4a", "在它自己的虚拟屏窗口里打开这个入口"));
         connect(act, &QAction::triggered, this,
                 [this, app, shortcut]() { openShortcut(app, shortcut); });
     }
@@ -2893,16 +2900,16 @@ namespace {
 QString taskOperationError(const QString& error)
 {
     if (error.contains(QStringLiteral("Task is excluded from recent apps")))
-        return QStringLiteral("该任务排除了最近任务。请使用新版重新打开；应用自身排除最近任务时无法切到后台。");
+        return QCoreApplication::translate("rs4a", "该任务排除了最近任务。请使用新版重新打开；应用自身排除最近任务时无法切到后台。");
     if (error.contains(QStringLiteral("Task is not present in Android recent apps")))
-        return QStringLiteral("系统未将该任务纳入最近任务列表。");
+        return QCoreApplication::translate("rs4a", "系统未将该任务纳入最近任务列表。");
     if (error.contains(QStringLiteral("No tasks on the virtual display")))
-        return QStringLiteral("当前虚拟屏没有可以转入后台的任务。");
+        return QCoreApplication::translate("rs4a", "当前虚拟屏没有可以转入后台的任务。");
     if (error.contains(QStringLiteral("SecurityException")))
-        return QStringLiteral("当前 Shell 身份没有执行该任务操作所需的系统权限。");
+        return QCoreApplication::translate("rs4a", "当前 Shell 身份没有执行该任务操作所需的系统权限。");
     if (error.contains(QStringLiteral("ClassNotFoundException: android.window")))
-        return QStringLiteral("此功能需要 Android 11 及以上的任务事务接口。");
-    return QStringLiteral("任务操作未完成，具体原因已记录到程序日志。");
+        return QCoreApplication::translate("rs4a", "此功能需要 Android 11 及以上的任务事务接口。");
+    return QCoreApplication::translate("rs4a", "任务操作未完成，具体原因已记录到程序日志。");
 }
 using TaskOperationDone = std::function<void(bool, QJsonObject, QString)>;
 void runTaskOperation(QObject* owner, const QString& serial, const QString& operation, int display,
@@ -2941,7 +2948,7 @@ void MirrorPage::backgroundAppSession(MirrorSession* session)
         const QString key = display.key.section(QStringLiteral("\n#task:"), 0, 0);
         const QPointer<MirrorSession> guarded(session);
         session->setBackgroundTransition(true, true);
-        log(QStringLiteral("正在将 %1 切到 Android 后台…").arg(label));
+        log(QCoreApplication::translate("rs4a", "正在将 %1 切到 Android 后台…").arg(label));
         runTaskOperation(this, session->serial(), QStringLiteral("background"), id, {},
             [this, guarded, key, label](bool ok, QJsonObject result, const QString& error) {
                 if (ok) {
@@ -2950,7 +2957,7 @@ void MirrorPage::backgroundAppSession(MirrorSession* session)
                     records.append(result);
                     for (const QJsonValue& old : m_backgroundTasks.value(key)) records.append(old);
                     m_backgroundTasks.insert(key, records);
-                    log(QStringLiteral("%1 已切到 Android 后台；再次打开将恢复原任务。").arg(label));
+                    log(QCoreApplication::translate("rs4a", "%1 已切到 Android 后台；再次打开将恢复原任务。").arg(label));
                     if (guarded) guarded->finishBackground();
                     return;
                 }
@@ -2959,8 +2966,8 @@ void MirrorPage::backgroundAppSession(MirrorSession* session)
                     for (AppDisplay& display : m_appDisplays)
                         if (display.session == guarded) display.backgrounding = false;
                 }
-                log(LogLevel::Error, QStringLiteral("切到后台失败：%1").arg(error));
-                notifyError(this, QStringLiteral("切到后台失败"), taskOperationError(error));
+                log(LogLevel::Error, QCoreApplication::translate("rs4a", "切到后台失败：%1").arg(error));
+                notifyError(this, QCoreApplication::translate("rs4a", "切到后台失败"), taskOperationError(error));
             });
         return;
     }
@@ -2985,8 +2992,8 @@ void MirrorPage::restoreAppSession(MirrorSession* session, int displayId)
                     target->pendingIntent.clear();
                     target->moveRootTaskId = 0;
                     guarded->setBackgroundTransition(false);
-                    notifyError(this, QStringLiteral("恢复后台任务失败"), taskOperationError(error));
-                    log(LogLevel::Error, QStringLiteral("恢复后台任务失败：%1").arg(error));
+                    notifyError(this, QCoreApplication::translate("rs4a", "恢复后台任务失败"), taskOperationError(error));
+                    log(LogLevel::Error, QCoreApplication::translate("rs4a", "恢复后台任务失败：%1").arg(error));
                     return;
                 }
                 const bool restored = result.value(QStringLiteral("restored")).toBool();
@@ -3006,12 +3013,12 @@ void MirrorPage::restoreAppSession(MirrorSession* session, int displayId)
                     guarded->setBackgroundTransition(false);
                     ++m_taskWatchGeneration;
                     m_taskWatch.remove(displayId);
-                    log(QStringLiteral("已恢复 %1 的原任务。").arg(target->label));
+                    log(QCoreApplication::translate("rs4a", "已恢复 %1 的原任务。").arg(target->label));
                     updateTaskWatch();
                     return;
                 }
                 guarded->setBackgroundTransition(false);
-                log(QStringLiteral("原后台任务已不存在，按当前请求重新打开。"));
+                log(QCoreApplication::translate("rs4a", "原后台任务已不存在，按当前请求重新打开。"));
                 if (target->moveRootTaskId <= 0 && target->pendingIntent.isEmpty()) guarded->setStartApp(target->package);
                 onAppDisplayIdReady(guarded, displayId);
             });

@@ -1,4 +1,5 @@
 #include "logbus.h"
+#include <QCoreApplication>
 
 #include <QDir>
 #include <QFileInfo>
@@ -94,7 +95,7 @@ QString LogBus::startFileSync(const QString& path)
 {
     if (path.trimmed().isEmpty())
     {
-        return QStringLiteral("请选择日志文件。");
+        return QCoreApplication::translate("rs4a", "请选择日志文件。");
     }
     const QFileInfo info(path);
     const QString canonical = info.canonicalFilePath();
@@ -148,13 +149,13 @@ QString logLevelName(LogLevel level)
     switch (level)
     {
     case LogLevel::Info:
-        return QStringLiteral("信息");
+        return QCoreApplication::translate("rs4a", "信息");
     case LogLevel::Success:
-        return QStringLiteral("完成");
+        return QCoreApplication::translate("rs4a", "完成");
     case LogLevel::Warn:
-        return QStringLiteral("警告");
+        return QCoreApplication::translate("rs4a", "警告");
     case LogLevel::Error:
-        return QStringLiteral("错误");
+        return QCoreApplication::translate("rs4a", "错误");
     }
-    return QStringLiteral("信息");
+    return QCoreApplication::translate("rs4a", "信息");
 }

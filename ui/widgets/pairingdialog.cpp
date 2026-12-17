@@ -1,4 +1,5 @@
 #include "pairingdialog.h"
+#include <QCoreApplication>
 
 #include "notify.h"
 #include "uistyle.h"
@@ -48,8 +49,8 @@ bool askWirelessPairingCode(QWidget* parent,
     layout->setSpacing(10);
 
     const QString title = deviceName.trimmed().isEmpty()
-        ? QStringLiteral("无线配对")
-        : QStringLiteral("配对 %1").arg(deviceName.trimmed());
+        ? QCoreApplication::translate("rs4a", "无线配对")
+        : QCoreApplication::translate("rs4a", "配对 %1").arg(deviceName.trimmed());
     auto* titleText = new ElaText(title, UiStyle::FontDialogTitle, body);
     titleText->setWordWrap(false);
     layout->addWidget(titleText);
@@ -59,7 +60,7 @@ bool askWirelessPairingCode(QWidget* parent,
     layout->addWidget(endpointText);
 
     auto* codeEdit = new ElaLineEdit(body);
-    codeEdit->setPlaceholderText(QStringLiteral("六位配对码"));
+    codeEdit->setPlaceholderText(QCoreApplication::translate("rs4a", "六位配对码"));
     codeEdit->setMaxLength(6);
     codeEdit->setFixedWidth(200);
     codeEdit->setValidator(new QRegularExpressionValidator(
@@ -67,23 +68,23 @@ bool askWirelessPairingCode(QWidget* parent,
     layout->addWidget(codeEdit);
 
     auto* hint = new ElaText(
-        QStringLiteral("配对码显示在手机的“使用配对码配对设备”弹窗中"), UiStyle::FontDescription,
+        QCoreApplication::translate("rs4a", "配对码显示在手机的“使用配对码配对设备”弹窗中"), UiStyle::FontDescription,
         body);
     hint->setWordWrap(true);
     layout->addWidget(hint);
     layout->addStretch();
 
     dialog.setCentralWidget(body);
-    dialog.setLeftButtonText(QStringLiteral("取消"));
+    dialog.setLeftButtonText(QCoreApplication::translate("rs4a", "取消"));
     dialog.setMiddleButtonText(QString());
-    dialog.setRightButtonText(QStringLiteral("配对"));
+    dialog.setRightButtonText(QCoreApplication::translate("rs4a", "配对"));
 
     // ElaContentDialog 没暴露按钮指针，只能按文字找。找不到就退化为
     // exec() 之后统一校验，功能不受影响。
     ElaPushButton* confirm = nullptr;
     for (ElaPushButton* button : dialog.findChildren<ElaPushButton*>())
     {
-        if (button->text() == QStringLiteral("配对"))
+        if (button->text() == QCoreApplication::translate("rs4a", "配对"))
         {
             confirm = button;
             break;
@@ -114,7 +115,7 @@ bool askWirelessPairingCode(QWidget* parent,
     const QString value = codeEdit->text().trimmed();
     if (!isSixDigits(value))
     {
-        notifyError(parent, QStringLiteral("无线配对"), QStringLiteral("请输入 6 位配对码"));
+        notifyError(parent, QCoreApplication::translate("rs4a", "无线配对"), QCoreApplication::translate("rs4a", "请输入 6 位配对码"));
         return false;
     }
 

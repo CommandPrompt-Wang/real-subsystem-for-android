@@ -109,6 +109,16 @@ inline AppearanceAccent appearanceAccent = AppearanceAccent::Default;
 /// 自定义主题色，#RRGGBB。仅 appearanceAccent == Custom 时生效。
 inline QString appearanceAccentCustom = QStringLiteral("#0067C0");
 
+/// 界面语言偏好：跟随系统 UI 语言，或固定简体中文 / English。修改后需重启生效。
+enum class Language
+{
+    System,  ///< 跟随系统（默认）
+    Chinese, ///< 简体中文
+    English  ///< English
+};
+
+inline Language language = Language::System;
+
 /// Auto 按设备版本选择：Android 11+ 使用 scrcpy，Android 10 使用 sndcpy。
 /// Android 9 及以下不支持音频转发；Scrcpy 强制模式只能通过配置文件设置。
 enum class AudioBackend

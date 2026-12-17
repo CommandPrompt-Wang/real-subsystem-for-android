@@ -1,4 +1,5 @@
 #include "pcpathvars.h"
+#include <QCoreApplication>
 
 #include "adb/utils.h"
 
@@ -40,7 +41,7 @@ bool normalizePrefix(const QString& input, QString* key, QString* error)
 {
     if (hasControl(input))
     {
-        *error = QStringLiteral("Windows 路径包含控制字符：%1").arg(input);
+        *error = QCoreApplication::translate("rs4a", "Windows 路径包含控制字符：%1").arg(input);
         return false;
     }
 
@@ -50,7 +51,7 @@ bool normalizePrefix(const QString& input, QString* key, QString* error)
     static const QRegularExpression driveRoot(QStringLiteral("^[A-Za-z]:/"));
     if (!driveRoot.match(path).hasMatch())
     {
-        *error = QStringLiteral("Windows 路径必须是以盘符开头的绝对路径：%1").arg(input);
+        *error = QCoreApplication::translate("rs4a", "Windows 路径必须是以盘符开头的绝对路径：%1").arg(input);
         return false;
     }
 
@@ -66,7 +67,7 @@ bool normalizePrefix(const QString& input, QString* key, QString* error)
         {
             if (parts.isEmpty())
             {
-                *error = QStringLiteral("Windows 路径越过了盘符根目录：%1").arg(input);
+                *error = QCoreApplication::translate("rs4a", "Windows 路径越过了盘符根目录：%1").arg(input);
                 return false;
             }
             parts.removeLast();
@@ -121,13 +122,13 @@ Result render(const QString& volumeInput, const QList<Mapping>& mappings)
     }
     if (volume.isEmpty() || !volume.startsWith(QLatin1Char('/')) || hasControl(volume))
     {
-        result.error = QStringLiteral("卷根目录必须是以 / 开头的 Android 绝对路径：%1").arg(volumeInput);
+        result.error = QCoreApplication::translate("rs4a", "卷根目录必须是以 / 开头的 Android 绝对路径：%1").arg(volumeInput);
         return result;
     }
 
     if (mappings.isEmpty())
     {
-        result.error = QStringLiteral("至少需要一个磁盘映射。");
+        result.error = QCoreApplication::translate("rs4a", "至少需要一个磁盘映射。");
         return result;
     }
 
@@ -143,7 +144,7 @@ Result render(const QString& volumeInput, const QList<Mapping>& mappings)
         }
         if (!validNode(mapping.node))
         {
-            result.error = QStringLiteral("节点名必须是单个目录名：%1").arg(mapping.node);
+            result.error = QCoreApplication::translate("rs4a", "节点名必须是单个目录名：%1").arg(mapping.node);
             return result;
         }
 
@@ -154,7 +155,7 @@ Result render(const QString& volumeInput, const QList<Mapping>& mappings)
             {
                 if (row.second != mapping.node)
                 {
-                    result.error = QStringLiteral("同一 Windows 前缀 %1 指向了不同节点：%2 / %3")
+                    result.error = QCoreApplication::translate("rs4a", "同一 Windows 前缀 %1 指向了不同节点：%2 / %3")
                                        .arg(key, row.second, mapping.node);
                     return result;
                 }

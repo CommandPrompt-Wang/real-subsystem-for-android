@@ -1,4 +1,5 @@
 #include "mirrorsession.h"
+#include <QCoreApplication>
 #include "virtualdisplaycleanup.h"
 
 #include "mirrorwindow.h"
@@ -155,7 +156,7 @@ MirrorSession::MirrorSession(QObject* parent)
         }
         if (!m_conn->resizeVirtualDisplay(m_pendingResize.width(), m_pendingResize.height()))
         {
-            emit logMessage(QStringLiteral("同步虚拟屏尺寸失败：%1x%2")
+            emit logMessage(QCoreApplication::translate("rs4a", "同步虚拟屏尺寸失败：%1x%2")
                                 .arg(m_pendingResize.width())
                                 .arg(m_pendingResize.height()));
             if (m_window) m_window->finishResizeMask();
@@ -205,21 +206,21 @@ MirrorSession::MirrorSession(QObject* parent)
             this, [this](qint64 ms) {
                 if (AppConfig::framePerformanceLog)
                 {
-                    emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QStringLiteral("解码提交间隔：%1 ms").arg(ms));
+                    emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QCoreApplication::translate("rs4a", "解码提交间隔：%1 ms").arg(ms));
                 }
             });
     connect(m_decodeWorker, &VideoDecodeWorker::decodeSubmitMs,
             this, [this](qint64 ms) {
                 if (AppConfig::framePerformanceLog)
                 {
-                    emit logMessage(QStringLiteral("FFmpeg submit 耗时：%1 ms").arg(ms));
+                    emit logMessage(QCoreApplication::translate("rs4a", "FFmpeg submit 耗时：%1 ms").arg(ms));
                 }
             });
     connect(m_decodeWorker, &VideoDecodeWorker::decodeTakeMs,
             this, [this](qint64 ms) {
                 if (AppConfig::framePerformanceLog)
                 {
-                    emit logMessage(QStringLiteral("FFmpeg takeFrame 耗时：%1 ms").arg(ms));
+                    emit logMessage(QCoreApplication::translate("rs4a", "FFmpeg takeFrame 耗时：%1 ms").arg(ms));
                 }
             });
     connect(m_decodeWorker, &VideoDecodeWorker::frameReadyAvailable,
@@ -270,7 +271,7 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
             this, [this](qint64 ms) {
                 if (AppConfig::framePerformanceLog)
                 {
-                    emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QStringLiteral("网络收包间隔：%1 ms").arg(ms));
+                    emit logMessage((m_conn ? m_conn->profileContext() : QString()) + QCoreApplication::translate("rs4a", "网络收包间隔：%1 ms").arg(ms));
                 }
             });
     connect(m_conn, &ScrcpyConnection::finished, this, &MirrorSession::onConnectionFinished);
@@ -287,15 +288,15 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
         }
         if (m_window)
         {
-            Toast::show(m_window, Toast::Info, QStringLiteral("旋转解锁"),
-                        QStringLiteral("已自动解锁，将在下次点击时重新锁定"), 4000);
+            Toast::show(m_window, Toast::Info, QCoreApplication::translate("rs4a", "旋转解锁"),
+                        QCoreApplication::translate("rs4a", "已自动解锁，将在下次点击时重新锁定"), 4000);
         }
     });
     const auto onSetTextResult = [this](bool success, const QString& text) {
         if (!success && AppConfig::imeDebugLog)
         {
-            emit logMessage(QStringLiteral("[D_IME] 电脑输入法：写文本失败（focus=%1）")
-                                .arg(text.isEmpty() ? QStringLiteral("<空>") : text));
+            emit logMessage(QCoreApplication::translate("rs4a", "[D_IME] 电脑输入法：写文本失败（focus=%1）")
+                                .arg(text.isEmpty() ? QCoreApplication::translate("rs4a", "<空>") : text));
         }
     };
     connect(m_conn, &ScrcpyConnection::setTextResult, this, onSetTextResult);
@@ -485,13 +486,13 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
 {
     if (serial.isEmpty())
     {
-        fail(QStringLiteral("没有可投屏的设备"));
+        fail(QCoreApplication::translate("rs4a", "没有可投屏的设备"));
         return;
     }
 
     if (!hasVideoDecoder())
     {
-        fail(QStringLiteral("未找到 FFmpeg 解码库，无法解码画面"));
+        fail(QCoreApplication::translate("rs4a", "未找到 FFmpeg 解码库，无法解码画面"));
         return;
     }
 
@@ -514,7 +515,7 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
     }
     if (m_windowTitle.isEmpty())
     {
-        m_windowTitle = QStringLiteral("桌面");
+        m_windowTitle = QCoreApplication::translate("rs4a", "桌面");
     }
     if (!m_windowTitle.isEmpty())
     {
@@ -551,7 +552,7 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
             }
         }
     }
-    m_window->setStatusText(QStringLiteral("正在连接 %1 …").arg(serial));
+    m_window->setStatusText(QCoreApplication::translate("rs4a", "正在连接 %1 …").arg(serial));
     bindWindow();
     m_window->show();
 
@@ -566,14 +567,14 @@ void MirrorSession::start(const QString& serial, const ServerParams& params)
                                       .arg(initialSize.width())
                                       .arg(initialSize.height())
                                       .arg(density);
-            emit logMessage(QStringLiteral("虚拟屏初始尺寸：%1").arg(m_params.newDisplay));
+            emit logMessage(QCoreApplication::translate("rs4a", "虚拟屏初始尺寸：%1").arg(m_params.newDisplay));
         }
     }
 
     m_startAppSent = false;
     m_lifecycleTargetSent = false;
 
-    emit logMessage(QStringLiteral("开始投屏：%1").arg(serial));
+    emit logMessage(QCoreApplication::translate("rs4a", "开始投屏：%1").arg(serial));
 
     // 这条路径自己建连接（少数派：没有可复用的持久连接时才会走到）。
     m_ownsConnection = true;
@@ -589,12 +590,12 @@ bool MirrorSession::attach(ScrcpyConnection* connection)
 {
     if (!connection)
     {
-        fail(QStringLiteral("没有可复用的连接"));
+        fail(QCoreApplication::translate("rs4a", "没有可复用的连接"));
         return false;
     }
     if (!hasVideoDecoder())
     {
-        fail(QStringLiteral("未找到 FFmpeg 解码库，无法解码画面"));
+        fail(QCoreApplication::translate("rs4a", "未找到 FFmpeg 解码库，无法解码画面"));
         return false;
     }
 
@@ -617,9 +618,9 @@ bool MirrorSession::attach(ScrcpyConnection* connection)
         m_window->setWindowIcon(m_windowIcon);
     }
     m_window->setFlexDisplay(!m_params.newDisplay.isEmpty());
-    m_window->setWindowTitle(m_windowTitle.isEmpty() ? QStringLiteral("桌面") : m_windowTitle);
+    m_window->setWindowTitle(m_windowTitle.isEmpty() ? QCoreApplication::translate("rs4a", "桌面") : m_windowTitle);
     m_window->setStatusText(
-        QStringLiteral("正在接入 %1 …").arg(connection->serial()));
+        QCoreApplication::translate("rs4a", "正在接入 %1 …").arg(connection->serial()));
     bindWindow();
     m_window->show();
 
@@ -629,13 +630,13 @@ bool MirrorSession::attach(ScrcpyConnection* connection)
         AudioRouter::instance()->windowOpened(m_conn, m_audioTargetPackage);
     }
 
-    emit logMessage(QStringLiteral("开始投屏：复用已连接的会话（%1）").arg(connection->serial()));
+    emit logMessage(QCoreApplication::translate("rs4a", "开始投屏：复用已连接的会话（%1）").arg(connection->serial()));
 
     // 会话复用可能错过初始握手信息和 H.26x 配置参数：请求编码器重置并丢弃重置生效前的裸媒体包。
     m_awaitingCodecConfig = H26xConfigMerger::neededFor(connection->codecId());
     if (!connection->requestVideoReset())
     {
-        emit logMessage(QStringLiteral("请求重置视频编码失败，画面可能异常"));
+        emit logMessage(QCoreApplication::translate("rs4a", "请求重置视频编码失败，画面可能异常"));
     }
 
     onStreamInfoChanged(connection->sessionInfo());
@@ -708,7 +709,7 @@ void MirrorSession::applyLifecycleTarget()
 
     if (AppConfig::activityEventLog)
     {
-        emit logMessage(QStringLiteral(
+        emit logMessage(QCoreApplication::translate("rs4a", 
             "[D_ACTIVITY] 设置生命周期目标 display=%1 package=%2")
             .arg(m_conn->virtualDisplayId())
             .arg(m_virtualBackTargetPackage));
@@ -731,11 +732,11 @@ void MirrorSession::onVirtualDisplayEnded(int displayId, quint8 reason)
     }
 
     const QString detail = reason == 0
-        ? QStringLiteral("虚拟屏已移除")
-        : QStringLiteral("目标应用已退出虚拟屏");
+        ? QCoreApplication::translate("rs4a", "虚拟屏已移除")
+        : QCoreApplication::translate("rs4a", "目标应用已退出虚拟屏");
     if (AppConfig::activityEventLog)
     {
-        emit logMessage(QStringLiteral(
+        emit logMessage(QCoreApplication::translate("rs4a", 
             "[D_ACTIVITY] 收到生命周期结束 display=%1 reason=%2")
             .arg(displayId)
             .arg(reason));
@@ -745,13 +746,13 @@ void MirrorSession::onVirtualDisplayEnded(int displayId, quint8 reason)
         QTimer::singleShot(1500, this, [this, displayId, detail]() {
             if (!m_stopping && m_conn && m_conn->virtualDisplayId() == displayId)
             {
-                emit logMessage(QStringLiteral("%1，关闭投屏窗口").arg(detail));
+                emit logMessage(QCoreApplication::translate("rs4a", "%1，关闭投屏窗口").arg(detail));
                 stop();
             }
         });
         return;
     }
-    emit logMessage(QStringLiteral("%1，关闭投屏窗口").arg(detail));
+    emit logMessage(QCoreApplication::translate("rs4a", "%1，关闭投屏窗口").arg(detail));
     stop();
 }
 
@@ -876,7 +877,7 @@ void MirrorSession::recordFrame(const QSize& size, const QString& renderer)
         const qint64 gapMs = m_frameGapTimer.restart();
         if (AppConfig::framePerformanceLog && gapMs >= 50)
         {
-            emit logMessage(QStringLiteral("帧间隔：%1 ms（%2）").arg(gapMs).arg(renderer));
+            emit logMessage(QCoreApplication::translate("rs4a", "帧间隔：%1 ms（%2）").arg(gapMs).arg(renderer));
         }
     }
     else
@@ -886,7 +887,7 @@ void MirrorSession::recordFrame(const QSize& size, const QString& renderer)
     if (!m_firstFrameLogged)
     {
         m_firstFrameLogged = true;
-        emit logMessage(QStringLiteral("首帧已解码：%1x%2")
+        emit logMessage(QCoreApplication::translate("rs4a", "首帧已解码：%1x%2")
                             .arg(size.width())
                             .arg(size.height()));
     }
@@ -907,7 +908,7 @@ void MirrorSession::onDecoderReady(const QString& decoderName, const QSize& vide
     {
         return;
     }
-    emit logMessage(QStringLiteral("解码器已就绪：%1 / %2x%3")
+    emit logMessage(QCoreApplication::translate("rs4a", "解码器已就绪：%1 / %2x%3")
                         .arg(decoderName)
                         .arg(videoSize.width())
                         .arg(videoSize.height()));
@@ -919,7 +920,7 @@ void MirrorSession::onFrameSizeChanged(const QSize& videoSize)
     {
         return;
     }
-    emit logMessage(QStringLiteral("画面尺寸变化：%1x%2")
+    emit logMessage(QCoreApplication::translate("rs4a", "画面尺寸变化：%1x%2")
                         .arg(videoSize.width())
                         .arg(videoSize.height()));
     checkRotationApplied(videoSize);
@@ -956,8 +957,8 @@ void MirrorSession::onRotateTimeout()
     m_rotatePending = false;
     if (m_window)
     {
-        notifyError(m_window, QStringLiteral("旋转无响应"),
-                    QStringLiteral("旋转请求发出，但应用似乎未响应。应用可能不支持旋转。"));
+        notifyError(m_window, QCoreApplication::translate("rs4a", "旋转无响应"),
+                    QCoreApplication::translate("rs4a", "旋转请求发出，但应用似乎未响应。应用可能不支持旋转。"));
     }
 }
 
@@ -978,11 +979,11 @@ void MirrorSession::onConnectionFinished(const QString& reason)
 
     if (reason.isEmpty())
     {
-        emit logMessage(QStringLiteral("投屏已停止（收到 %1 帧）").arg(m_framesDecoded));
+        emit logMessage(QCoreApplication::translate("rs4a", "投屏已停止（收到 %1 帧）").arg(m_framesDecoded));
     }
     else
     {
-        emit logMessage(QStringLiteral("投屏结束：%1（收到 %2 帧）")
+        emit logMessage(QCoreApplication::translate("rs4a", "投屏结束：%1（收到 %2 帧）")
                             .arg(reason)
                             .arg(m_framesDecoded));
     }
@@ -1005,7 +1006,7 @@ void MirrorSession::onWindowClosed()
     {
         return;
     }
-    emit logMessage(QStringLiteral("窗口已关闭，结束投屏"));
+    emit logMessage(QCoreApplication::translate("rs4a", "窗口已关闭，结束投屏"));
     stop();
 }
 
@@ -1017,7 +1018,7 @@ void MirrorSession::sendBack()
     }
     if (AppConfig::activityEventLog)
     {
-        emit logMessage(QStringLiteral(
+        emit logMessage(QCoreApplication::translate("rs4a", 
             "[D_ACTIVITY] 点击返回 display=%1，正在查询任务状态")
             .arg(m_conn->virtualDisplayId()));
     }
@@ -1035,7 +1036,7 @@ void MirrorSession::sendBack()
                                   ScrcpyProtocol::kKeycodeBack, 0, 0);
             if (AppConfig::activityEventLog)
             {
-                emit logMessage(QStringLiteral(
+                emit logMessage(QCoreApplication::translate("rs4a", 
                     "[D_ACTIVITY] 返回键 UP 已发送，等待设备状态同步"));
             }
             m_conn->reportActivityState();
@@ -1143,7 +1144,7 @@ void MirrorSession::onFocusInfo(int displayId, bool focused, bool editable,
     }
     if (m_imeEditable && !wasEditable && AppConfig::imeDebugLog)
     {
-        emit logMessage(QStringLiteral("[D_IME] 电脑输入法：已浮出输入框 %1x%2 @ %3,%4（display %5）")
+        emit logMessage(QCoreApplication::translate("rs4a", "[D_IME] 电脑输入法：已浮出输入框 %1x%2 @ %3,%4（display %5）")
                             .arg(bounds.width()).arg(bounds.height())
                             .arg(bounds.x()).arg(bounds.y()).arg(displayId));
     }
@@ -1234,12 +1235,12 @@ void MirrorSession::ensureHardwareKeyboard()
     if (m_conn->openHardwareKeyboard())
     {
         m_hardwareKeyboardCreated = true;
-        emit logMessage(QStringLiteral("已注册 UHID 硬件键盘（阻止软键盘弹出）"));
+        emit logMessage(QCoreApplication::translate("rs4a", "已注册 UHID 硬件键盘（阻止软键盘弹出）"));
         sendHardwareKeyboardReport();
     }
     else
     {
-        emit logMessage(QStringLiteral("注册 UHID 硬件键盘失败，软键盘可能仍会弹出"));
+        emit logMessage(QCoreApplication::translate("rs4a", "注册 UHID 硬件键盘失败，软键盘可能仍会弹出"));
     }
 }
 
@@ -1416,8 +1417,8 @@ void MirrorSession::teardown()
 
 void MirrorSession::fail(const QString& reason)
 {
-    const QString text = reason.isEmpty() ? QStringLiteral("未知错误") : reason;
-    emit logMessage(QStringLiteral("投屏失败：%1").arg(text));
+    const QString text = reason.isEmpty() ? QCoreApplication::translate("rs4a", "未知错误") : reason;
+    emit logMessage(QCoreApplication::translate("rs4a", "投屏失败：%1").arg(text));
 
     const bool wasStopping = m_stopping;
     teardown();

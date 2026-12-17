@@ -1,4 +1,5 @@
 #include "adbservice.h"
+#include <QCoreApplication>
 
 #include <QHostAddress>
 #include <QTcpSocket>
@@ -31,7 +32,7 @@ AdbService::AdbService(QStringList requests, Reply reply, Data data, Done done, 
 {
     m_timer->setSingleShot(true);
     connect(m_timer, &QTimer::timeout, this, [this] {
-        finish(QStringLiteral("ADB server 响应超时"));
+        finish(QCoreApplication::translate("rs4a", "ADB server 响应超时"));
     });
     connect(m_socket, &QTcpSocket::connected, this, [this] {
         m_connected = true;
@@ -42,7 +43,7 @@ AdbService::AdbService(QStringList requests, Reply reply, Data data, Done done, 
         if (error != QAbstractSocket::RemoteHostClosedError) finish(m_socket->errorString());
     });
     connect(m_socket, &QTcpSocket::disconnected, this, [this] {
-        finish(QStringLiteral("ADB server 连接已关闭"));
+        finish(QCoreApplication::translate("rs4a", "ADB server 连接已关闭"));
     });
     const quint16 port = localServerPort();
     QTimer::singleShot(0, this, [this, port] {
@@ -55,7 +56,7 @@ void AdbService::sendNext()
 {
     const QByteArray command = m_requests.takeFirst().toUtf8();
     if (command.isEmpty() || command.size() > 0xffff) {
-        finish(QStringLiteral("ADB 请求长度无效"));
+        finish(QCoreApplication::translate("rs4a", "ADB 请求长度无效"));
         return;
     }
     // A forwarding mutation has both the service status and the operation status.
@@ -75,7 +76,7 @@ void AdbService::receive()
                 continue;
             }
             if (prefix != "OKAY") {
-                finish(QStringLiteral("ADB server 返回无效状态"));
+                finish(QCoreApplication::translate("rs4a", "ADB server 返回无效状态"));
                 return;
             }
             m_buffer.remove(0, 4);
@@ -92,7 +93,7 @@ void AdbService::receive()
         if (!std::all_of(prefix.cbegin(), prefix.cend(), [](char c) {
             return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
         })) {
-            finish(QStringLiteral("ADB server 返回无效长度"));
+            finish(QCoreApplication::translate("rs4a", "ADB server 返回无效长度"));
             return;
         }
         const int size = prefix.toInt(nullptr, 16);
@@ -101,7 +102,7 @@ void AdbService::receive()
         m_buffer.remove(0, size + 4);
         if (m_failed) {
             const auto reason = QString::fromUtf8(payload);
-            finish(reason.isEmpty() ? QStringLiteral("ADB server 拒绝请求") : reason);
+            finish(reason.isEmpty() ? QCoreApplication::translate("rs4a", "ADB server 拒绝请求") : reason);
         } else {
             if (m_data) m_data(std::move(payload));
             if (m_reply != Reply::DeviceSnapshots) finish();

@@ -1,4 +1,5 @@
 #include "appconfig.h"
+#include <QCoreApplication>
 
 #include <QDir>
 #include <QFile>
@@ -38,7 +39,7 @@ constexpr int kTabWidth = 4;
 
 /// 配置文件的版本号。加新键时 +1 —— 老文件没有这个键（读到 0）会被补写一次，
 /// 让新加的项出现在文件里，用户才看得到、改得到。
-constexpr int kSchemaVersion = 6;
+constexpr int kSchemaVersion = 7;
 
 /// 找 key 与 value 之间的冒号：引号外、而且是**第一个**。
 /// 键里允许出现冒号（用引号包起来即可），所以不能简单用 indexOf。
@@ -460,6 +461,49 @@ QString accentColorValue(const QHash<QString, QString>& values, const QString& k
     return pattern.match(value).hasMatch() ? value.toUpper() : fallback;
 }
 
+/// 界面语言的文本形式：system / zh_CN / en。
+QString languageText(AppConfig::Language language)
+{
+    switch (language)
+    {
+    case AppConfig::Language::Chinese:
+        return QStringLiteral("zh_CN");
+    case AppConfig::Language::English:
+        return QStringLiteral("en");
+    case AppConfig::Language::System:
+        break;
+    }
+    return QStringLiteral("system");
+}
+
+/// 认不出的语言值退回跟随系统。
+AppConfig::Language languageFromText(const QString& text, AppConfig::Language fallback)
+{
+    const QString value = text.trimmed().toLower();
+    if (value == QLatin1String("system"))
+    {
+        return AppConfig::Language::System;
+    }
+    if (value == QLatin1String("zh_cn") || value == QLatin1String("zh-cn")
+        || value == QLatin1String("chinese"))
+    {
+        return AppConfig::Language::Chinese;
+    }
+    if (value == QLatin1String("en") || value == QLatin1String("english"))
+    {
+        return AppConfig::Language::English;
+    }
+    return fallback;
+}
+
+AppConfig::Language languageValue(const QHash<QString, QString>& values,
+                                  const QString& key,
+                                  AppConfig::Language fallback)
+{
+    const auto it = values.constFind(key);
+    return it == values.constEnd() ? fallback : languageFromText(it.value(), fallback);
+}
+
 /// 音频链路的文本形式：auto / scrcpy / sndcpy。
 QString audioBackendText(AppConfig::AudioBackend backend)
 {
@@ -532,6 +576,8 @@ QString serializeSettings()
     out << QStringLiteral("  accent: ") + accentText(AppConfig::appearanceAccent);
     out << QStringLiteral("  # 自定义主题色（#RRGGBB，仅 accent = custom 时生效）");
     out << QStringLiteral("  accentColor: ") + quoteIfNeeded(AppConfig::appearanceAccentCustom);
+    out << QStringLiteral("  # 界面语言：system = 跟随系统 / zh_CN = 简体中文 / en = English");
+    out << QStringLiteral("  language: ") + languageText(AppConfig::language);
     out << QString();
     out << QStringLiteral("audio:");
     out << QStringLiteral("  # 音频链路：auto = 按 Android 版本自动（11+ 用 scrcpy，10 用 sndcpy）");
@@ -627,6 +673,7 @@ void applyDefaults()
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::System;
     AppConfig::appearanceAccent = AppConfig::AppearanceAccent::Default;
     AppConfig::appearanceAccentCustom = QStringLiteral("#0067C0");
+    AppConfig::language = AppConfig::Language::System;
     AppConfig::audioBackend = AppConfig::AudioBackend::Auto;
     AppConfig::gpuRendering = true;
     AppConfig::preserveDisplayOnEncoderLimit = true;
@@ -678,6 +725,9 @@ void applyValues(const QHash<QString, QString>& values)
     AppConfig::appearanceAccentCustom =
         accentColorValue(values, QStringLiteral("appearance/accentColor"),
                          QStringLiteral("#0067C0"));
+    AppConfig::language =
+        languageValue(values, QStringLiteral("appearance/language"),
+                      AppConfig::Language::System);
     AppConfig::audioBackend =
         audioBackendValue(values, QStringLiteral("audio/backend"),
                           AppConfig::AudioBackend::Auto);
@@ -812,7 +862,7 @@ QString AppConfig::applyDebugOverrides(const QString& names)
     for (const auto& name : names.split(QLatin1Char(','))) {
         auto* option = options.value(name.trimmed());
         if (!option) {
-            return QStringLiteral("无效的调试日志选项“%1”").arg(name);
+            return QCoreApplication::translate("rs4a", "无效的调试日志选项“%1”").arg(name);
         }
         requested.append(option);
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include "ElaTheme.h"
+#include <QCoreApplication>
 #include "ui/uistyle.h"
 #include "ui/widgets/elateachingtip.h"
 #include <QApplication>
@@ -11,30 +12,35 @@
 #include <array>
 #include <functional>
 namespace InputRoutingUi {
-const QStringList names{QStringLiteral("鼠标"), QStringLiteral("笔"), QStringLiteral("触摸")};
+inline QStringList inputNames()
+{
+    return {QCoreApplication::translate("rs4a", "鼠标"),
+            QCoreApplication::translate("rs4a", "笔"),
+            QCoreApplication::translate("rs4a", "触摸")};
+}
 
 inline QString details(int from, int to)
 {
-    if (from == to) return QStringLiteral("同类型映射。传递输入设备实际报告的能力。");
+    if (from == to) return QCoreApplication::translate("rs4a", "同类型映射。传递输入设备实际报告的能力。");
     if (from == 0 && to == 1)
-        return QStringLiteral("缺少真实笔压、倾斜和橡皮擦信息。\n主键按下使用固定压力，副键和滚轮不转为笔输入。");
+        return QCoreApplication::translate("rs4a", "缺少真实笔压、倾斜和橡皮擦信息。\n主键按下使用固定压力，副键和滚轮不转为笔输入。");
     if (from == 0 && to == 2)
-        return QStringLiteral("鼠标只有一个位置，无法提供真实多指触点。\n按下使用固定压力。悬停、副键和滚轮不作为触摸传递。");
+        return QCoreApplication::translate("rs4a", "鼠标只有一个位置，无法提供真实多指触点。\n按下使用固定压力。悬停、副键和滚轮不作为触摸传递。");
     if (from == 1 && to == 0)
-        return QStringLiteral("鼠标输出无法表达笔压、倾斜和橡皮擦语义。\n笔尖按压转换为鼠标主键。");
+        return QCoreApplication::translate("rs4a", "鼠标输出无法表达笔压、倾斜和橡皮擦语义。\n笔尖按压转换为鼠标主键。");
     if (from == 1 && to == 2)
-        return QStringLiteral("保留位置和设备报告的压力。\n触摸输出无法表达笔的倾斜和橡皮擦语义。");
+        return QCoreApplication::translate("rs4a", "保留位置和设备报告的压力。\n触摸输出无法表达笔的倾斜和橡皮擦语义。");
     if (from == 2 && to == 0)
-        return QStringLiteral("只转发最先按下的触点，其他触点不控制鼠标。\n独立触点和压力信息无法保留。");
-    return QStringLiteral("只转发最先按下的触点及其压力。\n无法补齐真实笔的倾斜、橡皮擦和笔尖身份信息。");
+        return QCoreApplication::translate("rs4a", "只转发最先按下的触点，其他触点不控制鼠标。\n独立触点和压力信息无法保留。");
+    return QCoreApplication::translate("rs4a", "只转发最先按下的触点及其压力。\n无法补齐真实笔的倾斜、橡皮擦和笔尖身份信息。");
 }
 
 class InputRoutingWidget : public QWidget
 {
 public:
     enum class Policy { SingleTarget, MultiTarget };
-    QStringList sourceNames = names, destinationNames = names;
-    QString leftTitle = QStringLiteral("本机输入"), rightTitle = QStringLiteral("端机输出");
+    QStringList sourceNames = inputNames(), destinationNames = inputNames();
+    QString leftTitle = QCoreApplication::translate("rs4a", "本机输入"), rightTitle = QCoreApplication::translate("rs4a", "端机输出");
     std::array<QString, 3> sourceInfo;
     std::function<QString(int, int)> describe;
     std::function<bool(int, int)> isWarning;

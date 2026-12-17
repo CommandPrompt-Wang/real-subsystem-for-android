@@ -147,10 +147,10 @@ void ThemeController::initialize()
             {
                 // 固定色：内容不跟着系统变。
                 LogBus::instance()->append(
-                    QStringLiteral("外观：固定为%1，内容不跟随系统")
+                    QCoreApplication::translate("rs4a", "外观：固定为%1，内容不跟随系统")
                         .arg(eTheme->getThemeMode() == ElaThemeType::Dark
-                                 ? QStringLiteral("深色")
-                                 : QStringLiteral("浅色")));
+                                 ? QCoreApplication::translate("rs4a", "深色")
+                                 : QCoreApplication::translate("rs4a", "浅色")));
             }
 
             // 内容：跟随系统时立即换；固定色时这里等于"原样再发一次"，无视觉变化。
@@ -181,9 +181,9 @@ void ThemeController::initialize()
         AppConfig::appearanceTheme = chosen;
         AppConfig::save();
         LogBus::instance()->append(
-            QStringLiteral("外观：标题栏切换为%1，已固定该颜色（退出跟随系统）")
-                .arg(chosen == AppConfig::AppearanceTheme::Dark ? QStringLiteral("深色")
-                                                                : QStringLiteral("浅色")));
+            QCoreApplication::translate("rs4a", "外观：标题栏切换为%1，已固定该颜色（退出跟随系统）")
+                .arg(chosen == AppConfig::AppearanceTheme::Dark ? QCoreApplication::translate("rs4a", "深色")
+                                                                : QCoreApplication::translate("rs4a", "浅色")));
         Q_EMIT preferenceChanged(chosen);
     });
 
@@ -243,7 +243,7 @@ void ThemeController::scheduleAccentRefresh()
         connect(m_accentRefreshTimer, &QTimer::timeout, this, [this] {
             applyAccentColors();
             setEffectiveMode(eTheme->getThemeMode());
-            LogBus::instance()->append(QStringLiteral("外观：系统强调色变化，已重新应用"));
+            LogBus::instance()->append(QCoreApplication::translate("rs4a", "外观：系统强调色变化，已重新应用"));
         });
     }
     // 一次换色会连发多条广播（还可能跟着深浅色事件），去抖成一次读取。

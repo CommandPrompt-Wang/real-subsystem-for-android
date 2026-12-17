@@ -1,4 +1,5 @@
 #include "bandwidthchart.h"
+#include <QCoreApplication>
 #include "uistyle.h"
 
 #include <QFontMetrics>
@@ -117,9 +118,9 @@ void BandwidthChart::paintEvent(QPaintEvent*)
     }
     const QRectF scale(plot.left(), plot.bottom() + UiStyle::TitleDescSpacing,
                        plot.width(), metrics.height());
-    painter.drawText(scale, Qt::AlignLeft, QStringLiteral("60 秒前"));
-    painter.drawText(scale, Qt::AlignRight, QStringLiteral("现在"));
-    painter.drawText(scale, Qt::AlignCenter, QStringLiteral("对数刻度"));
+    painter.drawText(scale, Qt::AlignLeft, QCoreApplication::translate("rs4a", "60 秒前"));
+    painter.drawText(scale, Qt::AlignRight, QCoreApplication::translate("rs4a", "现在"));
+    painter.drawText(scale, Qt::AlignCenter, QCoreApplication::translate("rs4a", "对数刻度"));
 
     QPainterPath trace;
     for (const auto& sample : m_samples) {

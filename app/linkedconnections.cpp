@@ -1,4 +1,5 @@
 #include "linkedconnections.h"
+#include <QCoreApplication>
 
 #include <QProcess>
 #include <QStandardPaths>
@@ -78,7 +79,7 @@ void LinkedConnections::requestSetEnabled(bool enabled)
     if (m_busy) return;
     const QString shell = QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
     if (shell.isEmpty()) {
-        emit finished(false, false, QStringLiteral("找不到 powershell.exe，无法请求管理员权限。"));
+        emit finished(false, false, QCoreApplication::translate("rs4a", "找不到 powershell.exe，无法请求管理员权限。"));
         return;
     }
     if (m_process == nullptr) {
@@ -94,7 +95,7 @@ void LinkedConnections::requestSetEnabled(bool enabled)
                 [this](int code, QProcess::ExitStatus status) {
                     if (!m_busy) return;
                     if (status != QProcess::NormalExit) {
-                        finish(false, false, QStringLiteral("执行脚本的进程被终止了。"));
+                        finish(false, false, QCoreApplication::translate("rs4a", "执行脚本的进程被终止了。"));
                         return;
                     }
                     if (code == kUserCancelled) {
@@ -102,12 +103,12 @@ void LinkedConnections::requestSetEnabled(bool enabled)
                         return;
                     }
                     if (code != 0) {
-                        finish(false, false, QStringLiteral("脚本以退出码 %1 结束。").arg(code));
+                        finish(false, false, QCoreApplication::translate("rs4a", "脚本以退出码 %1 结束。").arg(code));
                         return;
                     }
                     // 以注册表实际值为准：脚本自称成功但值没变，对用户来说仍是失败。
                     if (isEnabled() != m_pendingValue) {
-                        finish(false, false, QStringLiteral("系统设置没有发生变化。"));
+                        finish(false, false, QCoreApplication::translate("rs4a", "系统设置没有发生变化。"));
                         return;
                     }
                     finish(true, false, QString());

@@ -48,7 +48,7 @@ QString adbMessage(const QByteArray& err, const QByteArray& out)
         return e;
     }
     const QString o = execDecodeOutput(out).trimmed();
-    return o.isEmpty() ? QStringLiteral("adb 无输出") : o;
+    return o.isEmpty() ? QCoreApplication::translate("rs4a", "adb 无输出") : o;
 }
 
 using TunnelDone = std::function<void(const QString& error, const QString& output)>;
@@ -71,7 +71,7 @@ void requestTunnel(const QString& serial, bool forward, bool remove,
         QObject::connect(command, &AdbCommand::finished, command,
                          [command, done](bool ok, const QString& output, const QString& error) {
             command->deleteLater();
-            done(ok ? QString() : (error.isEmpty() ? QStringLiteral("ADB 命令失败") : error), output);
+            done(ok ? QString() : (error.isEmpty() ? QCoreApplication::translate("rs4a", "ADB 命令失败") : error), output);
         });
         QStringList args{"-s", serial, forward ? "forward" : "reverse"};
         args << (remove ? "--remove" : "--no-rebind") << local;
@@ -129,14 +129,14 @@ ScrcpyConnection::ScrcpyConnection(QObject* parent)
 
     connect(m_parser, &ScrcpyStreamParser::deviceNameParsed, this, [this](const QString& name) {
         m_deviceName = name;
-        emit logMessage(QStringLiteral("设备名：%1").arg(name));
+        emit logMessage(QCoreApplication::translate("rs4a", "设备名：%1").arg(name));
     });
 
     connect(m_parser, &ScrcpyStreamParser::codecParsed, this, [this](quint32 codecId) {
         m_codecId = codecId;
         const QString name = codecName(codecId);
-        emit logMessage(QStringLiteral("视频编码：%1（codec id 0x%2）")
-                            .arg(name.isEmpty() ? QStringLiteral("未知") : name)
+        emit logMessage(QCoreApplication::translate("rs4a", "视频编码：%1（codec id 0x%2）")
+                            .arg(name.isEmpty() ? QCoreApplication::translate("rs4a", "未知") : name)
                             .arg(codecId, 8, 16, QLatin1Char('0')));
     });
 
@@ -145,10 +145,10 @@ ScrcpyConnection::ScrcpyConnection(QObject* parent)
                 const bool first = m_videoSize.isEmpty();
                 m_videoSize = size;
                 m_clientResized = clientResized;
-                emit logMessage(QStringLiteral("画面尺寸：%1x%2%3")
+                emit logMessage(QCoreApplication::translate("rs4a", "画面尺寸：%1x%2%3")
                                     .arg(size.width())
                                     .arg(size.height())
-                                    .arg(clientResized ? QStringLiteral("（由客户端 resize 触发）")
+                                    .arg(clientResized ? QCoreApplication::translate("rs4a", "（由客户端 resize 触发）")
                                                        : QString()));
                 setState(State::Streaming,
                          QStringLiteral("%1x%2").arg(size.width()).arg(size.height()));
@@ -169,11 +169,11 @@ ScrcpyConnection::ScrcpyConnection(QObject* parent)
                 {
                     m_firstPacketLogged = true;
                     emit logMessage(
-                        QStringLiteral("收到首个媒体包：%1 字节，%2%3")
+                        QCoreApplication::translate("rs4a", "收到首个媒体包：%1 字节，%2%3")
                             .arg(data.size())
-                            .arg(keyFrame ? QStringLiteral("关键帧") : QStringLiteral("非关键帧"))
+                            .arg(keyFrame ? QCoreApplication::translate("rs4a", "关键帧") : QCoreApplication::translate("rs4a", "非关键帧"))
                             .arg(hasPts ? QStringLiteral("，pts=%1").arg(pts)
-                                        : QStringLiteral("，编码器配置包")));
+                                        : QCoreApplication::translate("rs4a", "，编码器配置包")));
                 }
                 emit frameArrived(pts, hasPts, keyFrame, data);
             });
@@ -188,11 +188,11 @@ ScrcpyConnection::ScrcpyConnection(QObject* parent)
     connect(m_audioParser, &AudioStreamParser::codecParsed, this, [this](quint32 codecId) {
         if (codecId == ScrcpyProtocol::kCodecRaw)
         {
-            emit logMessage(QStringLiteral("音频编码：raw PCM（48000Hz / 立体声 / 16bit）"));
+            emit logMessage(QCoreApplication::translate("rs4a", "音频编码：raw PCM（48000Hz / 立体声 / 16bit）"));
         }
     });
     connect(m_audioParser, &AudioStreamParser::streamDisabled, this, [this]() {
-        emit logMessage(QStringLiteral("设备端未提供音频（Android 10 及以下，或采集失败）"));
+        emit logMessage(QCoreApplication::translate("rs4a", "设备端未提供音频（Android 10 及以下，或采集失败）"));
         emit audioStreamDisabled();
     });
     connect(m_audioParser, &AudioStreamParser::pcmParsed, this, [this](const QByteArray& pcm) {
@@ -201,13 +201,13 @@ ScrcpyConnection::ScrcpyConnection(QObject* parent)
         if (!m_audioConsumersLogged)
         {
             m_audioConsumersLogged = true;
-            emit logMessage(QStringLiteral("音频 PCM 接收者：%1 个")
+            emit logMessage(QCoreApplication::translate("rs4a", "音频 PCM 接收者：%1 个")
                                 .arg(receivers(SIGNAL(audioPcmArrived(QByteArray)))));
         }
         emit audioPcmArrived(pcm);
     });
     connect(m_audioParser, &AudioStreamParser::fatalError, this, [this](const QString& reason) {
-        emit logMessage(QStringLiteral("音频不可用：%1").arg(reason));
+        emit logMessage(QCoreApplication::translate("rs4a", "音频不可用：%1").arg(reason));
         emit audioUnavailable(reason);
     });
 }
@@ -225,7 +225,7 @@ void ScrcpyConnection::start(const QString& serial, const Scrcpy::ServerParams& 
 {
     if (serial.isEmpty())
     {
-        emit logMessage(QStringLiteral("未选择设备，无法连接"));
+        emit logMessage(QCoreApplication::translate("rs4a", "未选择设备，无法连接"));
         return;
     }
 
@@ -257,7 +257,7 @@ void ScrcpyConnection::start(const QString& serial, const Scrcpy::ServerParams& 
         m_audioParser->reset();
     }
 
-    emit logMessage(QStringLiteral("开始连接 %1（scid=%2）").arg(serial, scidText()));
+    emit logMessage(QCoreApplication::translate("rs4a", "开始连接 %1（scid=%2）").arg(serial, scidText()));
 
     setState(State::Pushing);
     stepPush(gen);
@@ -298,8 +298,8 @@ bool ScrcpyConnection::setDisplayPower(bool on)
     if (!hasControlChannel())
     {
         // 不是"静默失败"：屏幕控制依赖控制通道，说不清原因用户只会反复点。
-        emit logMessage(QStringLiteral("控制通道未就绪，无法%1屏幕")
-                            .arg(on ? QStringLiteral("点亮") : QStringLiteral("熄灭")));
+        emit logMessage(QCoreApplication::translate("rs4a", "控制通道未就绪，无法%1屏幕")
+                            .arg(on ? QCoreApplication::translate("rs4a", "点亮") : QCoreApplication::translate("rs4a", "熄灭")));
         return false;
     }
 
@@ -309,15 +309,15 @@ bool ScrcpyConnection::setDisplayPower(bool on)
     const qint64 written = m_controlSocket->write(msg);
     if (written != msg.size())
     {
-        emit logMessage(QStringLiteral("屏幕电源指令发送失败"));
+        emit logMessage(QCoreApplication::translate("rs4a", "屏幕电源指令发送失败"));
         return false;
     }
     // write() 只是进 Qt 的发送缓冲；不 flush 的话小包可能被 Nagle/合并拖住，
     // 表现成"点了亮屏却没反应"。控制通道已开 LowDelay，再显式刷一次更稳。
     m_controlSocket->flush();
 
-    emit logMessage(on ? QStringLiteral("已请求点亮设备屏幕")
-                       : QStringLiteral("已请求熄灭设备屏幕（投屏不受影响）"));
+    emit logMessage(on ? QCoreApplication::translate("rs4a", "已请求点亮设备屏幕")
+                       : QCoreApplication::translate("rs4a", "已请求熄灭设备屏幕（投屏不受影响）"));
 
     // 记住"显示电源正被我们压着"。SET_DISPLAY_POWER 改的是 SurfaceFlinger 层的全局状态，
     // 服务端被杀时不会自动还原，teardown() 得靠这个标志去补一刀。
@@ -346,7 +346,7 @@ bool ScrcpyConnection::pressKey(qint32 keycode)
 {
     if (!hasControlChannel())
     {
-        emit logMessage(QStringLiteral("控制通道未就绪，无法发送按键"));
+        emit logMessage(QCoreApplication::translate("rs4a", "控制通道未就绪，无法发送按键"));
         return false;
     }
 
@@ -354,7 +354,7 @@ bool ScrcpyConnection::pressKey(qint32 keycode)
         ScrcpyProtocol::kActionDown, keycode);
     if (m_controlSocket->write(down) != down.size())
     {
-        emit logMessage(QStringLiteral("按键指令发送失败"));
+        emit logMessage(QCoreApplication::translate("rs4a", "按键指令发送失败"));
         return false;
     }
     m_controlSocket->flush();
@@ -378,10 +378,10 @@ bool ScrcpyConnection::pressKey(qint32 keycode)
     });
 
     emit logMessage(keycode == ScrcpyProtocol::kKeycodeWakeup
-                        ? QStringLiteral("已发送亮屏键（KEYCODE_WAKEUP）")
+                        ? QCoreApplication::translate("rs4a", "已发送亮屏键（KEYCODE_WAKEUP）")
                         : keycode == ScrcpyProtocol::kKeycodeSleep
-                              ? QStringLiteral("已发送熄屏键（KEYCODE_SLEEP）")
-                              : QStringLiteral("已发送按键 %1").arg(keycode));
+                              ? QCoreApplication::translate("rs4a", "已发送熄屏键（KEYCODE_SLEEP）")
+                              : QCoreApplication::translate("rs4a", "已发送按键 %1").arg(keycode));
     return true;
 }
 
@@ -389,19 +389,19 @@ bool ScrcpyConnection::requestVideoReset()
 {
     if (!hasControlChannel())
     {
-        emit logMessage(QStringLiteral("控制通道未就绪，无法请求重置视频"));
+        emit logMessage(QCoreApplication::translate("rs4a", "控制通道未就绪，无法请求重置视频"));
         return false;
     }
 
     const QByteArray msg = ScrcpyProtocol::resetVideoMessage();
     if (m_controlSocket->write(msg) != msg.size())
     {
-        emit logMessage(QStringLiteral("重置视频指令发送失败"));
+        emit logMessage(QCoreApplication::translate("rs4a", "重置视频指令发送失败"));
         return false;
     }
     m_controlSocket->flush();
 
-    emit logMessage(QStringLiteral("已请求重置视频编码器"));
+    emit logMessage(QCoreApplication::translate("rs4a", "已请求重置视频编码器"));
     return true;
 }
 
@@ -413,19 +413,19 @@ bool ScrcpyConnection::startApp(const QString& package)
     }
     if (!hasControlChannel())
     {
-        emit logMessage(QStringLiteral("控制通道未就绪，无法启动应用：%1").arg(package));
+        emit logMessage(QCoreApplication::translate("rs4a", "控制通道未就绪，无法启动应用：%1").arg(package));
         return false;
     }
 
     const QByteArray msg = ScrcpyProtocol::startAppMessage(package);
     if (m_controlSocket->write(msg) != msg.size())
     {
-        emit logMessage(QStringLiteral("启动应用指令发送失败：%1").arg(package));
+        emit logMessage(QCoreApplication::translate("rs4a", "启动应用指令发送失败：%1").arg(package));
         return false;
     }
     m_controlSocket->flush();
 
-    emit logMessage(QStringLiteral("已请服务端启动应用：%1").arg(package));
+    emit logMessage(QCoreApplication::translate("rs4a", "已请服务端启动应用：%1").arg(package));
     return true;
 }
 
@@ -772,7 +772,7 @@ void ScrcpyConnection::setState(State state, const QString& detail)
 void ScrcpyConnection::fail(const QString& reason)
 {
     const QString detail = m_videoResourcesExhausted && !m_params.newDisplay.isEmpty()
-        ? QStringLiteral("编码器资源不足，此投屏窗口已关闭。请关闭其他投屏窗口后重试。")
+        ? QCoreApplication::translate("rs4a", "编码器资源不足，此投屏窗口已关闭。请关闭其他投屏窗口后重试。")
         : reason;
     emit logMessage(detail);
     ++m_generation; // 作废在途回调，避免收尾过程中重复触发失败
@@ -827,11 +827,11 @@ void ScrcpyConnection::stepPush(quint64 gen)
     const QString jar = serverJarPath();
     if (!QFile::exists(jar))
     {
-        fail(QStringLiteral("找不到 scrcpy-server jar：%1").arg(QDir::toNativeSeparators(jar)));
+        fail(QCoreApplication::translate("rs4a", "找不到 scrcpy-server jar：%1").arg(QDir::toNativeSeparators(jar)));
         return;
     }
 
-    emit logMessage(QStringLiteral("推送 server 到设备（%1）…").arg(QFileInfo(jar).fileName()));
+    emit logMessage(QCoreApplication::translate("rs4a", "推送 server 到设备（%1）…").arg(QFileInfo(jar).fileName()));
 
     runAdb({QStringLiteral("-s"),
             m_serial,
@@ -845,7 +845,7 @@ void ScrcpyConnection::stepPush(quint64 gen)
                }
                if (!ok)
                {
-                   fail(QStringLiteral("推送 scrcpy-server 失败：%1").arg(adbMessage(err, out)));
+                   fail(QCoreApplication::translate("rs4a", "推送 scrcpy-server 失败：%1").arg(adbMessage(err, out)));
                    return;
                }
                // scrcpy cleanup unlinks its own jar immediately. Keep the one-shot
@@ -855,10 +855,10 @@ void ScrcpyConnection::stepPush(quint64 gen)
                       [this, gen](bool copied, const QByteArray& copyOut, const QByteArray& copyErr) {
                           if (!alive(gen)) return;
                           if (!copied) {
-                              fail(QStringLiteral("部署应用启动载荷失败：%1").arg(adbMessage(copyErr, copyOut)));
+                              fail(QCoreApplication::translate("rs4a", "部署应用启动载荷失败：%1").arg(adbMessage(copyErr, copyOut)));
                               return;
                           }
-                          emit logMessage(QStringLiteral("server 已在设备上就位"));
+                          emit logMessage(QCoreApplication::translate("rs4a", "server 已在设备上就位"));
                           setState(State::Tunneling);
                           stepTunnel(gen);
                       });
@@ -890,7 +890,7 @@ void ScrcpyConnection::stepTunnel(quint64 gen)
             return;
         }
         self->m_tunnelCreated = true;
-        emit self->logMessage(QStringLiteral("ADB reverse 隧道就绪（本机端口 %1）").arg(self->m_port));
+        emit self->logMessage(QCoreApplication::translate("rs4a", "ADB reverse 隧道就绪（本机端口 %1）").arg(self->m_port));
         self->setState(State::Launching);
         self->stepLaunch(gen);
     });
@@ -903,7 +903,7 @@ void ScrcpyConnection::stepForward(quint64 gen, const QString& reverseError)
         m_server->deleteLater();
         m_server = nullptr;
     }
-    emit logMessage(QStringLiteral("ADB reverse 失败，尝试 forward：%1").arg(reverseError));
+    emit logMessage(QCoreApplication::translate("rs4a", "ADB reverse 失败，尝试 forward：%1").arg(reverseError));
     const auto serial = m_serial;
     requestTunnel(serial, true, false, QStringLiteral("tcp:0"), QStringLiteral("localabstract:") + socketName(),
                   [self = QPointer<ScrcpyConnection>(this), gen, serial](const QString& error, const QString& output) {
@@ -913,19 +913,19 @@ void ScrcpyConnection::stepForward(quint64 gen, const QString& reverseError)
             return;
         }
         if (!port) {
-            self->fail(QStringLiteral("ADB forward 建立失败：%1").arg(error.isEmpty() ? QStringLiteral("未返回有效端口") : error));
+            self->fail(QCoreApplication::translate("rs4a", "ADB forward 建立失败：%1").arg(error.isEmpty() ? QCoreApplication::translate("rs4a", "未返回有效端口") : error));
             return;
         }
         self->m_forward = true;
         self->m_tunnelCreated = true;
         self->m_port = port;
-        emit self->logMessage(QStringLiteral("ADB forward 隧道就绪（本机端口 %1）").arg(port));
+        emit self->logMessage(QCoreApplication::translate("rs4a", "ADB forward 隧道就绪（本机端口 %1）").arg(port));
         self->setState(State::Launching);
         self->stepLaunch(gen);
         self->connectForwardSocket(gen);
         QTimer::singleShot(10000, self, [self, gen] {
             if (self && self->alive(gen) && !self->m_controlSocket)
-                self->fail(QStringLiteral("等待 forward 投屏通道超时"));
+                self->fail(QCoreApplication::translate("rs4a", "等待 forward 投屏通道超时"));
         });
     });
 }
@@ -946,7 +946,7 @@ void ScrcpyConnection::removeTunnel()
                                        : QStringLiteral("localabstract:") + socketName();
     requestTunnel(m_serial, m_forward, true, endpoint, {},
                   [self = QPointer<ScrcpyConnection>(this)](const QString& error, const QString&) {
-        if (self && !error.isEmpty()) emit self->logMessage(QStringLiteral("回收 ADB 隧道失败：%1").arg(error));
+        if (self && !error.isEmpty()) emit self->logMessage(QCoreApplication::translate("rs4a", "回收 ADB 隧道失败：%1").arg(error));
     });
 }
 
@@ -1083,9 +1083,9 @@ void ScrcpyConnection::stepLaunch(quint64 gen)
                     onServerOutput();
                 }
                 const QString how = (status == QProcess::CrashExit)
-                                        ? QStringLiteral("被信号终止")
+                                        ? QCoreApplication::translate("rs4a", "被信号终止")
                                         : QStringLiteral("exit=%1").arg(code);
-                fail(QStringLiteral("设备端 server 结束（%1）").arg(how));
+                fail(QCoreApplication::translate("rs4a", "设备端 server 结束（%1）").arg(how));
             });
 
     connect(m_serverProc, &QProcess::errorOccurred, this, [this, gen](QProcess::ProcessError e) {
@@ -1093,11 +1093,11 @@ void ScrcpyConnection::stepLaunch(quint64 gen)
         {
             return;
         }
-        fail(QStringLiteral("无法启动 adb（%1）：%2")
+        fail(QCoreApplication::translate("rs4a", "无法启动 adb（%1）：%2")
                  .arg(AppConfig::adbPath, m_serverProc->errorString()));
     });
 
-    emit logMessage(QStringLiteral("启动设备端 server…"));
+    emit logMessage(QCoreApplication::translate("rs4a", "启动设备端 server…"));
     m_serverProc->start();
 }
 
@@ -1201,10 +1201,10 @@ void ScrcpyConnection::adoptVideoSocket(QTcpSocket* socket)
         {
             return;
         }
-        onVideoDisconnected(QStringLiteral("设备端断开了连接"));
+        onVideoDisconnected(QCoreApplication::translate("rs4a", "设备端断开了连接"));
     });
 
-    emit logMessage(QStringLiteral("服务端已接入，读取流头…"));
+    emit logMessage(QCoreApplication::translate("rs4a", "服务端已接入，读取流头…"));
     setState(State::Handshaking);
     onSocketReadyRead(); // 建连时可能已经攒了数据，别等下一次 readyRead
 }
@@ -1218,21 +1218,21 @@ void ScrcpyConnection::adoptAudioSocket(QTcpSocket* socket)
     connect(m_audioSocket, &QAbstractSocket::errorOccurred, this,
             [this](QAbstractSocket::SocketError) {
                 // 音频是锦上添花：出错只报给上层，绝不 fail() 整条会话。
-                emit logMessage(QStringLiteral("音频通道错误：%1")
+                emit logMessage(QCoreApplication::translate("rs4a", "音频通道错误：%1")
                                     .arg(m_audioSocket ? m_audioSocket->errorString()
-                                                       : QStringLiteral("未知")));
+                                                       : QCoreApplication::translate("rs4a", "未知")));
             });
     connect(m_audioSocket, &QTcpSocket::disconnected, this, [this] {
         if (!m_audioSocket)
         {
             return;
         }
-        emit logMessage(QStringLiteral("音频通道已断开"));
+        emit logMessage(QCoreApplication::translate("rs4a", "音频通道已断开"));
         m_audioSocket->deleteLater();
         m_audioSocket = nullptr;
     });
 
-    emit logMessage(QStringLiteral("音频通道已接入，等待音频流头…"));
+    emit logMessage(QCoreApplication::translate("rs4a", "音频通道已接入，等待音频流头…"));
     onAudioReadyRead();
 }
 
@@ -1265,14 +1265,14 @@ void ScrcpyConnection::adoptControlSocket(QTcpSocket* socket)
         }
         // 视频那条断了才算会话结束；控制通道单独断只意味着"屏幕控制没了"，
         // 画面还在推，所以这里不 fail()，只更新可用性。
-        emit logMessage(QStringLiteral("控制通道断开，屏幕控制不可用"));
+        emit logMessage(QCoreApplication::translate("rs4a", "控制通道断开，屏幕控制不可用"));
         m_controlSocket->deleteLater();
         m_controlSocket = nullptr;
         emit controlChannelChanged(false);
     });
 
     syncDebugFlags();
-    emit logMessage(QStringLiteral("控制通道已就绪（屏幕控制可用）"));
+    emit logMessage(QCoreApplication::translate("rs4a", "控制通道已就绪（屏幕控制可用）"));
     emit controlChannelChanged(true);
 }
 
@@ -1301,7 +1301,7 @@ void ScrcpyConnection::parseControlMessages()
             if (m_controlReceiveBuffer.size() < 5) return;
             quint32 length = 0;
             for (int i = 1; i < 5; ++i) length = (length << 8) | quint8(m_controlReceiveBuffer[i]);
-            if (length > 65536) { fail(QStringLiteral("音频状态消息过大")); return; }
+            if (length > 65536) { fail(QCoreApplication::translate("rs4a", "音频状态消息过大")); return; }
             if (m_controlReceiveBuffer.size() < 5 + length) return;
             const auto status = QJsonDocument::fromJson(m_controlReceiveBuffer.mid(5, length)).object();
             m_controlReceiveBuffer.remove(0, 5 + length);
@@ -1412,7 +1412,7 @@ void ScrcpyConnection::parseControlMessages()
             if (AppConfig::imeDebugLog && (!m_focusLogTimer.isValid() || m_focusLogTimer.elapsed() > 1500))
             {
                 m_focusLogTimer.restart();
-                emit logMessage(QStringLiteral("[D_IME] 电脑输入法：回包 display=%1 focused=%2 editable=%3")
+                emit logMessage(QCoreApplication::translate("rs4a", "[D_IME] 电脑输入法：回包 display=%1 focused=%2 editable=%3")
                                     .arg(int(displayId))
                                     .arg(focused ? QStringLiteral("1") : QStringLiteral("0"))
                                     .arg(editable ? QStringLiteral("1") : QStringLiteral("0")));
@@ -1527,7 +1527,7 @@ void ScrcpyConnection::onSocketError()
     {
         return;
     }
-    const QString reason = QStringLiteral("socket 错误：%1").arg(m_socket->errorString());
+    const QString reason = QCoreApplication::translate("rs4a", "socket 错误：%1").arg(m_socket->errorString());
     if (m_socket->error() == QAbstractSocket::RemoteHostClosedError)
     {
         onVideoDisconnected(reason);
@@ -1592,7 +1592,7 @@ void ScrcpyConnection::onServerOutput()
             if (id > 0)
             {
                 m_virtualDisplayId = id;
-                emit logMessage(QStringLiteral("虚拟屏已就绪（显示 ID：%1）").arg(id));
+                emit logMessage(QCoreApplication::translate("rs4a", "虚拟屏已就绪（显示 ID：%1）").arg(id));
                 emit virtualDisplayIdChanged(id);
             }
         }
@@ -1640,7 +1640,7 @@ void ScrcpyConnection::teardown(const QString& reason)
         if (m_controlSocket->write(restore) == restore.size())
         {
             m_controlSocket->flush();
-            emit logMessage(QStringLiteral("正在还原设备物理屏幕电源状态"));
+            emit logMessage(QCoreApplication::translate("rs4a", "正在还原设备物理屏幕电源状态"));
         }
     }
     m_displayForcedOff = false;

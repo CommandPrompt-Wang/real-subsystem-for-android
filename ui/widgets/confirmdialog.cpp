@@ -1,4 +1,5 @@
 #include "confirmdialog.h"
+#include <QCoreApplication>
 #include "uistyle.h"
 
 #include "ElaContentDialog.h"
@@ -21,6 +22,7 @@ bool showContentDialog(QWidget* parent, const QString& title, const QString& mes
     layout->setContentsMargins(20, 24, 20, 14);
 
     auto* titleText = new ElaText(title, UiStyle::FontDialogTitle, body);
+    titleText->setWordWrap(false);
     auto* messageText = new ElaText(message, UiStyle::FontItemTitle, body);
     if (cancelText.isEmpty()) {
         messageText->setTextFormat(Qt::RichText);
@@ -57,10 +59,10 @@ bool showContentDialog(QWidget* parent, const QString& title, const QString& mes
 bool confirmAction(QWidget* parent, const QString& title, const QString& message,
                    const QString& confirmText)
 {
-    return showContentDialog(parent, title, message, QStringLiteral("取消"), confirmText);
+    return showContentDialog(parent, title, message, QCoreApplication::translate("rs4a", "取消"), confirmText);
 }
 
 void showInformationDialog(QWidget* parent, const QString& title, const QString& richText)
 {
-    showContentDialog(parent, title, richText, {}, QStringLiteral("关闭"));
+    showContentDialog(parent, title, richText, {}, QCoreApplication::translate("rs4a", "关闭"));
 }

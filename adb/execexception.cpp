@@ -1,4 +1,5 @@
 #include "execexception.h"
+#include <QCoreApplication>
 
 #include <QStringConverter>
 
@@ -13,7 +14,7 @@ ExecException::ExecException(ExecError error,
     , m_stderrText(std::move(stderrText))
     , m_exitCode(exitCode)
 {
-    QString text = QStringLiteral("%1 执行失败（%2）").arg(m_program, execErrorLabel(m_error));
+    QString text = QCoreApplication::translate("rs4a", "%1 执行失败（%2）").arg(m_program, execErrorLabel(m_error));
     if (!m_detail.isEmpty())
     {
         text += QStringLiteral("：%1").arg(m_detail);
@@ -42,17 +43,17 @@ QString execErrorLabel(ExecError error)
     switch (error)
     {
     case ExecError::FailedToStart:
-        return QStringLiteral("启动失败");
+        return QCoreApplication::translate("rs4a", "启动失败");
     case ExecError::Timeout:
-        return QStringLiteral("超时");
+        return QCoreApplication::translate("rs4a", "超时");
     case ExecError::CrashExit:
-        return QStringLiteral("异常终止");
+        return QCoreApplication::translate("rs4a", "异常终止");
     case ExecError::NonZeroExit:
-        return QStringLiteral("非零退出码");
+        return QCoreApplication::translate("rs4a", "非零退出码");
     case ExecError::Rejected:
-        return QStringLiteral("命令报告失败");
+        return QCoreApplication::translate("rs4a", "命令报告失败");
     }
-    return QStringLiteral("未知错误");
+    return QCoreApplication::translate("rs4a", "未知错误");
 }
 
 QString execDecodeOutput(const QByteArray& raw)

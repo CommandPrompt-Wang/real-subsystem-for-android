@@ -1,4 +1,5 @@
 #include "devicestate.h"
+#include <QCoreApplication>
 
 #include <QRegularExpression>
 
@@ -28,20 +29,20 @@ QString DeviceState::adbGoneReason(const QString& text)
 
     if (lower.contains(QStringLiteral("no devices/emulators found")))
     {
-        return QStringLiteral("adb 找不到任何设备");
+        return QCoreApplication::translate("rs4a", "adb 找不到任何设备");
     }
     if (lower.contains(QStringLiteral("device offline")))
     {
-        return QStringLiteral("设备处于 offline 状态");
+        return QCoreApplication::translate("rs4a", "设备处于 offline 状态");
     }
     if (lower.contains(QStringLiteral("error: closed")))
     {
-        return QStringLiteral("adb 连接被关闭");
+        return QCoreApplication::translate("rs4a", "adb 连接被关闭");
     }
     if (lower.contains(QStringLiteral("device not found"))
         || deviceNotFoundPattern().match(text).hasMatch())
     {
-        return QStringLiteral("adb 上已经没有这台设备");
+        return QCoreApplication::translate("rs4a", "adb 上已经没有这台设备");
     }
 
     // 其余情况一律不认：宁可漏报一次"断开"，也不能把 adb 自己挂掉说成设备断开。
@@ -56,9 +57,11 @@ QString DeviceState::sessionGoneReason(const QString& text)
     }
 
     // 这一句是我们自己在 scrcpyconnection.cpp 里拼的，出现即"设备端关闭了视频 socket"。
-    if (text.contains(QStringLiteral("设备端断开了连接")))
+    // 该句会随界面语言翻译，因此同时匹配原文和当前语言的译文。
+    if (text.contains(QStringLiteral("设备端断开了连接"))
+        || text.contains(QCoreApplication::translate("rs4a", "设备端断开了连接")))
     {
-        return QStringLiteral("设备端关闭了连接");
+        return QCoreApplication::translate("rs4a", "设备端关闭了连接");
     }
 
     const QString lower = text.toLower();
@@ -68,7 +71,7 @@ QString DeviceState::sessionGoneReason(const QString& text)
                             || text.contains(QStringLiteral("远程主机强迫关闭"));
     if (peerClosed)
     {
-        return QStringLiteral("连接被对端关闭");
+        return QCoreApplication::translate("rs4a", "连接被对端关闭");
     }
 
     // 注意这里**不认** "connection refused"：那是启动阶段端口没开，不是断开。
@@ -102,16 +105,16 @@ QString DeviceState::deviceStateGoneReason(const QString& text)
     }
     if (lower == QStringLiteral("offline"))
     {
-        return QStringLiteral("设备已离线");
+        return QCoreApplication::translate("rs4a", "设备已离线");
     }
     if (lower == QStringLiteral("unknown"))
     {
-        return QStringLiteral("设备状态未知");
+        return QCoreApplication::translate("rs4a", "设备状态未知");
     }
     if (lower.contains(QStringLiteral("device not found"))
         || deviceNotFoundPattern().match(trimmed).hasMatch())
     {
-        return QStringLiteral("设备已从系统移除");
+        return QCoreApplication::translate("rs4a", "设备已从系统移除");
     }
 
     // unauthorized / bootloader 等：不按断开处理。

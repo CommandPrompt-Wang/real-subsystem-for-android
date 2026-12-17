@@ -1,4 +1,5 @@
 #include "taskcenter.h"
+#include <QCoreApplication>
 
 #include "elateachingtip.h"
 #include "taskbus.h"
@@ -68,13 +69,13 @@ TaskCenter::TaskCenter(QWidget* parent)
     setFixedSize(kButtonSize, kButtonSize);
     setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_Hover, true);
-    setToolTip(QStringLiteral("状态中心"));
+    setToolTip(QCoreApplication::translate("rs4a", "状态中心"));
 
     // ---- 面板：复用 ElaTeachingTip（卡片/阴影/尾巴/动画都是现成的） ----
     // 父对象必须是**顶层窗口**（和界面里其它气泡提示一致）；挂到子控件上时
     // Qt::Tool 窗口在当前窗口体系里不会真正弹出来。
     m_tip = new ElaTeachingTip(window());
-    m_tip->setTitle(QStringLiteral("状态中心"));
+    m_tip->setTitle(QCoreApplication::translate("rs4a", "状态中心"));
     m_content = new QWidget;
     auto* contentLayout = new QVBoxLayout(m_content);
     contentLayout->setContentsMargins(0, 0, 0, 0);
@@ -88,7 +89,8 @@ TaskCenter::TaskCenter(QWidget* parent)
     auto* clear = new QWidget(m_content);
     auto* clearLayout = new QHBoxLayout(clear);
     clearLayout->setContentsMargins(4, 0, 4, 0);
-    auto* clearText = new ElaText(QStringLiteral("清除已完成的条目"), UiStyle::FontDescription, clear);
+    auto* clearText = new ElaText(QCoreApplication::translate("rs4a", "清除已完成的条目"), UiStyle::FontDescription, clear);
+    clearText->setWordWrap(false);
     UiStyle::ApplyDetailTextColor(clearText);
     clearLayout->addWidget(clearText);
     clear->setCursor(Qt::PointingHandCursor);
@@ -103,7 +105,8 @@ TaskCenter::TaskCenter(QWidget* parent)
     m_rowLayout->setSpacing(kRowGap);
     contentLayout->addLayout(m_rowLayout);
 
-    m_empty = new ElaText(QStringLiteral("暂无任务。"), UiStyle::FontDescription, m_content);
+    m_empty = new ElaText(QCoreApplication::translate("rs4a", "暂无任务。"), UiStyle::FontDescription, m_content);
+    m_empty->setWordWrap(false);
     UiStyle::ApplyDetailTextColor(m_empty);
     contentLayout->addWidget(m_empty);
 
@@ -206,7 +209,7 @@ void TaskCenter::rebuildRows()
         textLayout->setSpacing(1);
         auto* title = new ElaText(task.title, UiStyle::FontItemTitle, textWidget);
         title->setStyleSheet(QStringLiteral("color:%1;").arg(text.name()));
-        title->setWordWrap(true);
+        title->setWordWrap(false);
         textLayout->addWidget(title);
         if (!task.detail.isEmpty())
         {

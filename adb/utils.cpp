@@ -1,4 +1,5 @@
 #include "utils.h"
+#include <QCoreApplication>
 #include "processcleanup.h"
 
 #include <QFont>
@@ -36,7 +37,7 @@ constexpr qreal kPressMix = 0.18;
 /// 只有需要给出动作时才带上这一段。
 QString portRemedyText()
 {
-    return QStringLiteral(
+    return QCoreApplication::translate("rs4a", 
         "管理员 PowerShell 里执行 net stop winnat，等几秒再 net start winnat 即可释放这些端口；"
         "仍然失败就重启一次电脑。");
 }
@@ -82,14 +83,14 @@ std::optional<ExecException> adbFailure(int exitCode,
     {
         return ExecException(ExecError::Timeout,
                              AppConfig::adbPath,
-                             QStringLiteral("超过超时时间仍未结束，已终止"));
+                             QCoreApplication::translate("rs4a", "超过超时时间仍未结束，已终止"));
     }
     // 先判 exitStatus 再判 exitCode：被信号打死时 exitCode 是垃圾值，没有意义。
     if (status != QProcess::NormalExit)
     {
         return ExecException(ExecError::CrashExit,
                              AppConfig::adbPath,
-                             QStringLiteral("进程被异常终止"),
+                             QCoreApplication::translate("rs4a", "进程被异常终止"),
                              exitCode,
                              err);
     }
@@ -97,7 +98,7 @@ std::optional<ExecException> adbFailure(int exitCode,
     {
         return ExecException(ExecError::NonZeroExit,
                              AppConfig::adbPath,
-                             QStringLiteral("退出码 %1").arg(exitCode),
+                             QCoreApplication::translate("rs4a", "退出码 %1").arg(exitCode),
                              exitCode,
                              err);
     }
@@ -197,8 +198,8 @@ QString Utils::connectFailureReason(const QString& output)
     {
         return {};
     }
-    return output.isEmpty() ? QStringLiteral("adb connect 没有建立连接，也没有任何输出")
-                            : QStringLiteral("adb connect 失败：%1").arg(output);
+    return output.isEmpty() ? QCoreApplication::translate("rs4a", "adb connect 没有建立连接，也没有任何输出")
+                            : QCoreApplication::translate("rs4a", "adb connect 失败：%1").arg(output);
 }
 
 bool Utils::disconnectWasNoop(const QString& errorOutput)
@@ -264,11 +265,11 @@ QString Utils::adbFailureHint(const QString& errorOutput)
 
     if (logDenied)
     {
-        return QStringLiteral(
+        return QCoreApplication::translate("rs4a", 
             "adb 守护进程启动失败：无法写入日志文件 adb.log（目录无权限或被占用）。"
             "建议：重启 adb 服务（设置 → 数据与诊断）；仍失败则更换 adb.exe（设置 → 指定 adb）。");
     }
-    const QString generic = QStringLiteral(
+    const QString generic = QCoreApplication::translate("rs4a", 
         "adb 守护进程无响应（可能已经卡死，或被另一个 adb 版本占着 5037 端口）。"
         "建议：重启 adb 服务（设置 → 数据与诊断）；仍失败则更换 adb.exe（设置 → 指定 adb）。");
     const QString ports = excludedPortsHint();
@@ -334,10 +335,10 @@ QString Utils::portExclusionHint(const QString& errorOutput)
     const QString ports = excludedPortsHint();
     if (ports.isEmpty())
     {
-        return QStringLiteral("系统拒绝了这个进程的本地端口（WSAEACCES/10013），"
+        return QCoreApplication::translate("rs4a", "系统拒绝了这个进程的本地端口（WSAEACCES/10013），"
                               "但本机没有查到系统保留端口段 —— 更可能是防火墙或安全软件拦的。");
     }
-    return QStringLiteral("系统拒绝了这个进程的本地端口（WSAEACCES/10013）。\n") + ports
+    return QCoreApplication::translate("rs4a", "系统拒绝了这个进程的本地端口（WSAEACCES/10013）。\n") + ports
            + QLatin1Char('\n') + portRemedyText();
 }
 
@@ -368,14 +369,14 @@ QString Utils::excludedPortsHint()
     {
         return QString();
     }
-    QString text = QStringLiteral(
+    QString text = QCoreApplication::translate("rs4a", 
                        "这可能是 Hyper-V 的保留端口造成的，当前 Hyper-V 的保留端口是：\n%1")
                        .arg(formatPortRanges(ranges));
     constexpr int kProbeAttempts = 16;
     const int failures = probeLoopbackBinds(kProbeAttempts);
     if (failures >= kProbeAttempts / 4)
     {
-        text += QStringLiteral("\n（刚才连着试了 %1 次本地绑定，其中 %2 次被系统拒绝）")
+        text += QCoreApplication::translate("rs4a", "\n（刚才连着试了 %1 次本地绑定，其中 %2 次被系统拒绝）")
                     .arg(kProbeAttempts)
                     .arg(failures);
     }
@@ -387,7 +388,7 @@ QString Utils::adbPortRealityCheck()
     // 这句必须跟着清单一起出现：清单是"我们自己的服务已经避开了"，
     // 但 adb 用的是系统动态端口，我们替它改不了 —— 不说清楚，
     // 用户会以为清单列出来就等于 adb 也没事了。
-    return QStringLiteral(
+    return QCoreApplication::translate("rs4a", 
                "rs4a 无法改变 adb 的端口分配行为（adb 每次连接都要向系统申请临时端口），"
                "所以 adb 仍可能被这些保留段打到：遇到连不上时请重试一次；持续失败就按下面处理。\n%1")
         .arg(portRemedyText());
@@ -403,7 +404,7 @@ QString Utils::loopbackPortHint()
         return QString();
     }
     const QString intro =
-        QStringLiteral("本机端口分配异常：连续 %1 次本地绑定里有 %2 次被系统拒绝（WSAEACCES/10013），"
+        QCoreApplication::translate("rs4a", "本机端口分配异常：连续 %1 次本地绑定里有 %2 次被系统拒绝（WSAEACCES/10013），"
                        "adb 和电脑文件系统转发会因此随机失败。")
             .arg(kProbeAttempts)
             .arg(failures);
@@ -462,7 +463,7 @@ QString Utils::excludedPortSummary()
         return QString();
     }
     // 括号里给完整清单，而不是"从 80 到 64677"这种跨度 —— 要排查时能直接对照。
-    return QStringLiteral(
+    return QCoreApplication::translate("rs4a", 
                "检测到 %1 段系统保留端口（%2），rs4a 自己的服务（电脑目录服务、SMB 转发）"
                "已经避开它们。\n%3")
         .arg(ranges.size())
@@ -1299,7 +1300,7 @@ QString Utils::amStartFailureReason(const QString& output)
 
     if (t.contains(QLatin1String("unknown error code -96")))
     {
-        return QStringLiteral(
+        return QCoreApplication::translate("rs4a", 
             "Android 取消了在虚拟屏上的 Activity 启动（START_CANCELED）。\n"
             "已发送 NEW_TASK；如果仍失败，可能是该组件不支持当前虚拟显示配置。");
     }
@@ -1309,7 +1310,7 @@ QString Utils::amStartFailureReason(const QString& output)
     if (t.contains(QLatin1String("Permission Denial"))
         || t.contains(QLatin1String("Security exception")))
     {
-        return QStringLiteral(
+        return QCoreApplication::translate("rs4a", 
             "系统拒绝启动这个界面：它没有导出（non-exported）。\n"
             "安卓只允许应用自己拉起这类界面 —— 连 adb shell 都没有这个权限"
             "（缺 START_ANY_ACTIVITY），只有设备端的应用进程才有。");
@@ -1319,7 +1320,7 @@ QString Utils::amStartFailureReason(const QString& output)
         || t.contains(QLatin1String("does not exist"))
         || t.contains(QLatin1String("Unknown component")))
     {
-        return QStringLiteral("设备上找不到这个组件：应用可能已卸载，或版本与登记的信息不一致。");
+        return QCoreApplication::translate("rs4a", "设备上找不到这个组件：应用可能已卸载，或版本与登记的信息不一致。");
     }
 
     if (t.contains(QLatin1String("Error:")))
@@ -1333,7 +1334,7 @@ QString Utils::amStartFailureReason(const QString& output)
                 return s;
             }
         }
-        return QStringLiteral("am start 报告了一个错误，详见“运行状况”的程序日志。");
+        return QCoreApplication::translate("rs4a", "am start 报告了一个错误，详见“运行状况”的程序日志。");
     }
 
     return QString();
@@ -1442,7 +1443,7 @@ void AdbCommand::onProcessError()
     const QString message =
         ExecException(ExecError::FailedToStart,
                       AppConfig::adbPath,
-                      QStringLiteral("无法启动进程：%1").arg(m_proc->errorString()))
+                      QCoreApplication::translate("rs4a", "无法启动进程：%1").arg(m_proc->errorString()))
             .message();
     teardown();
     emit finished(false, QString(), message);

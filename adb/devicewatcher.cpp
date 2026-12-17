@@ -1,4 +1,5 @@
 #include "devicewatcher.h"
+#include <QCoreApplication>
 #include "adbservice.h"
 
 #include "appconfig.h"
@@ -64,7 +65,7 @@ void DeviceWatcher::start()
     {
         qApp->installNativeEventFilter(this);
     }
-    logDebug(QStringLiteral("[D_DEVICE] USB 通知兼容监听已启动"));
+    logDebug(QCoreApplication::translate("rs4a", "[D_DEVICE] USB 通知兼容监听已启动"));
 #endif
     startTracking();
 }
@@ -109,7 +110,7 @@ void DeviceWatcher::startTracking()
             m_hasSnapshot = false;
             m_confirming = false;
             m_confirmTimer->stop();
-            logDebug(QStringLiteral("[D_DEVICE] ADB 设备订阅中断：%1").arg(error));
+            logDebug(QCoreApplication::translate("rs4a", "[D_DEVICE] ADB 设备订阅中断：%1").arg(error));
             if (m_running) QTimer::singleShot(2000, this, &DeviceWatcher::startTracking);
         }, this);
 }
@@ -145,7 +146,7 @@ bool DeviceWatcher::nativeEventFilter(const QByteArray& eventType, void* message
                          .arg(static_cast<qulonglong>(msg->wParam), 0, 16));
             if (msg->wParam == DBT_DEVNODES_CHANGED)
             {
-                logDebug(QStringLiteral("[D_DEVICE] 设备树变化（USB 插拔）"));
+                logDebug(QCoreApplication::translate("rs4a", "[D_DEVICE] 设备树变化（USB 插拔）"));
                 scheduleCheck();
             }
         }
@@ -214,7 +215,7 @@ void DeviceWatcher::onStateFinished(bool ok, const QString& output, const QStrin
     QString status = gone;
     if (gone.isEmpty())
         status = healthy ? QStringLiteral("healthy") : Utils::adbDaemonUnavailable(combined)
-            ? QStringLiteral("本机 ADB 服务不可用") : QStringLiteral("未确认设备就绪");
+            ? QCoreApplication::translate("rs4a", "本机 ADB 服务不可用") : QCoreApplication::translate("rs4a", "未确认设备就绪");
 
     logDebug(QStringLiteral("[D_DEVICE] %1 get-state ok=%2 out=[%3] err=[%4] -> %5")
                  .arg(serial,
@@ -228,7 +229,7 @@ void DeviceWatcher::onStateFinished(bool ok, const QString& output, const QStrin
         if (healthy && m_wasLost)
         {
             m_wasLost = false;
-            logDebug(QStringLiteral("[D_DEVICE] %1 已恢复").arg(serial));
+            logDebug(QCoreApplication::translate("rs4a", "[D_DEVICE] %1 已恢复").arg(serial));
         }
         m_confirming = false;
         emit devicesChanged();
