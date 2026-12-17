@@ -203,7 +203,7 @@ void VideoDecodeWorker::takeLatestFrame()
     }
 
     QImage rgb(frame.size, QImage::Format_RGB32);
-    if (Yuv::yuv420pToRgb32(frame, rgb))
+    if (Yuv::nv12ToRgb32(frame, rgb))
     {
         m_framePending.store(false);
         emit frameReady(rgb);

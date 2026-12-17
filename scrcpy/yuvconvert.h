@@ -6,7 +6,7 @@
 #include "scrcpy/videodecoder.h"
 
 /**
- * 解码输出（YUV）→ 显示用位图（RGB）的转换。
+ * 解码输出（NV12）→ 显示用位图（RGB）的转换。
  *
  * ## 为什么单独成一个文件
  *
@@ -20,14 +20,14 @@
  */
 namespace Yuv {
 
-/// YUV420P（有限范围，即黑 16 / 白 235）→ QImage(Format_RGB32) 三平面打包。
+/// NV12（有限范围，即黑 16 / 白 235）→ QImage(Format_RGB32)。
 ///
 /// 尺寸变化时自动重建 image（尺寸没变则复用同一块缓冲）。
 /// 数据长度与 stride 对不上等异常一律返回 false 并保持 image 不变 ——
 /// 宁可显示上一帧，也不要越界读。
 ///
 /// 色彩矩阵按高度选：>= 720 行用 BT.709，否则 BT.601。
-bool yuv420pToRgb32(const Scrcpy::VideoFrame& frame, QImage& image);
+bool nv12ToRgb32(const Scrcpy::VideoFrame& frame, QImage& image);
 
 } // namespace Yuv
 

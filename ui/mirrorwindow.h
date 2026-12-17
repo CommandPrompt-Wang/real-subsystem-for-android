@@ -24,7 +24,7 @@ class QWidget;
  *
  * ## 为什么先不做 GPU 渲染
  *
- * 解码出来是 YUV420P 三平面（见 videodecoder.h）。正经做法是把平面传成纹理、
+ * 解码出来是 YUV 平面（见 videodecoder.h）。正经做法是把平面传成纹理、
  * 在 shader 里做色彩矩阵与上采样（scrcpy 就这么干）。但那要引 QRhi / OpenGL /
  * D3D，代码量与风险都上一个量级。
  *

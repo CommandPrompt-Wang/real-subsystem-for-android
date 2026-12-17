@@ -11,7 +11,7 @@ inline int clamp8(int v)
 
 namespace Yuv {
 
-bool yuv420pToRgb32(const Scrcpy::VideoFrame& f, QImage& image)
+bool nv12ToRgb32(const Scrcpy::VideoFrame& f, QImage& image)
 {
     const int sourceW = f.size.width();
     const int sourceH = f.size.height();
@@ -26,16 +26,14 @@ bool yuv420pToRgb32(const Scrcpy::VideoFrame& f, QImage& image)
     // 是那种"平时好好的、换个码流就崩"的问题。
     const int chromaH = (sourceH + 1) / 2;
     const int chromaW = (sourceW + 1) / 2;
-    if (f.strideY < sourceW || f.strideU < chromaW || f.strideV < chromaW
-        || f.y.size() < f.strideY * sourceH || f.u.size() < f.strideU * chromaH
-        || f.v.size() < f.strideV * chromaH)
+    if (f.strideY < sourceW || f.strideUV < chromaW * 2
+        || f.data.size() < f.strideY * sourceH + f.strideUV * chromaH)
     {
         return false;
     }
 
-    const auto* yp = reinterpret_cast<const uchar*>(f.y.constData());
-    const auto* up = reinterpret_cast<const uchar*>(f.u.constData());
-    const auto* vp = reinterpret_cast<const uchar*>(f.v.constData());
+    const uchar* yp = f.yData();
+    const uchar* uvp = f.uvData();
 
     const bool bt709 = sourceH >= 720;
 
@@ -44,15 +42,14 @@ bool yuv420pToRgb32(const Scrcpy::VideoFrame& f, QImage& image)
         auto* dst = reinterpret_cast<QRgb*>(image.scanLine(j));
         const int sourceY = j * sourceH / targetH;
         const uchar* yRow = yp + sourceY * f.strideY;
-        const uchar* uRow = up + (sourceY / 2) * f.strideU;
-        const uchar* vRow = vp + (sourceY / 2) * f.strideV;
+        const uchar* uvRow = uvp + (sourceY / 2) * f.strideUV;
 
         for (int i = 0; i < targetW; ++i)
         {
             const int sourceX = i * sourceW / targetW;
             const int c = int(yRow[sourceX]) - 16;
-            const int d = int(up[(sourceY / 2) * f.strideU + (sourceX / 2)]) - 128;
-            const int e = int(vp[(sourceY / 2) * f.strideV + (sourceX / 2)]) - 128;
+            const int d = int(uvRow[(sourceX / 2) * 2]) - 128;
+            const int e = int(uvRow[(sourceX / 2) * 2 + 1]) - 128;
 
             int r;
             int g;

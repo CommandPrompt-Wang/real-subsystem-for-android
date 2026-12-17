@@ -1,6 +1,7 @@
 #include "toast.h"
 
 #include <QColor>
+#include <QEvent>
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHash>
@@ -19,7 +20,7 @@ namespace {
 /// 这是这个组件存在的主要理由（Ela 自己的提示条是 20）。
 constexpr int kMargin = 24;
 
-/// 固定宽度。宽度定死，高度才能只靠字体度量算出来（见 measureHeight）。
+/// 默认宽度。窗口太窄时收缩到窗口内，宽度仍能在弹出前算好（见 measureHeight）。
 constexpr int kWidth = 400;
 
 constexpr int kPaddingTop = 14;
@@ -59,9 +60,9 @@ constexpr int kReflowMs = 200;
 ///
 /// 要扣掉阴影外扩：窗口尺寸是**视觉尺寸**（含阴影），内容区是它内缩 kShadowWidth 之后
 /// 那块（见 paintEvent）。漏扣的话文字会比条本身宽，右边被切掉。
-int textWidth()
+int textWidth(int toastWidth)
 {
-    return kWidth - 2 * kShadowWidth - kPaddingLeft - kAccentBarWidth - kAccentGap
+    return toastWidth - 2 * kShadowWidth - kPaddingLeft - kAccentBarWidth - kAccentGap
            - kPaddingRight;
 }
 
@@ -165,14 +166,32 @@ void removeToast(QWidget* window, Toast* toast)
     }
 }
 
+void relayoutToasts(QWidget* window)
+{
+    auto it = toastStacks().find(window);
+    if (it == toastStacks().end() || it->isEmpty())
+    {
+        return;
+    }
+    int bottom = window->height() - kMargin;
+    for (Toast* item : *it)
+    {
+        item->fitWindowWidth(window->width());
+        const int y = bottom - item->height();
+        item->move(window->width() - kMargin - item->width(), y);
+        bottom = y - kStackGap;
+    }
+}
+
 } // namespace
 
-Toast::Toast(QWidget* parent, Kind kind, QString title, QString text, int displayMs)
+Toast::Toast(QWidget* parent, Kind kind, QString title, QString text, int displayMs, int width)
     : QWidget(parent)
     , m_title(std::move(title))
     , m_text(std::move(text))
     , m_kind(kind)
     , m_displayMs(displayMs)
+    , m_width(width)
 {
     // 不拦截鼠标：提示条只是通知，挡住了下面的按钮反而添乱。
     setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -181,8 +200,40 @@ Toast::Toast(QWidget* parent, Kind kind, QString title, QString text, int displa
     setObjectName(QStringLiteral("Toast"));
 
     // 尺寸是**视觉尺寸**（含阴影外扩那一圈），内容区在 paintEvent 里再内缩。
-    // 宽度是常量、高度由字体度量算出 —— 都事先知道，所以不需要"边动画边测量"。
-    setFixedSize(kWidth, measureHeight());
+    // 宽度在弹出前算好、高度由字体度量算出 —— 不需要"边动画边测量"。
+    setFixedSize(m_width, measureHeight());
+    if (parent)
+    {
+        parent->installEventFilter(this);
+    }
+}
+
+void Toast::fitWindowWidth(int windowWidth)
+{
+    const int width = qMin(kWidth, qMax(160, windowWidth - 2 * kMargin));
+    if (width == m_width)
+    {
+        return;
+    }
+    m_width = width;
+    setFixedSize(m_width, measureHeight());
+    update();
+}
+
+bool Toast::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Resize)
+    {
+        if (QWidget* win = qobject_cast<QWidget*>(watched))
+        {
+            auto it = toastStacks().find(win);
+            if (it != toastStacks().end() && !it->isEmpty() && it->first() == this)
+            {
+                relayoutToasts(win);
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void Toast::show(QWidget* anchor, Kind kind, const QString& title, const QString& text, int displayMs)
@@ -197,8 +248,10 @@ void Toast::show(QWidget* anchor, Kind kind, const QString& title, const QString
         return;
     }
 
-    // 挂到窗口上，坐标就能直接用窗口坐标系。
-    auto* toast = new Toast(win, kind, title, text, displayMs);
+    // 挂到窗口上，坐标就能直接用窗口坐标系。窄窗口（如竖屏投屏窗口）里收缩宽度，
+    // 窗口旋转改变宽高后由 eventFilter 重新贴边，否则 400 宽的提示条会从左边裁出去。
+    const int width = qMin(kWidth, qMax(160, win->width() - 2 * kMargin));
+    auto* toast = new Toast(win, kind, title, text, displayMs, width);
     // 落点要先算：此时栈里还没有它，算出来的位置在现有堆叠的上方。
     const QPoint rest = nextRestPosition(win, toast->size());
     pushToast(win, toast);
@@ -234,7 +287,7 @@ void Toast::popUp(const QPoint& rest)
 
 int Toast::measureHeight() const
 {
-    const int wrapWidth = textWidth();
+    const int wrapWidth = textWidth(m_width);
 
     int h = kPaddingTop + kPaddingBottom;
 
@@ -305,7 +358,7 @@ void Toast::paintEvent(QPaintEvent* event)
 
     // 文字
     const int x = qRound(content.left() + kPaddingLeft + kAccentBarWidth + kAccentGap);
-    const int wrapWidth = textWidth();
+    const int wrapWidth = textWidth(m_width);
     int y = qRound(content.top()) + kPaddingTop;
 
     const QFontMetrics titleMetrics(titleFont());

@@ -263,6 +263,8 @@ signals:
     void setTextResult(bool success, const QString& text);
     /// 虚拟屏已移除或目标应用已退出。主机收到后应立即收尾对应窗口。
     void virtualDisplayEnded(int displayId, quint8 reason);
+    /// 主屏旋转结果：bit0 = 旋转锁定已自动解锁。
+    void rotationStatusChanged(quint8 flags);
 
     /// 服务端报出了新建虚拟屏的 display id（见 virtualDisplayId()）。
     ///

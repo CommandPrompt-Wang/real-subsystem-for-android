@@ -1,5 +1,9 @@
 # Real Subsystem for Android™
 
+Click or scroll down for more languages:
+
+[English version](#eng)
+
 <div style="display: flex; align-items: center; gap: 8px;">
   <img src="misc/icon.svg" alt="Logo" width="64" height="64" />
   <p style="margin: 0;">
@@ -41,7 +45,7 @@
 - **采集限制**：按应用 UID 分离依赖 Android 13 及以上的播放采集能力，同一 UID 的多个虚拟屏不能拆分音轨。受保护或禁止采集的应用可能无声；旧版原生链路和 sndcpy 不能提供完整的应用分离与双端播放能力，界面会说明限制。
 - **独立音频线程**：音频混音、声卡写入和定时补充运行在独立工作线程，避免占用图形界面事件循环，开启声音时不再阻塞投屏帧派发。输出重建期间沿用稳定的可用性判据，不会因瞬时状态在本机与端机之间来回切换。
 
-音频路由中提供“同步系统音量”（默认开启）：本机播放跟随 Android 媒体音量，优先使用系统分贝曲线，旧设备可按音量索引估算；关闭后按 100% 基准播放。播放器自身增益和 Windows 音量仍然有效，此开关不改写 Android 实际音量。
+音频路由中提供“同步系统音量”（默认开启）：本机播放跟随 Android 媒体音量，优先使用系统分贝曲线，旧设备可按音量索引估算；关闭后按 100% 基准播放。播放器自身增益和 Windows 音量仍然有效，此开关不会改写 Android 实际音量。
 
 ### 键盘与鼠标输入
 
@@ -66,7 +70,7 @@
   </p>
 </div>
 
-投屏窗口返回按钮右侧提供“旋转屏幕”按钮（Sync 图标），分别操作当前主屏或应用虚拟屏。旋转后普通窗口尽量保持内容区高度，按新画面比例调整宽度；受桌面边界及最小尺寸限制时等比调整，最大化或全屏保持原状态。
+投屏窗口返回按钮右侧提供“旋转屏幕”按钮（Sync 图标），分别操作当前主屏或应用虚拟屏。主屏旋转锁定时点击会自动解锁本次旋转，并在投屏窗口提示“旋转解锁”，下次点击重新锁定；请求发出后画面方向未变化时，会在投屏窗口红色提示应用未响应旋转。旋转后普通窗口尽量保持内容区高度，按新画面比例调整宽度；受桌面边界及最小尺寸限制时等比调整，最大化或全屏保持原状态。
 
 应用虚拟屏标题栏提供“切到后台”：将现有任务移入 Android 主屏后台，停止该窗口的投屏和本机音频需求。再次从 RSA 打开时，当前进程内登记的后台任务会先按设备、开机标识及组件核对，再迁回虚拟屏。关闭按钮仍删除该窗口的任务。新建任务允许出现在 Android 最近任务列表中；应用自身排除最近任务时，后台操作会报告该限制。此功能使用 Android 11 及以上的任务事务接口，已在 TB710FU 上以 uid 2000 验证任务往返；其它 ROM 与页面内容保留仍需实测。
 
@@ -232,7 +236,7 @@ Root 分支已在 TB710FU 的隔离虚拟屏验证；该设备降权对照受到
 > 目前该项目核心功能仅主要在红米 Redmi Note 15 Pro+（代号 fluorite）和联想平板小新 Pro GT（代号 TB710FU）测试过，  
 > sndcpy 相关功能曾在华为 Nova 5（代号 SEA-AL00）测试过。
 >
-> - 理论上这三家的“私有问题”已覆盖了一大类情况，如仍有问题，请[报告 Issue](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues)
+> - 理论覆盖面仍有限，欢迎参与长期开放的[设备兼容性问题正向报告（中文）](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/6) / [Device compatibility positive report (English)](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/7)：仅收集各设备上功能正常可用的正向报告，用于统计兼容性覆盖面；遇到异常或缺陷请单独开 Issue 跟踪。
 >
 > 笔与触摸主要在联想平板小新 Pro GT 测试，转发亦在 fluorite 测试，由于作者的书写笔没有标准侧键和背键，因此相关功能仅完成自动化回归测试。
 
@@ -240,16 +244,12 @@ Root 分支已在 TB710FU 的隔离虚拟屏验证；该设备降权对照受到
 
 接下来优先处理投屏稳定性与性能，再扩展设备互联能力。具体实施顺序随实测结果调整。
 
-### 已修复
-
-- **虚拟屏间歇性卡顿**（2026-12-17）：根因是音频播放、混音和声卡写入此前运行在图形界面线程，音频首包或调度抖动会长时间占用事件循环，导致投屏帧成批延迟；关闭声音后卡顿同步消失。已将音频输出移至独立工作线程，保留原有物理路由判据，并修复输出重建期间在本机与端机之间来回切换的问题。`audio_output_probe --jitter` 自动回归通过。
-
-### 近期：性能与兼容性
+### 近期：性能、兼容性与互联基础
 
 | 工作 | 下一步目标 | 验证重点 |
 | --- | --- | --- |
-| 投屏帧路径优化 | 直接以 NV12 两平面（Y + UV）上传 OpenGL 并在着色器中转换，省去 CPU 重打包；复用硬件回读缓冲，避免每帧重新分配 | 保持 D3D11VA / 软件回退 / CPU 模式颜色一致；对比解码线程耗时、CPU 占用与资源占用。先做低风险优化，暂不改呈现架构 |
-| 设备与音频覆盖 | 补充 ARMv7、x86、x86_64 的实际设备验证，以及更多 Android 版本、耳机和笔设备组合 | 验证存储读写、只读、断线回收、音量同步与输出切换；补测倾斜、侧键和橡皮擦。已有交叉编译检查不替代真机验收 |
+| 设备与音频覆盖 | 通过长期开放的设备兼容性问题正向报告（[中文 #6](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/6) / [English #7](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/7)）征集更多 ROM、Android 版本、ARMv7/x86/x86_64 真机及耳机、笔设备组合上功能正常的案例，仅用于统计覆盖面；异常问题请单独开 Issue | 汇总功能覆盖矩阵；验证存储读写、只读、断线回收、音量同步与输出切换；补测倾斜、侧键和橡皮擦。已有交叉编译检查不替代真机验收 |
+| USB 网络共享与端口共享 | 实现本机端口映射（默认 `adb reverse`，按需支持端口段与自定义映射）；实现 Root 虚拟网卡，经 USB ADB 提供主机网络访问 | 端口映射验证同/异端口转发、端口占用与断线清理；虚拟网卡验证 TUN 创建与清理、IPv4 转发、与系统 Wi‑Fi 路由共存，以及异常退出后恢复原网络 |
 
 ### 后续：输入与桌面互联
 
@@ -359,6 +359,362 @@ adb_gone_tcp_serial=192.168.1.5:5555
 - **dsh-Go 项目**：其后台屏（background display）实现解决了部分厂商 ROM 上独立应用窗口显示不正确、窗口尺寸为 0、出现浮窗边框的问题。RSA 在虚拟屏应用窗口中处理同类兼容问题时参考了这一做法，未使用其代码。[dsh-Go](https://github.com/ccch1mneyyy/dsh-Go)
 
 
+
+---
+
+<div id="eng"></div>
+
+# Real Subsystem for Android™
+
+<div style="display: flex; align-items: center; gap: 8px;">
+  <img src="misc/icon.svg" alt="Logo" width="64" height="64" />
+  <p style="margin: 0;">
+    Android device management and interconnection tool for Windows, built with Qt 6 and the Fluent-style ElaWidgetTools library. It provides screen mirroring, multi-window app support, audio forwarding, and bidirectional storage access between your phone and PC.
+  </p>
+</div>
+
+<br clear="left" />
+
+---
+
+## Feature Overview
+
+### Screen Mirroring and App Multi-Window
+
+- **Desktop mirroring**: Uses the scrcpy protocol and decodes H.264 / H.265 with FFmpeg. Prefers D3D11VA hardware decoding with OpenGL rendering, falling back to software decoding when hardware decoding is unavailable. The "CPU decoding and rendering" switch switches both decoding and drawing to software; it takes effect the next time a mirror window is opened. Logs show the actual decoding backend.
+- **Standalone app windows**: Cast a specific Android app into its own Windows window, running alongside full-device mirroring without interfering with it. Each window can be resized and fullscreened independently. Windows show the app name and icon, falling back to a default icon if it has not loaded. Windows taskbar entries are grouped by app package name.
+- **Respond to new app windows**: When an app opens a new window of its own (for example a mini-program inside WeChat, or a new Edge window), an additional mirror window is created on the desktop. New windows are detected through the device task stack. This is enabled by default and can be disabled in "Settings → Compatibility → Try responding to new window creation"; when disabled, new windows stay inside the original mirror window.
+- **Window state memory**: Window size and position are remembered per device and app and restored the next time they are opened.
+
+<div class="media-card">
+  <img
+    src="assets/img/screen-and-app-windows.png"
+    alt="Multiple windows can run at the same time"
+  />
+  <p class="desc">
+    Multiple windows can run at the same time
+  </p>
+</div>
+
+### Audio Forwarding
+
+- **Automatic link selection by Android version**:
+  - Android 11 and above: native scrcpy audio channel, 48000 Hz stereo 16-bit PCM.
+  - Android 10: sndcpy link; the app automatically handles installation and authorization guidance.
+- **Audio routing**: In "Settings → Mirroring and Device → Audio Routing", connect audio sources (main screen, virtual displays, and Android's current headset source) to the two destinations "Android device" and "Host". Many-to-many connections and multi-source mixing are supported. By default the main screen stays on Android and virtual displays are sent to the host; changes are saved and take effect immediately. The host always uses the Windows default audio output, and multiple sources are deduplicated when mixed; playback stays on Android when the output is unavailable.
+- **System output and headset routing**: When Android is using a headset, main-screen audio follows the "Headset" row; otherwise it follows the "Main screen" row. If the headset row is connected only to the host, audio is redirected to the PC; if connected to both destinations, it plays on both ends. Headsets on the PC side are managed by Windows system audio output.
+- **Capture limitations**: Per-app UID separation relies on the playback capture capability of Android 13 and above; multiple virtual displays with the same UID cannot be split into separate audio tracks. Protected apps or apps that disallow capture may be silent; older native paths and sndcpy cannot provide complete per-app separation and dual-end playback, and the UI explains these limitations.
+- **Dedicated audio thread**: Mixing, audio device writes, and scheduled refills run on a dedicated worker thread instead of occupying the GUI event loop, so enabling audio no longer blocks mirror frame dispatch. During output rebuilds, a stable availability criterion is used, preventing rapid switching between host and device due to transient state.
+
+Audio routing includes "Sync system volume" (enabled by default): host playback follows Android media volume, preferring the system decibel curve where available and estimating by volume index on older devices; when disabled, playback uses 100% as the baseline. The player's own gain and Windows volume still apply; this switch does not modify Android's actual volume.
+
+### Keyboard and Mouse Input
+
+- **Suppress the phone's soft keyboard**: While operating a mirror window, a virtual hardware keyboard is registered through UHID to prevent the phone's soft keyboard from covering the screen; it is unregistered immediately when the window loses focus and the phone's input method resumes.
+- **Support host IME**: Text can be entered into mirror windows using the Windows input method.
+- **Input mapping**: In "Settings → Mirroring and Device → Input Mapping", choose the output type for mouse, pen, and touch. Each input can be connected to at most one output, while multiple inputs may feed the same output; disconnect a connection to disable that input. Changes are saved globally and take effect immediately; switching releases the old output, and in-progress gestures must be lifted before pressing again. When multiple inputs share mouse or pen output, the input pressed first owns the pointer; touch output keeps independent touch points, up to 10 fingers. Hover or click a yellow connection to see details about a missing capability.
+- **Touchscreen input**: Full-device mirror and app virtual-display windows can forward up to 10 touch points, supporting multi-touch and passing pressure reported by the device. Unlifted points are released when the window loses focus, is hidden, or touch is cancelled. Remote desktop software must support native multi-touch forwarding.
+
+Touch input has been verified with ten-finger reception, all-points-up zeroing, and real operation in Android apps; the duplicate synthetic mouse forwarding issue in Notein was fixed and retested.
+
+- **Native stylus**: Receives Qt pen events and injects them through the matching server as Android stylus or eraser events, carrying position, pressure, tilt, hover, and side buttons. State is released when the window loses focus, is hidden, or the pen leaves range. Data depends on what the pen device and remote software actually provide; barrel rotation is not forwarded yet. Verified through local event regression, Android 16 control-channel tests, and real Notein operation.
+
+Real pen input and pressure have been verified on the host by the user; the duplicate menu trigger caused by pen clicks was fixed and retested. The current test pen does not support tilt or side buttons, so those fields and the eraser have only automated or control-channel verification and still need hardware testing.
+
+<div class="media-card">
+  <img
+    src="assets/img/local-ime.png"
+    alt="Using the Windows input method in Android File Manager"
+  />
+  <p class="desc">
+    Using the native Windows input method
+  </p>
+</div>
+
+A "Rotate screen" button (Sync icon) sits to the right of the back button in mirror windows and rotates the current main display or app virtual display. When the main display is rotation-locked, clicking it unlocks rotation for that rotation and shows "Rotation unlocked" in the mirror window, then re-locks on the next click. If the screen orientation does not change after the request is sent, the window shows a red notice that the app did not respond to rotation. After rotation, normal windows keep their content height where possible and adjust width to the new aspect ratio; when constrained by desktop bounds or minimum size they scale proportionally, while maximized or fullscreen windows stay as they are.
+
+App virtual-display title bars provide "Move to background": move the existing task to the Android main-screen background and stop this window's mirroring and host audio demand. When opened from RSA again, background tasks registered in the current process are checked by device, boot ID, and component before being moved back to the virtual display. The close button still removes the window's task. New tasks are allowed to appear in Android Recents; if the app itself excludes Recents, the background action reports that limitation. This feature uses the Android 11+ task transaction API and has been verified for a task round trip on TB710FU with uid 2000; other ROMs and page-content preservation still need testing.
+
+### Bidirectional Storage Access
+
+- **Mount phone storage as a PC drive (Android → Windows)**
+  - Maps a phone storage directory (default `/sdcard`) to a network drive in Windows Explorer.
+  - Transfers are encrypted end-to-end with SMB 3 and validated for paths and access permissions.
+    - Limited read-only support is provided for SMB 2.1.
+  - Browse, copy, and edit files directly in Explorer.
+  - Android symlinks appear as Windows reparse points; targets can be read and links inside the shared root can be accessed. Directory links appear as folders with arrows in Explorer. Broken links, loops, and out-of-root links are still detected.
+  - "Namespace writes" is enabled by default, allowing symlink creation, deletion, and rename on read-write mounts. Created links only accept relative targets inside the shared root. When disabled, writes are limited to the contents of existing files.
+- **Share PC directories with the phone (Windows → Android)**
+  - Provides 2 ways to share PC directories with the phone:
+    - **SMB service**: Configure multiple local directory nodes and connect from any SMB-capable file manager on the phone; supports the current Windows account, fixed credentials, or a one-time random password.
+    - **Emulated disk (Root required)**: After Root authorization, register a public storage volume (Stub Volume) named `Windows` in Android so the system file manager can directly access the PC directory.
+  - **Access boundaries**: Path escapes are blocked, unauthorized writes are rejected, connections and active volumes are cleaned up after disconnects, and a write barrier is preserved.
+  - **Open device Shell**: With an online device selected, click "Open Shell" to open an interactive ADB Shell in a standalone Windows console. If the device currently has an active emulated-disk mount, the Shell provides `pcpath <absolute Windows path>` to convert a path into the corresponding Android volume path; conversion does not access the target file, and existence is left to subsequent commands. The mapping only includes volumes and nodes mounted when the Shell starts, and associated Shells are closed before the corresponding mount stops; a normal Shell does not auto-mount emulated disks, and SMB shares do not provide `pcpath` mappings. The startup banner can be disabled with `RS4A_NOBANNER=1`. Currently the Shell launcher is only available on Windows.
+
+<div class="media-card">
+  <img
+    src="assets/img/bidirectional-storage.png"
+    alt="Android and Windows access each other's file systems bidirectionally"
+  />
+  <p class="desc">
+    Left: PC share nodes on Android. Right: Windows Explorer browsing phone storage. Background: bandwidth estimation UI
+  </p>
+</div>
+
+### Device Discovery and Status
+
+- Supports wired USB debugging and wireless Wi-Fi connections.
+- Automatically discovers devices with wireless debugging enabled via mDNS (DNS-SD) and provides a graphical pairing-code flow.
+- Shows device model, battery level, USB link speed, and real-time transfer bandwidth charts.
+
+<div class="media-card">
+  <img
+    src="assets/img/device-connection.png"
+    alt="Main interface"
+  />
+  <p class="desc">
+    Main interface
+  </p>
+</div>
+
+### Interface
+
+- Uses the ElaWidgetTools control library and supports Mica material on Windows 11.
+- Provides light and dark themes, optionally following the system theme.
+
+## Requirements
+
+### PC
+
+| Item | Requirement |
+|---|---|
+| Operating system | Windows 10 or Windows 11 |
+| Architecture | x86_64 |
+| Hardware decoding | Integrated or discrete GPU supporting H.264 / H.265 (optional) |
+
+### Android
+
+| Feature | Requirement |
+|---|---|
+| Mirroring and app windows | Android 5.0 (API 21) or above; Developer options and USB debugging enabled |
+| Audio forwarding | Android 10 or above |
+| Emulated disk | Root permission required (KernelSU / Magisk / APatch, etc.) |
+
+Except for emulated disk, no feature requires Root.
+
+Native Android storage components are built in four variants: `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`; the primary ABI of the device is selected at deployment time. The SMB service, SMB relay, and emulated-disk client each provide corresponding binaries; the scrcpy server and volume-management JAR use common DEX and are not duplicated per ABI. Build checks for newly added architectures and real-device acceptance are tracked separately; passing cross-compilation does not mean the corresponding device has been validated.
+
+## Usage
+
+### Connecting a Device
+
+**USB connection**
+
+1. Enable "Settings → Developer options → USB debugging" on the phone.
+2. Connect a data cable and allow the authorization prompt on the phone.
+3. The device appears in RSA's device list.
+
+**Wi-Fi connection**
+
+1. Connect the phone and PC to the same LAN.
+2. Enable "Wireless debugging" in the phone's Developer options.
+3. The device appears automatically via mDNS; click the pairing button and enter the pairing code to connect.
+   - If automatic discovery really does not work, try manually entering the device's IP address and port.
+
+### Starting Mirroring
+
+- **Full-device mirroring**: Click "Start mirroring" on a device card to open the device screen window, which can be controlled with the PC mouse and keyboard.
+- **Standalone app windows**: Expand the device card's app list and double-click any app to cast it into a separate window.
+
+### Mounting Phone Storage as a PC Drive
+
+1. Expand the "Mount phone file system" drawer.
+2. Confirm the mount path (default `/sdcard`).
+3. Click "Mount".
+4. After mounting succeeds, a drive letter is assigned automatically and the network drive appears in Windows "This PC".
+
+#### Creating Symbolic Links
+
+On Android file systems that support symlinks, after mounting read-write with "Namespace writes" enabled, you can create file links with `mklink` or directory links with `mklink /D`. The target must be a relative path inside the shared root.
+
+- **Windows permissions**. Under default permissions, standard terminals lack `SeCreateSymbolicLinkPrivilege`. Even with Developer Mode enabled, you may get "Access denied" on an SMB-mounted drive. Restart RSA as administrator and remount, then run `mklink` from an elevated terminal. [Create symbolic links permission](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/create-symbolic-links)
+- **Drive-letter visibility**. Elevated terminals usually cannot see mapped drives created by non-elevated processes. `EnableLinkedConnections` lets linked UAC logon sessions share those mappings. [Microsoft mapped-drive documentation](https://learn.microsoft.com/zh-cn/troubleshoot/windows-client/networking/mapped-drives-not-available-from-elevated-command)
+- **Android storage**. `/sdcard` and `/storage/emulated/0/` use FUSE and cannot contain symlinks. Elevating Windows permissions cannot change this limitation.
+
+You can also click the ⓘ icon next to the "Mount phone file system" title to view this note.
+
+### Sharing PC Directories with the Phone
+
+**Method 1: SMB service (no Root)**
+
+1. Go to "Settings → Mirroring and Device → PC file system sharing settings".
+2. Add local directories to share in the node editor, for example node `work` mapped to `D:\WorkProjects`.
+3. Start sharing, then connect from any SMB-capable file manager on the phone using the address and port shown by RSA.
+
+**Method 2: Emulated disk (Root required)**
+
+1. Configure nodes as above first.
+2. On the device page, click "Mount emulated disk" and grant Root.
+3. A storage volume named `Windows` appears in the phone's system file manager.
+
+The emulated-disk volume ID is stored in the phone's Root private directory and remains unchanged when remounting the same device; session tokens are still generated randomly each time. While mounted, a read-only barrier is placed under the file system; after disconnecting the barrier remains to reject writes to the old path and disappears after a reboot. To change the ID, unmount the emulated disk first, then choose "Reset emulated disk ID" on the device page and confirm; saved volume paths and document records for the old ID may become invalid, and the old barrier remains until reboot. If a residual volume cannot be attributed, the program refuses automatic cleanup and reports an error; close old-version emulated-disk sessions before upgrading.
+
+"Auto-clean mount points" on the device page is off by default. In the indeterminate state, only residual directories containing no files or other non-directory entries are cleaned before mounting; if files are found, their count is reported and mounting stops. When fully checked, attributed residual directories and their files are deleted before mounting, so make sure the data is no longer needed. This setting is saved after confirming the risk and is used by later mounts.
+
+If a residual volume still appears in the system after an abnormal disconnect, stop the emulated-disk session first and then use "Force-clean residual volumes" on the device page. This only handles volumes confirmed to belong to this program, does not delete shared files, and preserves the read-only protection layer; if an abnormal interruption left multiple residual volumes with the same ID, they are destroyed one by one before cleaning the directory, without rebooting the phone.
+
+## Usage Tips
+
+- **Soft keyboard**: The phone's soft keyboard does not appear while a mirror window has focus; after leaving or minimizing the window, the phone input method resumes normally without manual switching.
+- **Audio**:
+  - Android 11 and above use the native PCM stream directly.
+  - On Android 10, the audio helper service ([sndcpy](third_party/sndcpy-payload/LICENSE)) is installed automatically on first use; allow "Start recording or casting" on the phone.
+  - Audio is forwarded according to the audio routing and currently open desktop or app mirror windows.
+- **Security**:
+  - Phone storage mounting uses SMB 3 encryption and rejects out-of-scope path access.
+  - Read-only mode can be enabled when sharing PC directories.
+
+## Known Limitations
+
+1. **Some app shortcuts require extra launch permissions**
+
+App shortcuts choose an available backend in the order Shell → helper APK → Root. Shell and Root are implemented; the helper APK execution interface is reserved.
+
+Shell is used by default. For shortcuts that are explicitly rejected because a component is not exported, enable "Use Root to launch restricted shortcuts" in "Settings → Compatibility → Input and keyboard"; without a helper APK, after verifying `su` authorization the shortcut is launched as Root on the target virtual display. This switch is off by default and does not change Root settings for normal app launch or file systems.
+
+The Root branch has been verified on the isolated virtual display of TB710FU; the demoted comparison on that device was affected by system hooks, so the actual fallback chain on non-Root devices still needs verification. When execution times out or the result is unknown, other backends are not retried automatically. Restricted shortcuts may still be unavailable without Root or helper APK capability.
+
+2. **App new-window detection and compatibility**
+
+The program detects newly opened or reopened app windows through the device task stack and creates separate mirror windows for them. Multi-window tested in WPS Office and Microsoft Edge, and mini-program windows in WeChat, QQ, Alipay, etc. showed no issues so far. If you find a problem, please [open an issue](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues).
+
+This feature is enabled by default and can be disabled in "Settings → Compatibility → Try responding to new window creation"; when disabled, new app windows stay in the original mirror window. Normal closing deletes the corresponding task; to keep the page, use "Move to background".
+
+"Settings → Compatibility → Mirroring and window → Reduce resolution when the encoder is constrained" is enabled by default: when the encoder is constrained, the target virtual-display resolution and app layout are preserved and only the video stream is scaled down proportionally before retrying (subject to encoder pixel-alignment requirements). Disabling it keeps the original encoder-constraint fallback behavior, which may change virtual-display layout and aspect ratio. Changes take effect in newly opened mirror sessions.
+
+> Currently the core features have mainly been tested on Redmi Note 15 Pro+ (codename fluorite) and Lenovo Xiaoxin Pro GT (codename TB710FU),  
+> and sndcpy-related features were tested on Huawei Nova 5 (codename SEA-AL00).
+>
+> - Coverage is still limited. You are welcome to join the long-term [Device compatibility positive report (Chinese)](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/6) / [Device compatibility positive report (English)](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/7): these only collect positive reports of features that work normally on each device to track compatibility coverage; please open a separate issue for errors or defects.
+>
+> Pen and touch were mainly tested on Lenovo Xiaoxin Pro GT, and forwarding was also tested on fluorite. Because the author's pen has no standard side buttons or back buttons, those features have only automated regression tests.
+
+## Roadmap
+
+Next, mirroring stability and performance come first, then device interconnection capabilities. The implementation order may change based on real-world testing.
+
+### Near Term: Performance, Compatibility, and Connectivity Foundations
+
+| Work | Next goal | Validation focus |
+| --- | --- | --- |
+| Device and audio coverage | Collect cases where features work normally across more ROMs, Android versions, ARMv7/x86/x86_64 real devices, and headset/pen combinations through the long-term compatibility positive reports ([Chinese #6](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/6) / [English #7](https://github.com/CommandPrompt-Wang/real-subsystem-for-android/issues/7)); for coverage statistics only, open a separate issue for problems | Build a feature coverage matrix; validate storage read/write, read-only, disconnect cleanup, volume sync, and output switching; test tilt, side buttons, and eraser. Existing cross-compile checks are not a substitute for real-device acceptance |
+| USB network sharing and port sharing | Implement local port mapping (default `adb reverse`, with port ranges and custom mappings as needed); implement a Root virtual NIC that provides host network access over USB ADB | For port mapping, validate same/different-port forwarding, port conflicts, and disconnect cleanup; for the virtual NIC, validate TUN creation and cleanup, IPv4 forwarding, coexistence with system Wi‑Fi routing, and restoring the original network after abnormal exit |
+
+### Later: Input and Desktop Interconnection
+
+| Work | Goal and scope |
+| --- | --- |
+| Map keyboard/mouse to gamepad or touch | Add button, joystick, and touch-layout mapping to existing input mapping, preferring the ADB control channel and Android UHID. First version targets one gamepad and one active window, and pauses mapping while typing text or on manual pause |
+| Phone notification sync | Incrementally forward phone notifications to Windows notifications, handling updates and deduplication. First stage is phone → PC only; no replies, read-state sync, or notification history archiving |
+| Mirror-window drag and drop | Convert text dropped into a window and shared files into content usable on the device, distinguish local paths in emulated disks from SMB access entry points, and clearly show results |
+| App shortcut launch | Validate available launch APIs and execution identities, improve messages for non-exported component launch failures, and distinguish normal-permission vs Root-enabled capabilities |
+| Optional unified Android helper app | Evaluate centralizing capabilities that genuinely need app identity into one on-demand helper APK with unified deployment and authorization; the existing ADB shell service continues to handle mirroring, input, and other already-supported capabilities |
+| [Postponed] GPU video-frame passthrough | Zero-copy aims to remove CPU pixel copies between decoding and presentation. It is not currently the main performance bottleneck. The main benefit is lower per-frame latency and CPU usage, but end-to-end changes are complex with compatibility risks, so it is postponed |
+
+## Support This Project
+
+While testing the new-window response feature, due to WeChat's delayed response, I accidentally opened a low-quality short-drama mini-program and stayed there for several minutes; my browsing history was polluted, and interest recommendations on every platform collapsed...
+
+If this project has helped you, or you sympathize with the author's mental damage and work injury from that incident, please click **Star** in the top-right corner for a little comfort!
+
+## Building from Source
+
+> This project has complicated dependencies and a relatively painful build. Even on the author's PC, a fully clean build with 32 threads takes close to ten minutes; on GitHub CI it takes about 15 minutes with an effective cache and close to 20 minutes without one.
+>
+> Therefore, using the preconfigured GitHub CI is recommended. If you must build locally (for development), follow the configuration below.
+>
+> Build complexity will be reduced later, which will also help possible future cross-platform work.
+
+| Item | Requirement |
+|---|---|
+| Operating system | Windows 10 / 11 64-bit |
+| Qt | Qt 6.11.1 (`llvm-mingw_64` kit, Clang 17) |
+| Multimedia library | FFmpeg (must include `libavcodec` and `libavutil`) |
+| Helper-service toolchain | Go 1.26+, JDK 8+ |
+| Build tools | CMake 3.19+, Ninja |
+
+> Theoretically, Qt versions between 6.5 and 6.11.1 *should* build. Qt 6.11.0 builds, but has obvious popup rendering issues: context menus and other popup controls show abnormal gray edges.
+>
+> In short, using 6.11.1 directly is recommended.
+
+```powershell
+# Adjust to your actual installation paths
+$env:PATH = "F:\Qt\6.11.1\llvm-mingw_64\bin;F:\Qt\Tools\llvm-mingw1706_64\bin;F:\Qt\Tools\Ninja;F:\Qt\Tools\CMake_64\bin;" + $env:PATH
+
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release `
+      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ `
+      -DCMAKE_PREFIX_PATH=F:/Qt/6.11.1/llvm-mingw_64 `
+      -DCMAKE_MAKE_PROGRAM=F:/Qt/Tools/Ninja/ninja.exe
+
+cmake --build build-release
+```
+
+### Test Configuration
+
+#### Optional Real-Device Regression
+
+Run on Windows with an authorized test device. The PowerShell examples below assume `build/desktop-debug` is configured and Qt and adb are in PATH. Replace `$wifi` and `$usb` with the wireless address and USB serial of the same device from `adb devices`.
+
+```powershell
+cmake --build build/desktop-debug --target scrcpy_tunnel_test
+./build/desktop-debug/scrcpy_tunnel_test.exe (Get-Command adb).Source $usb
+./smb/test-share.ps1 -Serial $wifi -DriveSwitch -DisconnectWireless
+./smb/test-share.ps1 -Serial $wifi -DriveSwitch -DisconnectWireless -UsbSerial $usb
+```
+
+The mirroring test temporarily occupies this reverse endpoint and checks forward connection establishment, video and control channels, and mapping cleanup on exit. The last two commands **disconnect the specified wireless ADB connection**; end other sessions on that connection first. The script uses two isolated directories to verify drive-letter reuse and old-handle invalidation, and restores the wireless connection at the end. Real-device tests do not run automatically with CTest.
+
+#### Local Test Data
+
+Some tests validate against real text output from local adb (device serial numbers, wireless debugging addresses). These values vary by user and are not committed, so create `testconfig.local` in the repository root:
+
+```ini
+# Target device adb serial, USB or wireless
+adb_gone_serial=<device serial>
+
+# Wireless debugging address, in IP:port form
+adb_gone_tcp_serial=192.168.1.5:5555
+```
+
+Lines starting with `#` or `;` are comments; blank lines and unrecognized keys are ignored. The environment variable `RS4A_TESTCONFIG` can point to another path. If the file is missing or lacks the keys above, related tests exit with code 2 and print instructions for creating it.
+
+## License
+
+This project is released under the **GNU General Public License v3 (GPLv3)**; see [LICENSE](LICENSE) for the full text.
+
+A Chinese reference translation is also provided at [LICENSE.zh-CN.md](LICENSE.zh-CN.md). It is an unofficial community-maintained translation, **for reference only and without legal effect**; the English original [LICENSE](LICENSE) governs terms and legal effect.
+
+## Credits, References, and Acknowledgments
+
+### Components Distributed with the Program
+
+- **[pinyin-data](https://github.com/mozillazg/pinyin-data)** (MIT, 0.16.1, commit `056e333e26926c3f532519264ec32a6c71aafed2`): offline Chinese character pronunciation dictionary embedded as a program resource; app search supports full-pinyin prefixes, initials prefixes, and polyphonic candidates without jieba or an extra runtime. The conversion cache keeps at most 1024 names. It matches candidate pronunciations rather than disambiguating by word, so polyphonic mismatches are possible; the license is output with the installation under `licenses/pinyin-data/`.
+
+- **[ElaWidgetTools](https://github.com/Liniyous/ElaWidgetTools)** (MIT): Fluent-style Qt widget library.
+- **[Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)** (Apache-2.0): screen mirroring protocol and server.
+- **[rom1v/sndcpy](https://github.com/rom1v/sndcpy)** (MIT): Android 10 audio forwarding.
+- **[go-smb-server](https://github.com/sonroyaalmerol/go-smb-server)** (MIT): SMB server based on upstream commit `d07dc723a292`; local modifications cover Android storage access, Windows client compatibility, and read-only control.
+- **[go-fuse](https://github.com/hanwen/go-fuse/tree/v2.12.1)** (New BSD): user-space FUSE library used for Android emulated disks; the build copy adds a 32-bit Linux splice return-type compatibility fix (`cmake/PrepareGoFuse.cmake`), while the module cache stays unchanged.
+- **Go runtime and x/sys, x/crypto** (BSD-3-Clause): runtimes and standard libraries for helper programs.
+
+License texts are in the `smb/` directory of the distribution; versions are based on each module's `go.mod` and the `go version -m` output of the built artifacts.
+
+### Platform and Design References
+
+- **Android Open Source Project**: Compared against vold's stub-volume implementation and the system storage service mount flow to verify deferred scanning during lock screen, volume registration, document-root discovery, and revocation. RSA calls ROM-provided interfaces on the device. [vold VolumeManager](https://android.googlesource.com/platform/system/vold/+/refs/heads/main/VolumeManager.cpp) · [Android 16 StorageManagerService](https://android.googlesource.com/platform/frameworks/base/+/android16-release/services/core/java/com/android/server/StorageManagerService.java)
+- **LineageOS project**: Compared stub-volume mounting and ExternalStorageProvider handling of volume names, visibility, and ejection against lineage-23.0 sources during debugging. [StubVolume.cpp](https://github.com/LineageOS/android_system_vold/blob/lineage-23.0/model/StubVolume.cpp) · [ExternalStorageProvider.java](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.0/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java)
+- **Cygwin project**: Its user guide notes on drive letters, path mapping, and symbolic links informed how Windows storage is presented in a single directory tree. RSA's read-only directory service is implemented in Go and does not require Cygwin at runtime. [Cygwin User's Guide, Chapter 3](https://cygwin.com/cygwin-ug-net/using.html)
+- **dsh-Go project**: Its background-display implementation resolved independent app-window display issues on some vendor ROMs, such as incorrect rendering, zero window size, and floating-window borders. RSA referenced that approach for similar compatibility issues in virtual-display app windows without using its code. [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go)
 
 <style>
 .media-card {

@@ -33,6 +33,7 @@
 #include <QTextStream>
 
 #include <cstdio>
+#include <cstring>
 
 #include "ffmpegvideodecoder.h"
 #include "h26xconfigmerger.h"
@@ -342,10 +343,10 @@ bool looksGreen(const Rgb& c) { return c.g >= 80 && c.g <= 180 && c.r <= 60 && c
 /// 把解码帧转成位图；失败返回空 QImage。
 QImage toImage(const VideoFrame& f)
 {
-    // yuv420pToRgb32() 需要目标画布已有尺寸；默认构造的 QImage 是 0×0，
+    // nv12ToRgb32() 需要目标画布已有尺寸；默认构造的 QImage 是 0×0，
     // 会直接走 source/target 检查的失败分支，所有像素断言都会变成“空图”。
     QImage img(f.size, QImage::Format_RGB32);
-    if (!Yuv::yuv420pToRgb32(f, img))
+    if (!Yuv::nv12ToRgb32(f, img))
     {
         return QImage();
     }
@@ -383,11 +384,11 @@ void testSolidRed()
             geometryOk = false;
             continue;
         }
-        // 平面数据量与 stride / 尺寸必须自洽，否则渲染层会越界读。
+        // NV12 平面数据量与 stride / 尺寸必须自洽，否则渲染层会越界读。
+        const int chromaW = 32;
         const int chromaH = 32;
-        if (f.strideY < 64 || f.strideU < 32 || f.strideV < 32
-            || f.y.size() < f.strideY * 64 || f.u.size() < f.strideU * chromaH
-            || f.v.size() < f.strideV * chromaH)
+        if (f.strideY != 64 || f.strideUV != chromaW * 2
+            || f.data.size() != 64 * 64 + f.strideUV * chromaH)
         {
             geometryOk = false;
             continue;
@@ -534,6 +535,32 @@ void testHevcNormalSize()
     }
 }
 
+void testNv12OddDimensions()
+{
+    qInfo("== NV12 奇数有效尺寸（stride / 平面长度边界）==");
+    VideoFrame f;
+    f.size = QSize(5, 3);
+    f.strideY = 5;
+    f.strideUV = ((5 + 1) / 2) * 2;
+    f.data = QByteArray(f.strideY * f.size.height()
+                            + f.strideUV * ((f.size.height() + 1) / 2),
+                        char(128));
+    CHECK(f.isValid());
+    // 有限范围黑（Y=16）与中性色度（UV=128）应为黑色。
+    memset(f.data.data(), 16, f.strideY * f.size.height());
+    memset(f.data.data() + f.yPlaneSize(), 128,
+           f.data.size() - f.yPlaneSize());
+    QImage img(f.size, QImage::Format_RGB32);
+    CHECK(Yuv::nv12ToRgb32(f, img));
+    const Rgb black = pixelAt(img, 4, 2);
+    CHECK(black.r <= 2 && black.g <= 2 && black.b <= 2);
+
+    // stride 不足以容纳 ceil(width/2)*2 字节时必须拒绝，不能越界读。
+    f.strideUV = 4;
+    QImage bad(f.size, QImage::Format_RGB32);
+    CHECK(!Yuv::nv12ToRgb32(f, bad));
+}
+
 void testErrorPaths()
 {
     qInfo("== 错误路径 ==");
@@ -632,6 +659,7 @@ int main(int argc, char** argv)
     testHalfRedBlue();
     testHevcGreen();
     testHevcNormalSize();
+    testNv12OddDimensions();
     testConfigMustBeMerged();
     testErrorPaths();
     testSessionRebuild();

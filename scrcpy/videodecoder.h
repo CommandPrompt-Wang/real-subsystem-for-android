@@ -11,17 +11,15 @@
 namespace Scrcpy {
 
 /**
- * 解码出的一帧画面。
+ * 解码出的一帧画面，按紧密打包的 NV12 保存：
+ *   Y 平面（w×h）后紧跟交错 UV 平面（(w+1)/2 × (h+1)/2，每像素 2 字节）。
  *
- * 刻意保持 **YUV420P 三平面**、不在解码层转 RGB：
- *   - 色度上采样与色彩矩阵是渲染层的活（scrcpy 也是在 shader 里做的），
- *   - 解码层因此不必依赖 swscale，接口更薄，
- *   - 将来换硬解（D3D11VA / MediaCodec）时这层签名不用动 —— 硬解出来的
- *     也还是 YUV 平面（或在 GPU 侧的纹理句柄，届时用另一条路径表达）。
+ * 不在解码层转 RGB，色度上采样与色彩矩阵留给渲染层或 CPU 转换。
+ * 硬解（D3D11VA）回读本来也是 NV12；保持 NV12 可以省去 CPU 拆成
+ * YUV420P 三平面的重打包，GPU 只需上传 Y 与 UV 两张纹理。
  *
- * ⚠️ 当前实现按值存平面（每次深拷贝）。1080p 一帧约 3 MB，60fps 下就是
- * 180 MB/s 的 memcpy —— 能跑，但不理想。后续要优化时，这里换成引用计数的
- * 共享缓冲（甚至直接持有解码器的 AVFrame 引用），**接口形状不变**。
+ * ⚠️ 当前实现每帧仍把回读结果拷贝进新的 QByteArray（跨线程所有权），
+ * 但硬件回读用的 AVFrame 缓冲会在解码器内复用，不再每帧重新分配。
  */
 struct VideoFrame
 {
@@ -29,20 +27,37 @@ struct VideoFrame
     /// 编码器不守规矩时 scrcpy 会告警但仍按实际尺寸渲染（decoder.c:81-96）。
     QSize size;
 
-    QByteArray y; ///< 亮度平面
-    QByteArray u; ///< 色度平面 Cb
-    QByteArray v; ///< 色度平面 Cr
+    /// 紧密打包的 NV12：前 strideY×height 字节是 Y，接着是 UV。
+    QByteArray data;
 
-    /// 每行字节数。YUV420P 下 u/v 的宽高都是 y 的一半，但 stride 不一定等于宽度
-    /// （解码器为了对齐会补齐），所以必须单独带出来，不能靠 size 现算。
+    /// 每行字节数。对外保证紧密打包：strideY == width，
+    /// strideUV == ((width + 1) / 2) * 2。
     int strideY = 0;
-    int strideU = 0;
-    int strideV = 0;
+    int strideUV = 0;
 
     /// 显示时间戳，单位与设备端一致（微秒）。-1 表示本帧没有有效 pts。
     qint64 pts = -1;
 
-    bool isValid() const { return !size.isEmpty() && !y.isEmpty(); }
+    int chromaWidth() const { return (size.width() + 1) / 2; }
+    int chromaHeight() const { return (size.height() + 1) / 2; }
+    int yPlaneSize() const { return strideY * size.height(); }
+    const uchar* yData() const { return reinterpret_cast<const uchar*>(data.constData()); }
+    const uchar* uvData() const
+    {
+        return reinterpret_cast<const uchar*>(data.constData()) + yPlaneSize();
+    }
+
+    bool isValid() const
+    {
+        if (size.isEmpty() || strideY <= 0 || strideUV <= 0)
+        {
+            return false;
+        }
+        const int cw = chromaWidth();
+        const int ch = chromaHeight();
+        return strideY >= size.width() && strideUV >= cw * 2
+            && data.size() >= yPlaneSize() + strideUV * ch;
+    }
 };
 
 /**

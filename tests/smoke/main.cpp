@@ -593,11 +593,10 @@ int main(int argc, char **argv)
             Scrcpy::VideoFrame frame;
             frame.size = feedSize;
             frame.strideY = feedSize.width();
-            frame.strideU = (feedSize.width() + 1) / 2;
-            frame.strideV = frame.strideU;
-            frame.y = QByteArray(frame.strideY * feedSize.height(), char(90));
-            frame.u = QByteArray(frame.strideU * ((feedSize.height() + 1) / 2), char(120));
-            frame.v = QByteArray(frame.strideV * ((feedSize.height() + 1) / 2), char(160));
+            frame.strideUV = ((feedSize.width() + 1) / 2) * 2;
+            frame.data = QByteArray(frame.strideY * feedSize.height()
+                                        + frame.strideUV * ((feedSize.height() + 1) / 2),
+                                    char(128));
             window->presentFrameYuv(frame);
         };
 

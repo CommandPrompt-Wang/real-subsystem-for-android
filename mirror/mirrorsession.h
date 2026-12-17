@@ -99,6 +99,8 @@ private:
     void syncInitialFrameSize();
     void onDecoderReady(const QString& decoderName, const QSize& videoSize);
     void onFrameSizeChanged(const QSize& videoSize);
+    void checkRotationApplied(const QSize& videoSize);
+    void onRotateTimeout();
     void onDecodeFailed(const QString& reason);
     void onConnectionFinished(const QString& reason);
     void onWindowClosed();
@@ -185,6 +187,9 @@ private:
     QThread* m_decodeThread = nullptr;
     VideoDecodeWorker* m_decodeWorker = nullptr;
     QTimer* m_resizeTimer = nullptr;
+    QTimer* m_rotateTimer = nullptr;
+    bool m_rotatePending = false;
+    QSize m_rotateBeforeSize;
     QSize m_pendingResize;
     bool m_resizeAwaitingMetadata = false;
     quint64 m_streamGeneration = 0;

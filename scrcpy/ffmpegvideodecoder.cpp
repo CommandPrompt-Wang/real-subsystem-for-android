@@ -68,6 +68,21 @@ QString avErrorString(int err)
     return QString::fromLatin1(buf);
 }
 
+bool isSupportedDecodedFormat(int format)
+{
+    return format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P
+        || format == AV_PIX_FMT_NV12;
+}
+
+void resizeForCopy(QByteArray& buffer, qsizetype size)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    buffer.resizeForOverwrite(size);
+#else
+    buffer.resize(size);
+#endif
+}
+
 } // namespace
 
 FfmpegVideoDecoder::FfmpegVideoDecoder() = default;
@@ -303,7 +318,31 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
     AVFrame* source = m_frame;
     m_hardwareUsed = m_frame->hw_frames_ctx != nullptr;
     if (m_frame->hw_frames_ctx) {
-        av_frame_unref(m_download);
+        const auto* hwFrames = reinterpret_cast<const AVHWFramesContext*>(m_frame->hw_frames_ctx->data);
+        const int swFormat = hwFrames ? hwFrames->sw_format : AV_PIX_FMT_NONE;
+        if (!isSupportedDecodedFormat(swFormat)) {
+            m_lastError = QStringLiteral("不支持的解码像素格式：%1（支持 8 位 YUV420P / NV12）").arg(swFormat);
+            return out;
+        }
+        const int w = m_frame->width;
+        const int h = m_frame->height;
+        if (w <= 0 || h <= 0) {
+            return out;
+        }
+        // 复用同一个下载 AVFrame：只有尺寸或像素格式变化时才重新分配，
+        // 避免每帧都 unref + 重新 malloc 一整帧 NV12 缓冲。
+        if (!m_download->buf[0] || m_download->format != swFormat
+            || m_download->width != w || m_download->height != h) {
+            av_frame_unref(m_download);
+            m_download->format = swFormat;
+            m_download->width = w;
+            m_download->height = h;
+            const int allocRet = av_frame_get_buffer(m_download, 0);
+            if (allocRet < 0) {
+                m_lastError = QStringLiteral("分配硬件回读缓冲失败：%1").arg(avErrorString(allocRet));
+                return out;
+            }
+        }
         const int result = av_hwframe_transfer_data(m_download, m_frame, 0);
         if (result < 0) {
             m_lastError = QStringLiteral("硬件解码帧传输失败：%1").arg(avErrorString(result));
@@ -313,7 +352,7 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
         source = m_download;
     }
     const int format = source->format;
-    if (format != AV_PIX_FMT_YUV420P && format != AV_PIX_FMT_YUVJ420P && format != AV_PIX_FMT_NV12)
+    if (!isSupportedDecodedFormat(format))
     {
         m_lastError = QStringLiteral("不支持的解码像素格式：%1（支持 8 位 YUV420P / NV12）").arg(format);
         return out;
@@ -326,13 +365,10 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
         return out; // 尺寸无效，静默跳过（不是"失败"，等下一帧）
     }
 
-    out.strideY = source->linesize[0];
-    out.strideU = source->linesize[1];
-    out.strideV = source->linesize[2];
-
     // 负 stride = 画面上下翻转的布局（某些硬解路径会这样）。YUV420P 软解不会，
     // 真遇到了要按行倒着拷 —— 先明确拒绝，免得渲染出镜像画面还以为是编码问题。
-    if (out.strideY < 0 || out.strideU < 0 || out.strideV < 0)
+    if (source->linesize[0] < 0 || source->linesize[1] < 0
+        || (format != AV_PIX_FMT_NV12 && source->linesize[2] < 0))
     {
         m_lastError = QStringLiteral("解码帧 stride 为负（翻转布局），暂不支持");
         return VideoFrame{};
@@ -340,44 +376,51 @@ VideoFrame FfmpegVideoDecoder::convertFrame()
 
     const int chromaHeight = (h + 1) / 2;
     const int chromaWidth = (w + 1) / 2;
+    const int uvRowBytes = chromaWidth * 2;
 
-    // FFmpeg 可能为 SIMD 对齐给 YUV 三平面设置比可见宽度更大的 stride。
-    // 对外统一紧密打包成 w x h / chroma；这样 GPU 和 CPU 两条渲染路径都不会
-    // 因一行数据后面的 padding 把后续行错位。
+    // FFmpeg 可能为 SIMD 对齐给平面设置比可见宽度更大的 stride。
+    // 对外统一紧密打包成 Y 平面 + 交错 UV 平面（NV12）；这样 GPU 只需上传
+    // Y 和 UV 两张纹理，CPU 转换也直接按交错 UV 读取，不再做平面拆分。
     out.size = QSize(w, h);
     out.strideY = w;
-    out.strideU = chromaWidth;
-    out.strideV = chromaWidth;
-    out.y.resize(w * h);
-    out.u.resize(chromaWidth * chromaHeight);
-    out.v.resize(chromaWidth * chromaHeight);
+    out.strideUV = uvRowBytes;
+    const qsizetype ySize = qsizetype(w) * h;
+    const qsizetype uvSize = qsizetype(uvRowBytes) * chromaHeight;
+    resizeForCopy(out.data, ySize + uvSize);
 
     const auto* srcY = source->data[0];
-    const auto* srcU = source->data[1];
-    const auto* srcV = source->data[2];
-    char* dstY = out.y.data();
-    char* dstU = out.u.data();
-    char* dstV = out.v.data();
+    char* dstY = out.data.data();
+    char* dstUV = dstY + ySize;
 
     for (int y = 0; y < h; ++y)
     {
         std::memcpy(dstY + y * w, srcY + y * source->linesize[0],
                     static_cast<size_t>(w));
     }
-    for (int y = 0; y < chromaHeight; ++y)
+    if (format == AV_PIX_FMT_NV12)
     {
-        if (format == AV_PIX_FMT_NV12) {
-            const auto* uv = srcU + y * source->linesize[1];
-            for (int x = 0; x < chromaWidth; ++x) {
-                dstU[y * chromaWidth + x] = char(uv[x * 2]);
-                dstV[y * chromaWidth + x] = char(uv[x * 2 + 1]);
-            }
-            continue;
+        const auto* srcUV = source->data[1];
+        for (int y = 0; y < chromaHeight; ++y)
+        {
+            std::memcpy(dstUV + y * uvRowBytes, srcUV + y * source->linesize[1],
+                        static_cast<size_t>(uvRowBytes));
         }
-        std::memcpy(dstU + y * chromaWidth, srcU + y * source->linesize[1],
-                    static_cast<size_t>(chromaWidth));
-        std::memcpy(dstV + y * chromaWidth, srcV + y * source->linesize[2],
-                    static_cast<size_t>(chromaWidth));
+    }
+    else
+    {
+        const auto* srcU = source->data[1];
+        const auto* srcV = source->data[2];
+        for (int y = 0; y < chromaHeight; ++y)
+        {
+            const auto* uRow = srcU + y * source->linesize[1];
+            const auto* vRow = srcV + y * source->linesize[2];
+            char* dstRow = dstUV + y * uvRowBytes;
+            for (int x = 0; x < chromaWidth; ++x)
+            {
+                dstRow[x * 2] = static_cast<char>(uRow[x]);
+                dstRow[x * 2 + 1] = static_cast<char>(vRow[x]);
+            }
+        }
     }
 
     out.pts = (m_frame->pts == AV_NOPTS_VALUE) ? -1 : m_frame->pts;

@@ -5,6 +5,8 @@
 #include "appwindowmemory.h"
 #include "audiorouter.h"
 #include "sessionbus.h"
+#include "notify.h"
+#include "toast.h"
 #include "scrcpy/scrcpyconnection.h"
 #include "scrcpy/scrcpyprotocol.h"
 #include "scrcpy/videodecoderfactory.h"
@@ -164,6 +166,11 @@ MirrorSession::MirrorSession(QObject* parent)
         }
     });
 
+    m_rotateTimer = new QTimer(this);
+    m_rotateTimer->setSingleShot(true);
+    m_rotateTimer->setInterval(3000);
+    connect(m_rotateTimer, &QTimer::timeout, this, &MirrorSession::onRotateTimeout);
+
     m_decodeThread = new QThread(this);
     m_decodeWorker = new VideoDecodeWorker();
     m_decodeWorker->moveToThread(m_decodeThread);
@@ -272,6 +279,18 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
 
     // PC 输入法桥：设备端回包（焦点输入框信息 / 写文本结果）。
     connect(m_conn, &ScrcpyConnection::focusInfoArrived, this, &MirrorSession::onFocusInfo);
+    connect(m_conn, &ScrcpyConnection::rotationStatusChanged, this, [this](quint8 flags) {
+        // bit0：服务端发现主屏处于旋转锁定，已自动解锁本次旋转。
+        if (m_stopping || (flags & 0x1) == 0)
+        {
+            return;
+        }
+        if (m_window)
+        {
+            Toast::show(m_window, Toast::Info, QStringLiteral("旋转解锁"),
+                        QStringLiteral("已自动解锁，将在下次点击时重新锁定"), 4000);
+        }
+    });
     const auto onSetTextResult = [this](bool success, const QString& text) {
         if (!success && AppConfig::imeDebugLog)
         {
@@ -379,7 +398,17 @@ void MirrorSession::bindWindow()
     connect(m_window, &MirrorWindow::keyInput, this, &MirrorSession::onKeyInput);
     connect(m_window, &MirrorWindow::backRequested, this, &MirrorSession::sendBack);
     connect(m_window, &MirrorWindow::rotateRequested, this, [this] {
-        if (!m_stopping && m_conn) m_conn->rotateDevice();
+        if (m_stopping || !m_conn || !m_conn->rotateDevice())
+        {
+            return;
+        }
+        const QSize before = m_conn->sessionInfo().videoSize;
+        m_rotateBeforeSize = before;
+        m_rotatePending = !before.isEmpty();
+        if (m_rotatePending)
+        {
+            m_rotateTimer->start();
+        }
     });
     connect(m_window, &MirrorWindow::imeCommit, this, &MirrorSession::onImeCommit);
 
@@ -621,6 +650,7 @@ void MirrorSession::onStreamInfoChanged(const SessionInfo& info)
     }
     
     if (m_window) m_window->setStreamClientResized(info.clientResized);
+    checkRotationApplied(info.videoSize);
     ++m_streamGeneration;
     if ((m_resizeAwaitingMetadata || m_resizeStreamGeneration != 0)
         && !m_resizeTimer->isActive())
@@ -892,6 +922,43 @@ void MirrorSession::onFrameSizeChanged(const QSize& videoSize)
     emit logMessage(QStringLiteral("画面尺寸变化：%1x%2")
                         .arg(videoSize.width())
                         .arg(videoSize.height()));
+    checkRotationApplied(videoSize);
+}
+
+void MirrorSession::checkRotationApplied(const QSize& videoSize)
+{
+    if (!m_rotatePending || m_rotateBeforeSize.isEmpty() || videoSize.isEmpty())
+    {
+        return;
+    }
+    const auto landscape = [](const QSize& s) { return s.width() > s.height(); };
+    if (landscape(videoSize) != landscape(m_rotateBeforeSize))
+    {
+        m_rotatePending = false;
+        m_rotateTimer->stop();
+    }
+}
+
+void MirrorSession::onRotateTimeout()
+{
+    if (m_stopping || !m_rotatePending)
+    {
+        return;
+    }
+    if (m_conn)
+    {
+        checkRotationApplied(m_conn->sessionInfo().videoSize);
+    }
+    if (!m_rotatePending)
+    {
+        return;
+    }
+    m_rotatePending = false;
+    if (m_window)
+    {
+        notifyError(m_window, QStringLiteral("旋转无响应"),
+                    QStringLiteral("旋转请求发出，但应用似乎未响应。应用可能不支持旋转。"));
+    }
 }
 
 void MirrorSession::onDecodeFailed(const QString& reason)
@@ -1281,6 +1348,11 @@ void MirrorSession::teardown()
     {
         m_imePollTimer->stop();
     }
+    if (m_rotateTimer)
+    {
+        m_rotateTimer->stop();
+    }
+    m_rotatePending = false;
 
     // 顺序要紧：先断连接（不再有帧进来），再关解码器，最后销毁窗口
     // （窗口析构会触发 closed()，那里靠 m_stopping 挡住重入）。

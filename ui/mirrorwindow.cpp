@@ -247,7 +247,7 @@ protected:
     {
         initializeOpenGLFunctions();
         glClearColor(0.f, 0.f, 0.f, 1.f);
-        glGenTextures(3, m_textures);
+        glGenTextures(2, m_textures);
 
         m_shader = new QOpenGLShaderProgram(this);
         m_shader->addShaderFromSourceCode(QOpenGLShader::Vertex,
@@ -259,12 +259,13 @@ protected:
             "precision mediump float;\n"
             "varying vec2 vTexCoord;\n"
             "uniform sampler2D texY;\n"
-            "uniform sampler2D texU;\n"
-            "uniform sampler2D texV;\n"
+            "uniform sampler2D texUV;\n"
             "void main() {\n"
             " float y = texture2D(texY, vTexCoord).r;\n"
-            " float u = texture2D(texU, vTexCoord).r - 0.5;\n"
-            " float v = texture2D(texV, vTexCoord).r - 0.5;\n"
+            // GL_LUMINANCE_ALPHA 把交错 UV 的第一字节放到 .r、第二字节放到 .a。
+            " vec4 uv = texture2D(texUV, vTexCoord);\n"
+            " float u = uv.r - 0.5;\n"
+            " float v = uv.a - 0.5;\n"
             " gl_FragColor = vec4(y + 1.403*v, y - 0.344*u - 0.714*v, y + 1.770*u, 1.0);\n"
             "}\n");
         m_shader->link();
@@ -289,62 +290,47 @@ protected:
             frame = m_frame;
         }
 
+        const int chromaWidth = (frame.size.width() + 1) / 2;
+        const int chromaHeight = (frame.size.height() + 1) / 2;
+        const bool resized = (m_textureSize != frame.size);
+
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, m_textures[0]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        if (m_textureSize != frame.size)
+        if (resized)
         {
             glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, frame.size.width(),
                          frame.size.height(), 0, GL_LUMINANCE, GL_UNSIGNED_BYTE,
-                         frame.y.constData());
+                         frame.yData());
         }
         else
         {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame.size.width(),
                             frame.size.height(), GL_LUMINANCE, GL_UNSIGNED_BYTE,
-                            frame.y.constData());
+                            frame.yData());
         }
 
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, m_textures[1]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        if (m_textureSize != frame.size)
+        if (resized)
         {
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE,
-                         (frame.size.width() + 1) / 2, (frame.size.height() + 1) / 2,
-                         0, GL_LUMINANCE, GL_UNSIGNED_BYTE, frame.u.constData());
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, chromaWidth,
+                         chromaHeight, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE,
+                         frame.uvData());
         }
         else
         {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
-                            (frame.size.width() + 1) / 2, (frame.size.height() + 1) / 2,
-                            GL_LUMINANCE, GL_UNSIGNED_BYTE, frame.u.constData());
-        }
-
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, m_textures[2]);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        if (m_textureSize != frame.size)
-        {
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE,
-                         (frame.size.width() + 1) / 2, (frame.size.height() + 1) / 2,
-                         0, GL_LUMINANCE, GL_UNSIGNED_BYTE, frame.v.constData());
-        }
-        else
-        {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
-                            (frame.size.width() + 1) / 2, (frame.size.height() + 1) / 2,
-                            GL_LUMINANCE, GL_UNSIGNED_BYTE, frame.v.constData());
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, chromaWidth, chromaHeight,
+                            GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, frame.uvData());
         }
         m_textureSize = frame.size;
 
         m_shader->bind();
         m_shader->setUniformValue("texY", 0);
-        m_shader->setUniformValue("texU", 1);
-        m_shader->setUniformValue("texV", 2);
+        m_shader->setUniformValue("texUV", 1);
 
         QSize scaled = frame.size;
         scaled.scale(size(), Qt::KeepAspectRatio);
@@ -382,7 +368,7 @@ private:
     Scrcpy::VideoFrame m_frame;
     bool m_hasFrame = false;
     bool m_flexDisplay = false;
-    GLuint m_textures[3]{};
+    GLuint m_textures[2]{};
     QOpenGLShaderProgram* m_shader = nullptr;
     QSize m_textureSize;
     QElapsedTimer m_presentTimer, m_reportTimer;

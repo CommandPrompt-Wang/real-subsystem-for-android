@@ -1446,6 +1446,17 @@ void ScrcpyConnection::parseControlMessages()
             m_controlReceiveBuffer.remove(0, int(6 + length));
             emit setTextResult(success, QString::fromUtf8(raw));
         }
+        else if (type == 7)
+        {
+            // [type=7][flags 1]
+            if (m_controlReceiveBuffer.size() < 2)
+            {
+                return;
+            }
+            const quint8 flags = quint8(m_controlReceiveBuffer.at(1));
+            m_controlReceiveBuffer.remove(0, 2);
+            emit rotationStatusChanged(flags);
+        }
         else
         {
             m_controlReceiveBuffer.remove(0, 1);

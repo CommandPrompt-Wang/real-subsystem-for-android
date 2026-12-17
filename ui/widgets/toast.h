@@ -22,11 +22,11 @@
  *  像素高，等于用了个假矩形。Ela 在这点上是对的。另外它 BottomRight 本来就是横向从
  *  右边滑入、位置也是预先算的 —— 这两点和本组件现在的行为一致。）
  *
- * ## 尺寸是定死的，所以不需要"边动画边测"
+ * ## 尺寸在弹出前算好，所以不需要"边动画边测"
  *
- * 宽度是常量 kWidth，高度由标题/正文的行数按固定宽算出来（见 measureHeight），
- * 全程不依赖控件尺寸反馈。因此可以直接算出最终位置并摆上去，
- * 滑入动画只负责从窗口右缘外横向划入 + 淡入 —— 不用测量、也没有"到位就停"。
+ * 宽度默认是 kWidth，窗口过窄时收缩到窗口内（投屏窗口最窄只有 320）；高度由标题/正文
+ * 的行数按这个宽度算出来（见 measureHeight），全程不依赖控件尺寸反馈。因此可以直接算出
+ * 最终位置并摆上去，滑入动画只负责从窗口右缘外横向划入 + 淡入 —— 不用测量、也没有"到位就停"。
  *
  * ## 位置基准取的是**可见窗口**的尺寸
  *
@@ -63,15 +63,19 @@ public:
     /// 堆叠重排用：平滑移到新位置（新提示入栈时不动，旧的退出后其余补位）。
     void animateTo(const QPoint& rest, int durationMs);
 
+    /// 宿主窗口宽度变化时同步收缩/恢复宽度（旋转后窗口宽高互换）。
+    void fitWindowWidth(int windowWidth);
+
 Q_SIGNALS:
     /// 开始淡出时发一次：堆叠管理器据此把它从栈里摘掉并让其余提示补位。
     void dismissed(Toast* toast);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    Toast(QWidget* parent, Kind kind, QString title, QString text, int displayMs);
+    Toast(QWidget* parent, Kind kind, QString title, QString text, int displayMs, int width);
 
     /// 测好尺寸、摆到终点，然后 show + 滑入。
     ///
@@ -94,6 +98,7 @@ private:
     QString m_text;
     Kind m_kind{Info};
     int m_displayMs{3000};
+    int m_width{400};
     QElapsedTimer m_lifetime;
     QTimer m_countdownTimer;
 };

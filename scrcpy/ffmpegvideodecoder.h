@@ -20,7 +20,7 @@ namespace Scrcpy {
 /**
  * 基于 libavcodec，支持 D3D11VA 硬件解码及 CPU 软件解码。
  *
- * ## 只做一件事：Annex-B 包 → YUV420P 帧
+ * ## 只做一件事：Annex-B 包 → NV12 帧
  *
  * 不碰网络、不碰渲染、不碰 Qt 事件循环，也不持有 QObject。
  * config 包（SPS/PPS）不在这里处理 —— 接口约定 submit() 收到的是已经由
@@ -38,12 +38,12 @@ namespace Scrcpy {
  * 投屏场景要低延迟，所以打开 AV_CODEC_FLAG_LOW_DELAY —— 与 scrcpy 的
  * app/src/decoder.c 一致。
  *
- * ## 每帧都在拷贝
+ * ## 每帧拷贝与回读缓冲复用
  *
- * convertFrame() 目前把 YUV 三平面深拷进 QByteArray（1080p 一帧约 3MB）。
- * 这是**已知的**代价值得换：接口保持整洁、跨线程传递不需要生命周期约定。
- * 要优化时换成引用计数的共享缓冲（甚至直接持有 AVFrame 引用），
- * **接口形状不用变** —— 见 videodecoder.h 里 VideoFrame 的注记。
+ * convertFrame() 把 NV12 紧密打包拷进 QByteArray（1080p 一帧约 3MB），
+ * 保证跨线程传递不需要生命周期约定。硬件回读用的 AVFrame 在解码器内复用，
+ * 只有尺寸或像素格式变化时才重新分配；要进一步优化时可换成引用计数的
+ * 共享缓冲（甚至直接持有 AVFrame 引用）—— 见 videodecoder.h 的注记。
  */
 class FfmpegVideoDecoder : public VideoDecoder
 {
@@ -65,7 +65,7 @@ private:
     /// 返回 false 表示解码器进入了不可用状态（调用方应停止再送）。
     bool drainFrames();
 
-    /// 把 m_frame 按平面拷成 VideoFrame。
+    /// 把 m_frame 按紧密 NV12 拷成 VideoFrame。
     /// 格式不支持等硬错误会置 m_lastError 并返回无效帧。
     VideoFrame convertFrame();
 
