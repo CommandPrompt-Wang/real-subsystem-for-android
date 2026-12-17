@@ -78,8 +78,10 @@ void AudioRouter::apply() {
     if (!primary) for (const auto& w : m_windows) if (w.package.isEmpty()) primary = w.conn;
     if (primary) watch(primary);
     const auto primaryStatus = m_streams.value(primary).status;
-    m_headset = primaryStatus.value("headset").toBool();
+    // 播放位置以设备端物理媒体输出为准：routeKnown 为假时保留上次已知结果，
+    // 不能把"未知"当成"无耳机"而把主屏行切回另一条路由。
     m_routeKnown = primaryStatus.value("routeKnown").toBool();
+    if (m_routeKnown) m_headset = primaryStatus.value("headset").toBool();
     struct Source { ScrcpyConnection* conn; QString package; QString key; int mask; };
     QList<Source> sources;
     QStringList packages;
@@ -126,7 +128,9 @@ void AudioRouter::apply() {
         if (!conn || !conn->hasControlChannel()) continue;
         const bool selected = chosen.contains(conn);
         const auto source = chosen.value(conn);
-        const bool pcReady = selected && (source.mask & 2) && AudioPlayer::instance()->isOutputReady(output.id());
+        // 输出重建期间 isOutputReady 会瞬时为假，不能据此把播放位置切回端机。
+        const bool pcReady = selected && (source.mask & 2) && !output.isNull()
+            && AudioPlayer::instance()->lastError().isEmpty();
         const bool capable = it->status.value("playback").toBool();
         const int uid = it->status.value("uid").toInt(-1);
         const bool keep = !selected || (source.mask & 1) || !pcReady;
@@ -164,7 +168,10 @@ void AudioRouter::apply() {
     }
     bool wanted = false;
     for (const auto& source : sources) wanted |= source.mask & 2;
-    if (wanted && !AudioPlayer::instance()->isOutputReady(output.id())) notices << QStringLiteral("本机输出不可用");
+    if (wanted && (output.isNull() || !AudioPlayer::instance()->lastError().isEmpty())) {
+        const QString error = AudioPlayer::instance()->lastError();
+        notices << (error.isEmpty() ? QStringLiteral("本机输出不可用") : error);
+    }
     if (legacy) notices << QStringLiteral("旧版声音通道为全局复制，不能按窗口分离或关闭 Android 本地播放");
     if (AppConfig::forceMixAudio) notices << QStringLiteral("调试：强制混合已启用，窗口音频未分离");
     notices.removeDuplicates();

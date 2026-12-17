@@ -3,6 +3,7 @@
 #include "app/logbus.h"
 #include <QAudioDevice>
 #include <QCoreApplication>
+#include <QEventLoop>
 #include <QMediaDevices>
 #include <QTimer>
 #include <QDebug>
@@ -20,7 +21,21 @@ int main(int argc, char** argv) {
     const auto configure = [&] { player->configure({{device.id(), {"first", "second"}}}); };
     QObject::connect(player, &AudioPlayer::outputsChanged, &app, configure);
     configure();
-    if (!player->isOutputReady(device.id())) { qCritical() << player->lastError(); return 1; }
+    {
+        QEventLoop loop;
+        QTimer poll;
+        poll.setInterval(10);
+        bool ready = false;
+        QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+            if (player->isOutputReady(device.id())) { ready = true; loop.quit(); }
+        });
+        QObject::connect(player, &AudioPlayer::outputFailed, &loop, &QEventLoop::quit);
+        QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+        poll.start();
+        loop.exec();
+        poll.stop();
+        if (!ready) { qCritical() << player->lastError(); return 1; }
+    }
     auto* timer = new QTimer(&app);
     timer->setInterval(jitter ? 40 : 10); timer->setTimerType(Qt::PreciseTimer);
     QObject::connect(timer, &QTimer::timeout, &app, [&, tick = 0]() mutable {
