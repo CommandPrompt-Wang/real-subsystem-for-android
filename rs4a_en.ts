@@ -6004,5 +6004,61 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
         <source>型号不能全部为空，至少填写一段</source>
         <translation>A model pattern cannot be completely empty; fill at least one field</translation>
     </message>
+    <message>
+        <source>解除鼠标锁定不支持绑定滚轮，请按键盘按键或鼠标按键</source>
+        <translation>Scroll wheel cannot be bound to release mouse lock; press a keyboard key or mouse button</translation>
+    </message>
+    <message>
+        <source>解除鼠标锁定：按下键盘/鼠标按键或组合键（如 RButton、Ctrl+LButton），短按 Esc 绑定 Escape，长按 Esc 取消</source>
+        <translation>Release mouse lock: press a keyboard key, mouse button, or combination (e.g. RButton, Ctrl+LButton); short press Esc binds Escape, long press Esc cancels</translation>
+    </message>
+    <message>
+        <source>已绑定解除鼠标锁定：%1</source>
+        <translation>Release mouse lock bound: %1</translation>
+    </message>
+    <message>
+        <source>解除鼠标锁定</source>
+        <translation>Release mouse lock</translation>
+    </message>
+    <message>
+        <source>鼠标视角生效时，光标会被锁定在鼠标视角区域内；设置此按键可解除锁定</source>
+        <translation>While mouse-look is active, the cursor is locked inside the mouse-look area; set this key to release the lock</translation>
+    </message>
+    <message>
+        <source>点击后按下要绑定的键盘按键或鼠标按键（如 LButton、RButton）；短按 Esc 绑定 Escape，长按 Esc 取消</source>
+        <translation>Click, then press the keyboard key or mouse button to bind (e.g. LButton, RButton); short press Esc binds Escape, long press Esc cancels</translation>
+    </message>
+    <message>
+        <source>清除解除鼠标锁定按键</source>
+        <translation>Clear the release-mouse-lock key</translation>
+    </message>
+    <message>
+        <source>方式</source>
+        <translation>Mode</translation>
+    </message>
+    <message>
+        <source>按住</source>
+        <translation>Hold</translation>
+    </message>
+    <message>
+        <source>按住：按住该键时解除锁定，松开后重新锁定；切换：按一下解除锁定，再按一下重新锁定</source>
+        <translation>Hold: hold the key to release the lock and relock on release; Toggle: press once to release the lock and press again to relock</translation>
+    </message>
+    <message>
+        <source>已清除解除鼠标锁定按键</source>
+        <translation>Release-mouse-lock key cleared</translation>
+    </message>
+    <message>
+        <source>未设置</source>
+        <translation>Not set</translation>
+    </message>
+    <message>
+        <source>已注册 UHID 触摸屏（按键映射）</source>
+        <translation>UHID touchscreen registered (key mapping)</translation>
+    </message>
+    <message>
+        <source>注册 UHID 触摸屏失败，映射触摸改用 scrcpy 注入</source>
+        <translation>Failed to register UHID touchscreen; mapped touches fall back to scrcpy injection</translation>
+    </message>
 </context>
 </TS>

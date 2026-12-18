@@ -640,5 +640,164 @@ int main(int argc, char** argv)
         CHECK(events.size() == 4);
     }
 
+    // 鼠标锁定：进入视角区域后锁定并把相对位移用于视角拖动；切换模式可用鼠标按键解除/恢复。
+    {
+        KeymapProfile defaults;
+        CHECK(defaults.freeCursor.isEmpty());
+        CHECK(defaults.freeCursorMode == FreeCursorMode::Hold);
+        CHECK(!defaults.toJson().contains(QStringLiteral("freeCursor")));
+
+        KeymapProfile imported = KeymapProfile::fromJson(QJsonObject{
+            {QStringLiteral("freeCursor"), QStringLiteral("RButton")},
+            {QStringLiteral("freeCursorMode"), QStringLiteral("toggle")},
+        });
+        CHECK(imported.freeCursor == QStringLiteral("RButton"));
+        CHECK(imported.freeCursorMode == FreeCursorMode::Toggle);
+        const QJsonObject exported = imported.toJson();
+        CHECK(exported.value(QStringLiteral("freeCursor")).toString() == QStringLiteral("RButton"));
+        CHECK(exported.value(QStringLiteral("freeCursorMode")).toString() == QStringLiteral("toggle"));
+
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        profile.freeCursor = QStringLiteral("RButton");
+        profile.freeCursorMode = FreeCursorMode::Toggle;
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.75;
+        look.y = 0.5;
+        look.radius = 0.25; // 400x200 -> 中心 (300,100)，半径 50
+        look.sensitivity = 1.0;
+        KeymapControl leftTap;
+        leftTap.type = KeymapControl::Type::Tap;
+        leftTap.key = QStringLiteral("LButton");
+        leftTap.x = 0.2;
+        leftTap.y = 0.5;
+        profile.controls = {look, leftTap};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        struct LockEvent
+        {
+            bool locked = false;
+            QPointF center;
+            qreal radius = 0;
+            QSize frame;
+        };
+        QList<LockEvent> locks;
+        QObject::connect(&mapper, &KeymapMapper::mouseLockChanged, &mapper,
+                         [&](bool locked, const QPointF& center, qreal radius, const QSize& size) {
+                             locks.append({locked, center, radius, size});
+                         });
+        CHECK(!mapper.handleMouseMove(QPointF(50, 50), frame));
+        CHECK(locks.isEmpty() && events.isEmpty());
+        CHECK(mapper.handleMouseMove(QPointF(300, 100), frame));
+        CHECK(mapper.isMouseLocked());
+        CHECK(locks.size() == 1 && locks.last().locked);
+        CHECK(locks.last().center == QPointF(300, 100) && qAbs(locks.last().radius - 50.0) < 0.001);
+        CHECK(locks.last().frame == frame);
+        CHECK(events.size() == 1 && events.last().action == 0
+              && events.last().pos == QPoint(300, 100));
+        CHECK(mapper.handleLockedMouseMove(QPointF(10, 0), frame));
+        CHECK(events.size() == 2 && events.last().action == 2
+              && events.last().pos == QPoint(310, 100));
+
+        // 切换解除：右键被消费，锁定释放并抬起视角触点；解除期间左键恢复为普通点击。
+        CHECK(mapper.handleMouseButton(true, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(mapper.isMouseFree() && !mapper.isMouseLocked());
+        CHECK(locks.size() == 2 && !locks.last().locked);
+        CHECK(events.size() == 3 && events.last().action == 1
+              && events.last().pos == QPoint(310, 100));
+        CHECK(!mapper.handleLockedMouseMove(QPointF(5, 0), frame));
+        CHECK(!mapper.handleMouseMove(QPointF(320, 110), frame));
+        CHECK(mapper.handleMouseButton(false, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(!mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(!mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.size() == 3);
+
+        // 光标仍在视角区域内时再按一次切换键，重新锁定并从中心起笔。
+        CHECK(mapper.handleMouseButton(true, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseFree() && mapper.isMouseLocked());
+        CHECK(locks.size() == 3 && locks.last().locked);
+        CHECK(events.size() == 4 && events.last().action == 0
+              && events.last().pos == QPoint(300, 100));
+        CHECK(mapper.handleMouseButton(false, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(mapper.handleLockedMouseMove(QPointF(-4, 2), frame));
+        CHECK(events.size() == 5 && events.last().action == 2
+              && events.last().pos == QPoint(296, 102));
+
+        // 解除后光标离开视角区域，切换解除状态自动复位，再次进入会重新锁定。
+        CHECK(mapper.handleMouseButton(true, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(mapper.isMouseFree());
+        CHECK(mapper.handleMouseButton(false, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(!mapper.handleMouseMove(QPointF(20, 150), frame));
+        CHECK(!mapper.isMouseFree());
+        CHECK(mapper.handleMouseMove(QPointF(300, 100), frame));
+        CHECK(mapper.isMouseLocked());
+    }
+
+    // 按住解除：视角按键保持按下时，鼠标按键按住临时释放，松开恢复锁定；视角键松开结束会话。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        profile.freeCursor = QStringLiteral("LButton");
+        profile.freeCursorMode = FreeCursorMode::Hold;
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.key = QStringLiteral("L");
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.3;
+        KeymapControl rightTap;
+        rightTap.type = KeymapControl::Type::Tap;
+        rightTap.key = QStringLiteral("RButton");
+        rightTap.x = 0.8;
+        rightTap.y = 0.2;
+        profile.controls = {look, rightTap};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        int lockChanges = 0;
+        QObject::connect(&mapper, &KeymapMapper::mouseLockChanged, &mapper,
+                         [&](bool, const QPointF&, qreal, const QSize&) { ++lockChanges; });
+        CHECK(mapper.handleKey(true, Qt::Key_L, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseLocked() && events.isEmpty());
+        CHECK(mapper.handleMouseMove(QPointF(10, 10), frame));
+        CHECK(mapper.isMouseLocked() && lockChanges == 1);
+        CHECK(events.size() == 1 && events.last().action == 0
+              && events.last().pos == QPoint(200, 100));
+
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(mapper.isMouseFree() && !mapper.isMouseLocked() && lockChanges == 2);
+        CHECK(events.size() == 2 && events.last().action == 1
+              && events.last().pos == QPoint(200, 100));
+        CHECK(!mapper.handleMouseButton(true, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(!mapper.handleMouseButton(false, Qt::RightButton, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
+
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseFree() && mapper.isMouseLocked() && lockChanges == 3);
+        CHECK(events.size() == 3 && events.last().action == 0
+              && events.last().pos == QPoint(200, 100));
+        CHECK(mapper.handleLockedMouseMove(QPointF(6, 0), frame));
+        CHECK(events.size() == 4 && events.last().action == 2
+              && events.last().pos == QPoint(206, 100));
+
+        CHECK(mapper.handleKey(false, Qt::Key_L, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseLocked() && !mapper.isMouseFree() && lockChanges == 4);
+        CHECK(events.size() == 5 && events.last().action == 1
+              && events.last().pos == QPoint(206, 100));
+        CHECK(mapper.handleKey(true, Qt::Key_L, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseLocked() && events.size() == 5);
+        CHECK(mapper.handleKey(false, Qt::Key_L, Qt::NoModifier, frame));
+    }
+
     return 0;
 }

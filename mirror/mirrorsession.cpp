@@ -161,6 +161,13 @@ MirrorSession::MirrorSession(QObject* parent)
                 }
                 sendKeymapTouch(action, pointerId, position, frameSize, pressure);
             });
+    connect(m_keymapMapper, &KeymapMapper::mouseLockChanged, this,
+            [this](bool locked, const QPointF& center, qreal radius, const QSize& frameSize) {
+                if (m_window)
+                {
+                    m_window->setKeymapMouseLock(locked, center, radius, frameSize);
+                }
+            });
 
     m_resizeTimer = new QTimer(this);
     m_resizeTimer->setSingleShot(true);
@@ -422,6 +429,13 @@ void MirrorSession::bindWindow()
     connect(m_window, &MirrorWindow::backgroundRequested, this, &MirrorSession::backgroundRequested);
     connect(m_window, &MirrorWindow::resizedTo, this, &MirrorSession::onWindowResized);
     connect(m_window, &MirrorWindow::mouseInput, this, &MirrorSession::onMouseInput);
+    connect(m_window, &MirrorWindow::mouseDeltaInput, this,
+            [this](const QPointF& frameDelta, const QSize& frameSize) {
+                if (!m_stopping && m_keymapMapper)
+                {
+                    m_keymapMapper->handleLockedMouseMove(frameDelta, frameSize);
+                }
+            });
     connect(m_window, &MirrorWindow::penInput, this,
             [this](quint8 action, quint8 tool, QPoint pos, QSize size, quint16 pressure,
                    qint16 xTilt, qint16 yTilt, qint32 buttons) {

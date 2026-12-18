@@ -60,6 +60,8 @@ Click or scroll down for more languages:
 
 本机真实笔输入与压感已由用户验证；笔点击导致菜单重复触发的问题已修复并复测。当前测试笔不支持倾斜和侧键，相关字段及橡皮擦只有自动化或通道验证，仍需相应硬件实测。
 
+- **键鼠-触摸映射（实验性）**：按应用或桌面将键盘、鼠标和滚轮映射为点按、滑动、摇杆或鼠标视角，双击 F12 切换当前窗口映射。编辑器中“解除鼠标锁定”是独立的按键配置，默认不绑定，支持 LButton、RButton 等鼠标按键；可选择“按住”（按住期间释放光标，松开恢复）或“切换”（按一下释放，再按一下重新锁定）。鼠标视角生效时，光标被锁定在视角区域内并以相对位移继续转动视角。
+
 <div class="media-card">
   <img
     src="assets/img/local-ime.png"
@@ -443,6 +445,8 @@ Touch input has been verified with ten-finger reception, all-points-up zeroing, 
 - **Native stylus**: Receives Qt pen events and injects them through the matching server as Android stylus or eraser events, carrying position, pressure, tilt, hover, and side buttons. State is released when the window loses focus, is hidden, or the pen leaves range. Data depends on what the pen device and remote software actually provide; barrel rotation is not forwarded yet. Verified through local event regression, Android 16 control-channel tests, and real Notein operation.
 
 Real pen input and pressure have been verified on the host by the user; the duplicate menu trigger caused by pen clicks was fixed and retested. The current test pen does not support tilt or side buttons, so those fields and the eraser have only automated or control-channel verification and still need hardware testing.
+
+- **Keyboard/mouse-to-touch mapping (experimental)**: Maps keyboard, mouse, and wheel input per app or desktop to tap, swipe, joystick, or mouse-look controls; double-press F12 toggles mapping for the current window. In the editor, "Release mouse lock" is an independent key binding, unbound by default, and accepts mouse buttons such as LButton and RButton. It can be set to Hold (release the cursor while held and relock on release) or Toggle (press once to release and again to relock). While mouse-look is active, the cursor is locked inside the look area and relative movement continues turning the camera.
 
 <div class="media-card">
   <img

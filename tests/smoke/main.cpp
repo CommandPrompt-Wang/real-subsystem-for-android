@@ -25,6 +25,7 @@
 #include "keymapeditor.h"
 #include "keymapoverlay.h"
 #include "keymapprofile.h"
+#include "mirror/keymapmapper.h"
 #include "pinyinsearch.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -1824,6 +1825,141 @@ int main(int argc, char **argv)
         cleanEditor.close();
         QApplication::processEvents();
         if (unexpectedDialog || cleanEditor.isVisible()) return 11;
+
+        KeymapProfile::clearAll();
+        QStandardPaths::setTestModeEnabled(false);
+        return 0;
+    }
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-mouse-lock")) {
+        QTemporaryDir temp;
+        if (!temp.isValid()) return 1;
+        QStandardPaths::setTestModeEnabled(true);
+        QFile::remove(KeymapProfile::databasePath());
+        QDir(KeymapProfile::directoryPath()).removeRecursively();
+
+        const QString key = QStringLiteral("com.example.mouselock");
+        KeymapProfile seed;
+        seed.package = key;
+        if (!seed.save(key)) return 2;
+        QImage snapshot(320, 200, QImage::Format_RGB32);
+        snapshot.fill(Qt::black);
+
+        KeymapEditorWindow editor(key, snapshot);
+        editor.resize(1000, 760);
+        editor.show();
+        QApplication::processEvents();
+        KeymapCanvas* canvas = editor.canvas();
+        auto* unlockButton = editor.findChild<ElaPushButton*>(QStringLiteral("UnlockMouseButton"));
+        auto* clearButton =
+            editor.findChild<ElaPushButton*>(QStringLiteral("ClearUnlockMouseButton"));
+        auto* modeCombo =
+            editor.findChild<ElaComboBox*>(QStringLiteral("UnlockMouseModeCombo"));
+        if (!canvas || !unlockButton || !clearButton || !modeCombo) return 3;
+        const auto modeData = [modeCombo] {
+            return static_cast<FreeCursorMode>(modeCombo->currentData().toInt());
+        };
+
+        // 独立配置默认空、按住方式；清除按钮在未设置时不可用。
+        if (!canvas->profile().freeCursor.isEmpty()
+            || canvas->profile().freeCursorMode != FreeCursorMode::Hold
+            || modeData() != FreeCursorMode::Hold
+            || unlockButton->text() != QStringLiteral("未设置") || clearButton->isEnabled())
+            return 4;
+
+        // 编辑器可直接捕获鼠标按键作为解除锁定键（右键）。
+        canvas->beginUnlockMouseCapture();
+        QApplication::processEvents();
+        if (!canvas->isCapturingUnlockMouse()) return 5;
+        const QPointF pressPos = canvas->rect().center();
+        QMouseEvent press(QEvent::MouseButtonPress, pressPos, canvas->mapToGlobal(pressPos),
+                          Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &press);
+        QApplication::processEvents();
+        if (canvas->isCapturingKey() || canvas->profile().freeCursor != QStringLiteral("RButton"))
+            return 6;
+        if (unlockButton->text() != QStringLiteral("RButton") || !clearButton->isEnabled()
+            || !editor.windowTitle().endsWith(QStringLiteral(" *")))
+            return 7;
+
+        const int toggleIndex = modeCombo->findData(static_cast<int>(FreeCursorMode::Toggle));
+        if (toggleIndex < 0) return 8;
+        modeCombo->setCurrentIndex(toggleIndex);
+        QMetaObject::invokeMethod(modeCombo, "activated", Q_ARG(int, toggleIndex));
+        QApplication::processEvents();
+        if (canvas->profile().freeCursorMode != FreeCursorMode::Toggle) return 9;
+        if (!editor.save()) return 10;
+        KeymapProfile saved = KeymapProfile::load(key);
+        if (saved.freeCursor != QStringLiteral("RButton")
+            || saved.freeCursorMode != FreeCursorMode::Toggle) return 11;
+
+        // 清除后回到空绑定，但方式选择仍会保存。
+        clearButton->click();
+        QApplication::processEvents();
+        if (!canvas->profile().freeCursor.isEmpty()
+            || unlockButton->text() != QStringLiteral("未设置") || clearButton->isEnabled()
+            || !editor.windowTitle().endsWith(QStringLiteral(" *")))
+            return 12;
+        if (!editor.save()) return 13;
+        saved = KeymapProfile::load(key);
+        if (!saved.freeCursor.isEmpty() || saved.freeCursorMode != FreeCursorMode::Toggle) return 14;
+        editor.close();
+        QApplication::processEvents();
+
+        // 运行时联动：视角激活时把光标锁在视角区域中心，窗口鼠标移动改发相对位移；切换键释放/恢复锁定。
+        KeymapProfile runtime;
+        runtime.package = key;
+        runtime.enabled = true;
+        runtime.freeCursor = QStringLiteral("RButton");
+        runtime.freeCursorMode = FreeCursorMode::Toggle;
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.25;
+        runtime.controls.append(look);
+        KeymapMapper mapper;
+        mapper.setProfile(runtime);
+        MirrorWindow window(nullptr, false);
+        window.resize(640, 480);
+        window.show();
+        QApplication::processEvents();
+        QImage frameImage(400, 200, QImage::Format_RGB32);
+        frameImage.fill(Qt::black);
+        window.presentFrame(frameImage);
+        QApplication::processEvents();
+        const QSize frame(400, 200);
+        QObject::connect(&mapper, &KeymapMapper::mouseLockChanged, &window,
+                         [&window](bool locked, const QPointF& center, qreal radius,
+                                   const QSize& frameSize) {
+                             window.setKeymapMouseLock(locked, center, radius, frameSize);
+                         });
+        QList<QPointF> deltas;
+        QObject::connect(&window, &MirrorWindow::mouseDeltaInput, &window,
+                         [&deltas](const QPointF& delta, const QSize&) { deltas.append(delta); });
+        QObject::connect(&window, &MirrorWindow::inputsReleased, &mapper,
+                         &KeymapMapper::releaseAll);
+        if (!mapper.handleMouseMove(QPointF(200, 100), frame)) return 15;
+        if (!mapper.isMouseLocked() || !window.isKeymapMouseLocked()) return 16;
+        const QPoint anchor = window.keymapMouseLockAnchor().toPoint();
+        if (!window.rect().contains(anchor)) return 17;
+        const QPoint globalAnchor = window.mapToGlobal(anchor);
+        QMouseEvent move(QEvent::MouseMove, QPointF(anchor) + QPointF(12, -4),
+                         QPointF(globalAnchor) + QPointF(12, -4), Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QApplication::sendEvent(&window, &move);
+        QApplication::processEvents();
+        if (deltas.size() != 1 || deltas.first().x() <= 0.0 || deltas.first().y() >= 0.0) return 18;
+
+        if (!mapper.handleMouseButton(true, Qt::RightButton, Qt::NoModifier, frame)) return 19;
+        if (mapper.isMouseLocked() || window.isKeymapMouseLocked()) return 20;
+        if (!mapper.handleMouseButton(false, Qt::RightButton, Qt::NoModifier, frame)) return 21;
+        if (!mapper.handleMouseButton(true, Qt::RightButton, Qt::NoModifier, frame)) return 22;
+        if (!mapper.isMouseLocked() || !window.isKeymapMouseLocked()) return 23;
+        if (!mapper.handleMouseButton(false, Qt::RightButton, Qt::NoModifier, frame)) return 24;
+        window.releaseTouches();
+        if (window.isKeymapMouseLocked() || mapper.isMouseLocked()) return 25;
+        window.close();
 
         KeymapProfile::clearAll();
         QStandardPaths::setTestModeEnabled(false);

@@ -82,6 +82,16 @@ bool isMappedKey(const KeymapControl& control, const QString& keyName)
     return parseChord(control.key).key.compare(parseChord(keyName).key, Qt::CaseInsensitive) == 0;
 }
 
+bool isMouseButtonName(const QString& pressed)
+{
+    const QString key = parseChord(pressed).key;
+    return key.compare(QLatin1String("LButton"), Qt::CaseInsensitive) == 0
+        || key.compare(QLatin1String("RButton"), Qt::CaseInsensitive) == 0
+        || key.compare(QLatin1String("MButton"), Qt::CaseInsensitive) == 0
+        || key.compare(QLatin1String("XButton1"), Qt::CaseInsensitive) == 0
+        || key.compare(QLatin1String("XButton2"), Qt::CaseInsensitive) == 0;
+}
+
 } // namespace
 
 KeymapMapper::KeymapMapper(QObject* parent)
@@ -313,6 +323,190 @@ bool KeymapMapper::isLookActive(int controlIndex, const QPointF& framePosition,
     return QLineF(framePosition, center).length() <= radiusPixels;
 }
 
+bool KeymapMapper::hasLookControl() const
+{
+    for (const KeymapControl& control : m_profile.controls)
+    {
+        if (control.type == KeymapControl::Type::Look)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool KeymapMapper::hasBoundLookTriggered() const
+{
+    for (int i = 0; i < m_profile.controls.size(); ++i)
+    {
+        const KeymapControl& control = m_profile.controls.at(i);
+        if (control.type == KeymapControl::Type::Look && !control.key.isEmpty()
+            && isControlTriggered(i))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool KeymapMapper::isUnboundLookUnderCursor(const QPointF& framePosition,
+                                            const QSize& frameSize) const
+{
+    for (int i = 0; i < m_profile.controls.size(); ++i)
+    {
+        const KeymapControl& control = m_profile.controls.at(i);
+        if (control.type == KeymapControl::Type::Look && control.key.isEmpty()
+            && isLookActive(i, framePosition, frameSize))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool KeymapMapper::isUnlockBinding(const QString& pressed) const
+{
+    const QString configured = m_profile.freeCursor.trimmed();
+    return !configured.isEmpty() && !pressed.isEmpty()
+        && KeymapKeys::matches(configured, pressed);
+}
+
+bool KeymapMapper::beginUnlockKeyPress(const QString& pressed)
+{
+    if (!hasLookControl() || !isUnlockBinding(pressed))
+    {
+        return false;
+    }
+    if (!m_mouseLocked && !m_unlockFree && !hasBoundLookTriggered())
+    {
+        return false;
+    }
+    m_consumedKeys.insert(pressed);
+    if (m_profile.freeCursorMode == FreeCursorMode::Hold)
+    {
+        m_unlockPressed = true;
+        m_unlockPressedName = pressed;
+        m_unlockHoldActive = true;
+        if (!m_unlockFree)
+        {
+            m_unlockFree = true;
+            if (m_lookControl >= 0)
+            {
+                stopLook();
+            }
+        }
+        return true;
+    }
+    if (!m_unlockFree)
+    {
+        m_unlockFree = true;
+        if (m_lookControl >= 0)
+        {
+            stopLook();
+        }
+    }
+    else
+    {
+        m_unlockFree = false;
+        tryResumeLookLock();
+    }
+    return true;
+}
+
+void KeymapMapper::setMouseLocked(bool locked, int controlIndex, const QSize& frameSize)
+{
+    if (locked)
+    {
+        if (controlIndex < 0 || controlIndex >= m_profile.controls.size()
+            || frameSize.isEmpty())
+        {
+            return;
+        }
+        if (m_mouseLocked && controlIndex == m_lookControl && frameSize == m_lookFrameSize)
+        {
+            return;
+        }
+        const KeymapControl& control = m_profile.controls.at(controlIndex);
+        const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
+        const double radius = qMax(8.0, control.radius * qMax(1, frameSize.height()));
+        m_mouseLocked = true;
+        emit mouseLockChanged(true, center, radius, frameSize);
+        return;
+    }
+    if (!m_mouseLocked)
+    {
+        return;
+    }
+    m_mouseLocked = false;
+    emit mouseLockChanged(false, QPointF(), 0.0, QSize());
+}
+
+void KeymapMapper::moveLookBy(const KeymapControl& control, int controlIndex,
+                              const QPointF& delta, const QSize& frameSize)
+{
+    if (delta.isNull())
+    {
+        return;
+    }
+    const double sensitivity = qBound(0.05, control.sensitivity, 20.0);
+    m_lookOffset += delta * sensitivity;
+    const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
+    const double radiusPixels = qMax(8.0, control.radius * qMax(1, frameSize.height()));
+    // 在到达区域边缘前重新落笔，给鼠标继续移动留出余量。
+    const double recenterPixels = qMax(4.0, radiusPixels * 0.75);
+    const double length = std::sqrt(m_lookOffset.x() * m_lookOffset.x()
+                                    + m_lookOffset.y() * m_lookOffset.y());
+    if (length >= recenterPixels)
+    {
+        const QPointF direction = m_lookOffset / length;
+        const QPointF boundary = center + direction * radiusPixels;
+        sendTouch(controlIndex, 2, boundary, frameSize);
+        releaseTouch(controlIndex);
+        const QPointF residual = m_lookOffset - direction * recenterPixels;
+        sendTouch(controlIndex, 0, center, frameSize);
+        m_lookOffset = residual;
+        if (!m_lookOffset.isNull())
+        {
+            sendTouch(controlIndex, 2, center + m_lookOffset, frameSize);
+        }
+    }
+    else
+    {
+        sendTouch(controlIndex, 2, center + m_lookOffset, frameSize);
+    }
+}
+
+void KeymapMapper::tryResumeLookLock()
+{
+    if (m_paused || !m_profile.enabled || m_unlockFree || m_lastFrameSize.isEmpty())
+    {
+        return;
+    }
+    for (int i = 0; i < m_profile.controls.size(); ++i)
+    {
+        const KeymapControl& control = m_profile.controls.at(i);
+        if (control.type == KeymapControl::Type::Look && !control.key.isEmpty()
+            && isControlTriggered(i))
+        {
+            startLook(i, m_lastFrameSize);
+            return;
+        }
+    }
+    if (m_hasLastMouse)
+    {
+        for (int i = 0; i < m_profile.controls.size(); ++i)
+        {
+            const KeymapControl& control = m_profile.controls.at(i);
+            if (control.type == KeymapControl::Type::Look && control.key.isEmpty()
+                && isLookActive(i, m_lastMousePosition, m_lastFrameSize))
+            {
+                startLook(i, m_lastFrameSize);
+                return;
+            }
+        }
+    }
+}
+
 void KeymapMapper::startLook(int controlIndex, const QSize& frameSize)
 {
     if (controlIndex < 0 || controlIndex >= m_profile.controls.size())
@@ -325,20 +519,26 @@ void KeymapMapper::startLook(int controlIndex, const QSize& frameSize)
     m_lookFrameSize = frameSize;
     const KeymapControl& control = m_profile.controls.at(controlIndex);
     sendTouch(controlIndex, 0, normalizedToPixel(control.x, control.y, frameSize), frameSize);
+    if (!m_unlockFree)
+    {
+        setMouseLocked(true, controlIndex, frameSize);
+    }
 }
 
 void KeymapMapper::stopLook()
 {
-    if (m_lookControl >= 0)
+    const int control = m_lookControl;
+    if (control >= 0)
     {
-        if (m_touches.contains(m_lookControl))
+        if (m_touches.contains(control))
         {
-            releaseTouch(m_lookControl);
+            releaseTouch(control);
         }
         m_lookControl = -1;
         m_lookOffset = QPointF(0.0, 0.0);
         m_lookFrameSize = QSize();
     }
+    setMouseLocked(false, -1, QSize());
 }
 
 bool KeymapMapper::hasBoundKey(const QString& pressed) const
@@ -414,6 +614,11 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
         return true;
     }
 
+    if (!frameSize.isEmpty())
+    {
+        m_lastFrameSize = frameSize;
+    }
+
     if (down)
     {
         if (m_pressedKeys.contains(pressed))
@@ -421,6 +626,15 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
             return m_consumedKeys.contains(pressed);
         }
         m_pressedKeys.insert(pressed);
+        if (beginUnlockKeyPress(pressed))
+        {
+            return true;
+        }
+        if (m_unlockFree && isMouseButtonName(pressed))
+        {
+            // 解除锁定后的鼠标按键归普通光标使用，不触发映射控件。
+            return false;
+        }
 
         const ParsedChord eventChord = parseChord(pressed);
         const unsigned availableModifiers = chorded ? heldModifiers : 0;
@@ -517,7 +731,26 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
     }
 
     m_pressedKeys.remove(pressed);
+    if (m_unlockPressed && KeymapKeys::matches(m_unlockPressedName, pressed))
+    {
+        const bool wasHold = m_unlockHoldActive;
+        m_unlockPressed = false;
+        m_unlockPressedName.clear();
+        m_unlockHoldActive = false;
+        m_consumedKeys.remove(pressed);
+        m_triggered.remove(pressed);
+        if (wasHold && m_unlockFree)
+        {
+            m_unlockFree = false;
+            tryResumeLookLock();
+        }
+        return true;
+    }
     const bool consumed = m_consumedKeys.remove(pressed);
+    if (m_unlockFree && isMouseButtonName(pressed) && !consumed)
+    {
+        return false;
+    }
     const QList<int> matched = m_triggered.take(pressed);
     if (matched.isEmpty() && !consumed)
     {
@@ -550,6 +783,12 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
             if (m_lookControl == index)
             {
                 stopLook();
+            }
+            if (!hasBoundLookTriggered())
+            {
+                // 视角按键松开即结束本次视角会话，解除锁定状态也随之复位。
+                m_unlockFree = false;
+                m_unlockHoldActive = false;
             }
             break;
         }
@@ -638,6 +877,28 @@ bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
         return false;
     }
     const unsigned heldModifiers = KeymapKeys::modifierMask(modifiers);
+    if (hasLookControl() && m_profile.freeCursorMode == FreeCursorMode::Toggle
+        && (m_mouseLocked || m_unlockFree))
+    {
+        const QString pressedWheel = KeymapKeys::withModifiers(wheelBase, modifiers);
+        if (isUnlockBinding(pressedWheel))
+        {
+            if (!m_unlockFree)
+            {
+                m_unlockFree = true;
+                if (m_lookControl >= 0)
+                {
+                    stopLook();
+                }
+            }
+            else
+            {
+                m_unlockFree = false;
+                tryResumeLookLock();
+            }
+            return true;
+        }
+    }
     int bestSpecificity = -1;
     for (const KeymapControl& control : m_profile.controls)
     {
@@ -721,6 +982,26 @@ bool KeymapMapper::handleMouseMove(const QPointF& framePosition, const QSize& fr
         m_hasLastMouse = false;
         return false;
     }
+    m_lastFrameSize = frameSize;
+    if (m_unlockFree)
+    {
+        m_lastMousePosition = framePosition;
+        m_hasLastMouse = true;
+        if (!m_unlockHoldActive && !hasBoundLookTriggered()
+            && !isUnboundLookUnderCursor(framePosition, frameSize))
+        {
+            // 切换模式解除锁定后，光标离开视角区域即结束本次解除状态。
+            m_unlockFree = false;
+        }
+        if (m_unlockFree)
+        {
+            if (m_lookControl >= 0)
+            {
+                stopLook();
+            }
+            return false;
+        }
+    }
     if (m_lookControl >= 0
         && (!isLookActive(m_lookControl, framePosition, frameSize)
             || m_lookFrameSize != frameSize))
@@ -750,7 +1031,7 @@ bool KeymapMapper::handleMouseMove(const QPointF& framePosition, const QSize& fr
     QPointF delta(0.0, 0.0);
     if (m_lookControl < 0)
     {
-        // 进入视角区域时忽略跨越边界的位移，从中心重新起笔。
+        // 进入视角区域时忽略跨越边界的位移，从中心重新起笔；随后由窗口锁定光标并改送相对位移。
         startLook(candidate, frameSize);
         m_lastMousePosition = framePosition;
         m_hasLastMouse = true;
@@ -766,34 +1047,29 @@ bool KeymapMapper::handleMouseMove(const QPointF& framePosition, const QSize& fr
     {
         return true;
     }
+    moveLookBy(m_profile.controls.at(candidate), candidate, delta, frameSize);
+    return true;
+}
 
-    const KeymapControl& control = m_profile.controls.at(candidate);
-    const double sensitivity = qBound(0.05, control.sensitivity, 20.0);
-    m_lookOffset += delta * sensitivity;
-    const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
-    const double radiusPixels = qMax(8.0, control.radius * qMax(1, frameSize.height()));
-    // 在到达区域边缘前重新落笔，给鼠标光标留出继续留在区域内的余量。
-    const double recenterPixels = qMax(4.0, radiusPixels * 0.75);
-    const double length = std::sqrt(m_lookOffset.x() * m_lookOffset.x()
-                                    + m_lookOffset.y() * m_lookOffset.y());
-    if (length >= recenterPixels)
+bool KeymapMapper::handleLockedMouseMove(const QPointF& frameDelta, const QSize& frameSize)
+{
+    if (m_paused || !m_profile.enabled || frameSize.isEmpty() || m_unlockFree
+        || !m_mouseLocked || m_lookControl < 0
+        || m_lookControl >= m_profile.controls.size())
     {
-        const QPointF direction = m_lookOffset / length;
-        const QPointF boundary = center + direction * radiusPixels;
-        sendTouch(candidate, 2, boundary, frameSize);
-        releaseTouch(candidate);
-        const QPointF residual = m_lookOffset - direction * recenterPixels;
-        sendTouch(candidate, 0, center, frameSize);
-        m_lookOffset = residual;
-        if (!m_lookOffset.isNull())
-        {
-            sendTouch(candidate, 2, center + m_lookOffset, frameSize);
-        }
+        return false;
     }
-    else
+    if (m_lookFrameSize != frameSize)
     {
-        sendTouch(candidate, 2, center + m_lookOffset, frameSize);
+        stopLook();
+        return false;
     }
+    m_lastFrameSize = frameSize;
+    if (frameDelta.isNull())
+    {
+        return true;
+    }
+    moveLookBy(m_profile.controls.at(m_lookControl), m_lookControl, frameDelta, frameSize);
     return true;
 }
 
@@ -859,7 +1135,13 @@ void KeymapMapper::releaseAllTouches(bool clearKeys)
     m_lookControl = -1;
     m_lookOffset = QPointF(0.0, 0.0);
     m_lookFrameSize = QSize();
+    m_lastFrameSize = QSize();
     m_hasLastMouse = false;
+    m_unlockFree = false;
+    m_unlockHoldActive = false;
+    m_unlockPressed = false;
+    m_unlockPressedName.clear();
+    setMouseLocked(false, -1, QSize());
     m_triggered.clear();
     if (clearKeys)
     {

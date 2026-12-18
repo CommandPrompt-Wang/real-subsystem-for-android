@@ -65,8 +65,11 @@ public:
     QRectF controlBounds(int index) const;
 
     bool isCapturingKey() const { return m_capturing; }
+    bool isCapturingUnlockMouse() const { return m_capturing && m_captureUnlock; }
     void beginKeyCapture(int index);
     void beginKeyCapture(const QList<int>& indices);
+    /// 捕获编辑器顶部的“解除鼠标锁定”独立按键（支持鼠标按键与组合键）。
+    void beginUnlockMouseCapture();
     void cancelKeyCapture();
 
 signals:
@@ -167,6 +170,7 @@ private:
     double m_guideY = 0.5;
 
     bool m_capturing = false;
+    bool m_captureUnlock = false;
     bool m_escapePending = false;
     QTimer* m_escapeCancelTimer = nullptr;
     QList<int> m_captureIndices;
@@ -209,6 +213,7 @@ private:
     void setStatus(const QString& message);
     void updateActions();
     void syncPropertyPanel();
+    void syncMouseLockControls();
     void applyControlFromPanel();
     void applyKeyFromPanel();
     void setDirty(bool dirty);
@@ -228,10 +233,14 @@ private:
     ElaPushButton* m_saveAsButton = nullptr;
     ElaPushButton* m_deleteProfileButton = nullptr;
     ElaCheckBox* m_showHintsCheck = nullptr;
+    ElaPushButton* m_unlockMouseButton = nullptr;
+    ElaPushButton* m_clearUnlockMouseButton = nullptr;
+    ElaComboBox* m_unlockMouseModeCombo = nullptr;
     ElaPushButton* m_deleteButton = nullptr;
     ElaText* m_statusLabel = nullptr;
     bool m_dirty = false;
     bool m_updatingProfileBar = false;
+    bool m_updatingMouseLockControls = false;
 
     QFormLayout* m_propertyForm = nullptr;
     ElaText* m_propertyType = nullptr;

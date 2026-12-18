@@ -11,6 +11,7 @@
 #include "ElaAppBar.h"
 #include "ElaTheme.h"
 #include <QPoint>
+#include <QPointF>
 #include <QPointer>
 #include <QWindow>
 
@@ -82,6 +83,11 @@ public:
     int minimizeForBackground();
     /// 当前是否按设置把 Windows 键交给投屏目标（禁用/仅全屏/始终）。
     bool windowsKeyPassthroughActive() const;
+    /// 鼠标视角锁定：把系统光标固定在视角区域内并改为发送相对位移；false 时释放。
+    void setKeymapMouseLock(bool locked, const QPointF& frameCenter, qreal frameRadius,
+                            const QSize& frameSize);
+    bool isKeymapMouseLocked() const { return m_keymapMouseLocked; }
+    QPointF keymapMouseLockAnchor() const { return m_keymapLockAnchorWindow; }
     /// 低层键盘钩子捕获到 Windows 键后送入正常键盘通路；测试可直接调用。
     void deliverHookedWindowsKey(bool down);
 
@@ -95,6 +101,8 @@ signals:
     void mouseInput(int action, int actionButton, int buttons,
                     const QPoint& position, const QSize& frameSize,
                     Qt::MouseButton qtButton, Qt::KeyboardModifiers modifiers);
+    /// 鼠标锁定期间的相对移动（设备像素）；用于驱动视角手指。
+    void mouseDeltaInput(const QPointF& frameDelta, const QSize& frameSize);
     void scrollInput(const QPoint& position, const QSize& frameSize,
                      float hScroll, float vScroll, int buttons,
                      Qt::KeyboardModifiers modifiers);
@@ -147,7 +155,17 @@ private:
     bool m_resizeFrameReady = false;
     void clearTaskbarAppId();
     QPoint mapFramePoint(const QPoint& windowPoint, bool allowOutside = false) const;
+    void updateKeymapMouseLockGeometry();
+    void releaseKeymapMouseLock();
     Qt::MouseButtons m_pressedMouseButtons = Qt::NoButton;
+    bool m_keymapMouseLocked = false;
+    bool m_keymapMouseGrabbed = false;
+    QPointF m_keymapLockFrameCenter;
+    qreal m_keymapLockFrameRadius = 0.0;
+    QSize m_keymapLockFrameSize;
+    QPointF m_keymapLockAnchorWindow;
+    qreal m_keymapLockScaleX = 1.0;
+    qreal m_keymapLockScaleY = 1.0;
     int m_wheelRestX = 0;
     int m_wheelRestY = 0;
     QSize frameSizeForInput() const;

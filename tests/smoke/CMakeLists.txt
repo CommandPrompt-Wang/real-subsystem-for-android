@@ -41,6 +41,8 @@ add_executable(ela_smoke main.cpp
     "${CMAKE_CURRENT_LIST_DIR}/../../ui/keymapeditor.h"
     "${CMAKE_CURRENT_LIST_DIR}/../../ui/keymapoverlay.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../ui/keymapoverlay.h"
+    "${CMAKE_CURRENT_LIST_DIR}/../../mirror/keymapmapper.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../mirror/keymapmapper.h"
     "${CMAKE_CURRENT_LIST_DIR}/../../scrcpy/yuvconvert.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../scrcpy/yuvconvert.h"
     # 顺手把 Utils::resolveAdbExecutable() 这种纯逻辑带进来做断言：
@@ -92,10 +94,12 @@ add_test(NAME mirror_resize_mask COMMAND ela_smoke --resize-mask)
 add_test(NAME keymap_editor COMMAND ela_smoke --keymap-editor)
 add_test(NAME keymap_toggle COMMAND ela_smoke --keymap-toggle)
 add_test(NAME keymap_close_prompt COMMAND ela_smoke --keymap-close-prompt)
+add_test(NAME keymap_mouse_lock COMMAND ela_smoke --keymap-mouse-lock)
 set_tests_properties(mirror_resize_mask PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(keymap_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(keymap_toggle PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(keymap_close_prompt PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(keymap_mouse_lock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ela_appbar_close PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # 离屏渲染：headless 环境（CI / 远程会话）也能跑，不弹真实窗口。
 set_tests_properties(ela_smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

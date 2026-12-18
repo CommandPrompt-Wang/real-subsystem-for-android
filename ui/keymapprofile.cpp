@@ -736,7 +736,13 @@ QJsonObject KeymapProfile::toJson() const
     QJsonObject obj = extraFields;
     obj.insert(QStringLiteral("package"), package);
     obj.insert(QStringLiteral("toggle"), toggle);
-    obj.insert(QStringLiteral("freeCursor"), freeCursor);
+    if (!freeCursor.isEmpty())
+    {
+        obj.insert(QStringLiteral("freeCursor"), freeCursor);
+    }
+    obj.insert(QStringLiteral("freeCursorMode"),
+               freeCursorMode == FreeCursorMode::Toggle ? QStringLiteral("toggle")
+                                                        : QStringLiteral("hold"));
     obj.insert(QStringLiteral("hints"), hints);
 
     QJsonArray array;
@@ -757,7 +763,12 @@ KeymapProfile KeymapProfile::fromJson(const QJsonObject& input)
     KeymapProfile profile;
     profile.package = input.value(QStringLiteral("package")).toString();
     profile.toggle = input.value(QStringLiteral("toggle")).toString(profile.toggle);
-    profile.freeCursor = input.value(QStringLiteral("freeCursor")).toString(profile.freeCursor);
+    profile.freeCursor = input.value(QStringLiteral("freeCursor")).toString().trimmed();
+    profile.freeCursorMode =
+        input.value(QStringLiteral("freeCursorMode")).toString().compare(
+            QLatin1String("toggle"), Qt::CaseInsensitive) == 0
+            ? FreeCursorMode::Toggle
+            : FreeCursorMode::Hold;
     // enabled 属于窗口绑定，不进入配置内容。
     profile.hints = input.value(QStringLiteral("hints")).toBool(true);
 
@@ -783,6 +794,7 @@ KeymapProfile KeymapProfile::fromJson(const QJsonObject& input)
     removeKnown(profile.extraFields, "package");
     removeKnown(profile.extraFields, "toggle");
     removeKnown(profile.extraFields, "freeCursor");
+    removeKnown(profile.extraFields, "freeCursorMode");
     removeKnown(profile.extraFields, "enabled");
     removeKnown(profile.extraFields, "hints");
     removeKnown(profile.extraFields, "controls");

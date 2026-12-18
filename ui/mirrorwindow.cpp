@@ -760,6 +760,7 @@ bool MirrorWindow::nativeEvent(const QByteArray& eventType, void* message, qintp
 
 MirrorWindow::~MirrorWindow()
 {
+    releaseKeymapMouseLock();
 #ifdef Q_OS_WIN
     if (m_windowsKeyHookRegistered)
     {
@@ -768,6 +769,69 @@ MirrorWindow::~MirrorWindow()
     }
 #endif
     clearTaskbarAppId();
+}
+
+void MirrorWindow::updateKeymapMouseLockGeometry()
+{
+    if (m_keymapLockFrameSize.isEmpty())
+    {
+        return;
+    }
+    const QRect content = contentRect();
+    QSizeF scaled(m_keymapLockFrameSize);
+    scaled.scale(QSizeF(content.size()), Qt::KeepAspectRatio);
+    QRectF target(QPointF(content.topLeft()), scaled);
+    target.moveCenter(QRectF(content).center());
+    m_keymapLockScaleX = scaled.width() > 0.0 ? m_keymapLockFrameSize.width() / scaled.width() : 1.0;
+    m_keymapLockScaleY = scaled.height() > 0.0 ? m_keymapLockFrameSize.height() / scaled.height() : 1.0;
+    m_keymapLockAnchorWindow = QPointF(
+        target.left() + m_keymapLockFrameCenter.x() * scaled.width() / qMax(1, m_keymapLockFrameSize.width()),
+        target.top() + m_keymapLockFrameCenter.y() * scaled.height() / qMax(1, m_keymapLockFrameSize.height()));
+}
+
+void MirrorWindow::releaseKeymapMouseLock()
+{
+    const bool wasLocked = m_keymapMouseLocked;
+    m_keymapMouseLocked = false;
+    if (m_keymapMouseGrabbed)
+    {
+        releaseMouse();
+        m_keymapMouseGrabbed = false;
+    }
+    if (wasLocked)
+    {
+        unsetCursor();
+    }
+}
+
+void MirrorWindow::setKeymapMouseLock(bool locked, const QPointF& frameCenter, qreal frameRadius,
+                                      const QSize& frameSize)
+{
+    if (!locked)
+    {
+        releaseKeymapMouseLock();
+        return;
+    }
+    if (frameSize.isEmpty())
+    {
+        releaseKeymapMouseLock();
+        return;
+    }
+    m_keymapLockFrameCenter = frameCenter;
+    m_keymapLockFrameRadius = frameRadius;
+    m_keymapLockFrameSize = frameSize;
+    updateKeymapMouseLockGeometry();
+    m_keymapMouseLocked = true;
+    setCursor(Qt::BlankCursor);
+    if (isVisible() && !m_keymapMouseGrabbed)
+    {
+        grabMouse();
+        m_keymapMouseGrabbed = true;
+    }
+    if (isVisible())
+    {
+        QCursor::setPos(mapToGlobal(m_keymapLockAnchorWindow.toPoint()));
+    }
 }
 
 bool MirrorWindow::windowsKeyPassthroughActive() const
@@ -1503,6 +1567,14 @@ void MirrorWindow::resizeEvent(QResizeEvent* event)
         {
             m_keymapOverlay->setGeometry(m_contentHost->rect());
         }
+        if (m_keymapMouseLocked)
+        {
+            updateKeymapMouseLockGeometry();
+            if (isVisible())
+            {
+                QCursor::setPos(mapToGlobal(m_keymapLockAnchorWindow.toPoint()));
+            }
+        }
     }
     if (m_appBar)
     {
@@ -1535,6 +1607,7 @@ void MirrorWindow::releasePen()
 
 void MirrorWindow::releaseTouches()
 {
+    releaseKeymapMouseLock();
     m_pressedMouseButtons = Qt::NoButton;
     m_suppressedMouseButtons = Qt::NoButton;
     m_wheelRestX = 0;
@@ -1767,6 +1840,22 @@ void MirrorWindow::mousePressEvent(QMouseEvent* event)
 void MirrorWindow::mouseMoveEvent(QMouseEvent* event)
 {
     if (suppressSynthesizedMouse(event)) return;
+    if (m_keymapMouseLocked)
+    {
+        // 与 WSA-Next 的 HoldCursor 一致：光标固定在鼠标视角区域内，每次位移相对锚点计算。
+        const QPoint anchor = mapToGlobal(m_keymapLockAnchorWindow.toPoint());
+        const QPoint globalPos = event->globalPosition().toPoint();
+        if (globalPos != anchor && isVisible())
+        {
+            QCursor::setPos(anchor);
+            const QPoint delta = globalPos - anchor;
+            emit mouseDeltaInput(QPointF(delta.x() * m_keymapLockScaleX,
+                                         delta.y() * m_keymapLockScaleY),
+                                 m_keymapLockFrameSize);
+        }
+        event->accept();
+        return;
+    }
     const QPoint framePoint = mapFramePoint(event->position().toPoint(),
                                             m_pressedMouseButtons != Qt::NoButton);
     if (framePoint.x() < 0 && m_pressedMouseButtons == Qt::NoButton)

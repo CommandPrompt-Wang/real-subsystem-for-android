@@ -101,12 +101,21 @@ struct KeymapBinding
     bool enabled = false;
 };
 
+/// 解除鼠标锁定的方式：按住期间释放光标，或按一下在锁定/释放之间切换。
+enum class FreeCursorMode
+{
+    Hold,
+    Toggle
+};
+
 /// 按键布局内容；名称与内容存于 SQLite，JSON 仅用于导入/导出。
 struct KeymapProfile
 {
     QString package;
     QString toggle = QStringLiteral("F12");
-    QString freeCursor = QStringLiteral("LAlt");
+    /// 解除鼠标锁定：默认不绑定；可用键盘、鼠标按键或组合键。
+    QString freeCursor;
+    FreeCursorMode freeCursorMode = FreeCursorMode::Hold;
     /// 运行时由窗口绑定解析出的生效状态，不写入配置内容；默认关闭。
     bool enabled = false;
     bool hints = true;

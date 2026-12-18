@@ -28,6 +28,8 @@ public:
     const KeymapProfile& profile() const { return m_profile; }
     bool isActive() const { return m_profile.enabled; }
     bool isPaused() const { return m_paused; }
+    bool isMouseLocked() const { return m_mouseLocked; }
+    bool isMouseFree() const { return m_unlockFree; }
     /// 编辑文本框或组字时暂停：先释放所有映射触点，暂停期间键鼠全部透传；
     /// 退出暂停后，暂停期间仍按住的映射键要等松开才重新生效。
     void setPaused(bool paused);
@@ -43,6 +45,8 @@ public:
                           Qt::KeyboardModifiers modifiers, const QSize& frameSize);
     /// 处理一次鼠标移动（坐标已经是有效画面内的设备像素）；返回 true 表示已用于视角拖动，不再作为普通鼠标转发。
     bool handleMouseMove(const QPointF& framePosition, const QSize& frameSize);
+    /// 鼠标锁定时，窗口把光标固定在视角区域中心后送入的相对位移（设备像素）。返回 true 表示已消费。
+    bool handleLockedMouseMove(const QPointF& frameDelta, const QSize& frameSize);
     /// 抬起所有映射触点并清空按键状态（失焦、切后台、销毁会话、配置重载时调用）。
     void releaseAll();
 
@@ -52,6 +56,8 @@ public:
 signals:
     void touch(quint8 action, quint64 pointerId, const QPoint& position,
                const QSize& frameSize, quint16 pressure);
+    /// 鼠标锁定（true）时把系统光标固定在 center/radius 定义的视角区域内；false 时释放。
+    void mouseLockChanged(bool locked, const QPointF& center, qreal radius, const QSize& frameSize);
 
 private:
     struct TouchRecord
@@ -80,6 +86,15 @@ private:
     void updateJoystick(int controlIndex, const QSize& frameSize);
     bool isLookActive(int controlIndex, const QPointF& framePosition,
                       const QSize& frameSize) const;
+    bool hasLookControl() const;
+    bool hasBoundLookTriggered() const;
+    bool isUnboundLookUnderCursor(const QPointF& framePosition, const QSize& frameSize) const;
+    bool isUnlockBinding(const QString& pressed) const;
+    bool beginUnlockKeyPress(const QString& pressed);
+    void setMouseLocked(bool locked, int controlIndex, const QSize& frameSize);
+    void moveLookBy(const KeymapControl& control, int controlIndex,
+                    const QPointF& delta, const QSize& frameSize);
+    void tryResumeLookLock();
     void stopLook();
     void startLook(int controlIndex, const QSize& frameSize);
     bool joystickKeyHeld(const KeymapControl& control, int direction) const;
@@ -107,7 +122,14 @@ private:
     QPointF m_lookOffset;
     QPointF m_lastMousePosition;
     QSize m_lookFrameSize;
+    QSize m_lastFrameSize;
     bool m_hasLastMouse = false;
+
+    bool m_mouseLocked = false;
+    bool m_unlockFree = false;
+    bool m_unlockHoldActive = false;
+    bool m_unlockPressed = false;
+    QString m_unlockPressedName;
 
     QTimer* m_timer = nullptr;
     QElapsedTimer m_clock;

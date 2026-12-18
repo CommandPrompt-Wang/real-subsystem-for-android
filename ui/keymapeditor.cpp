@@ -1374,6 +1374,12 @@ void KeymapCanvas::wheelEvent(QWheelEvent* event)
 {
     if (m_capturing)
     {
+        if (m_captureUnlock)
+        {
+            emit statusMessage(QCoreApplication::translate("rs4a", "解除鼠标锁定不支持绑定滚轮，请按键盘按键或鼠标按键"));
+            event->accept();
+            return;
+        }
         const QPoint delta = event->angleDelta();
         const QString name = KeymapKeys::wheelName(delta.x(), delta.y());
         if (!name.isEmpty())
@@ -1420,6 +1426,7 @@ void KeymapCanvas::beginKeyCapture(const QList<int>& indices)
     }
     m_escapePending = false;
     m_capturing = true;
+    m_captureUnlock = false;
     m_captureIndices = targets;
     m_captureKeys.clear();
     m_captureModifierKey = -1;
@@ -1466,6 +1473,34 @@ void KeymapCanvas::beginKeyCapture(const QList<int>& indices)
     update();
 }
 
+void KeymapCanvas::beginUnlockMouseCapture()
+{
+    if (m_capturing)
+    {
+        releaseKeyboard();
+        releaseMouse();
+    }
+    if (m_escapeCancelTimer)
+    {
+        m_escapeCancelTimer->stop();
+    }
+    m_escapePending = false;
+    m_capturing = true;
+    m_captureUnlock = true;
+    m_captureIndices.clear();
+    m_captureKeys.clear();
+    m_captureModifierKey = -1;
+    m_captureModifierDirty = false;
+    m_captureModifierMulti = false;
+    setFocus(Qt::OtherFocusReason);
+    grabKeyboard();
+    grabMouse();
+    emit keyCaptureChanged(true);
+    emit statusMessage(QCoreApplication::translate(
+        "rs4a", "解除鼠标锁定：按下键盘/鼠标按键或组合键（如 RButton、Ctrl+LButton），短按 Esc 绑定 Escape，长按 Esc 取消"));
+    update();
+}
+
 void KeymapCanvas::cancelKeyCapture()
 {
     if (!m_capturing)
@@ -1478,6 +1513,7 @@ void KeymapCanvas::cancelKeyCapture()
     }
     m_escapePending = false;
     m_capturing = false;
+    m_captureUnlock = false;
     m_captureIndices.clear();
     m_captureKeys.clear();
     m_captureModifierKey = -1;
@@ -1499,6 +1535,7 @@ void KeymapCanvas::finishKeyCapture(bool applied)
     }
     m_escapePending = false;
     m_capturing = false;
+    m_captureUnlock = false;
     m_captureIndices.clear();
     m_captureKeys.clear();
     m_captureModifierKey = -1;
@@ -1516,6 +1553,14 @@ void KeymapCanvas::acceptCapturedKey(const QString& rawName)
     if (name.isEmpty())
     {
         finishKeyCapture(false);
+        return;
+    }
+    if (m_captureUnlock)
+    {
+        m_profile.freeCursor = name;
+        finishKeyCapture(true);
+        emit profileChanged();
+        emit statusMessage(QCoreApplication::translate("rs4a", "已绑定解除鼠标锁定：%1").arg(name));
         return;
     }
     QList<int> targets;
@@ -1851,6 +1896,40 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     profileActionBar->addStretch(1);
     layout->addLayout(profileActionBar);
 
+    auto* mouseLockBar = new QHBoxLayout();
+    mouseLockBar->setSpacing(8);
+    auto* unlockMouseLabel = new ElaText(QCoreApplication::translate("rs4a", "解除鼠标锁定"), 13, this);
+    unlockMouseLabel->setWordWrap(false);
+    unlockMouseLabel->setToolTip(QCoreApplication::translate(
+        "rs4a", "鼠标视角生效时，光标会被锁定在鼠标视角区域内；设置此按键可解除锁定"));
+    mouseLockBar->addWidget(unlockMouseLabel);
+    m_unlockMouseButton = new ElaPushButton(this);
+    m_unlockMouseButton->setObjectName(QStringLiteral("UnlockMouseButton"));
+    m_unlockMouseButton->setMinimumWidth(120);
+    m_unlockMouseButton->setToolTip(QCoreApplication::translate(
+        "rs4a", "点击后按下要绑定的键盘按键或鼠标按键（如 LButton、RButton）；短按 Esc 绑定 Escape，长按 Esc 取消"));
+    mouseLockBar->addWidget(m_unlockMouseButton);
+    m_clearUnlockMouseButton = new ElaPushButton(QCoreApplication::translate("rs4a", "清除"), this);
+    m_clearUnlockMouseButton->setObjectName(QStringLiteral("ClearUnlockMouseButton"));
+    m_clearUnlockMouseButton->setToolTip(QCoreApplication::translate("rs4a", "清除解除鼠标锁定按键"));
+    mouseLockBar->addWidget(m_clearUnlockMouseButton);
+    mouseLockBar->addSpacing(8);
+    auto* unlockModeLabel = new ElaText(QCoreApplication::translate("rs4a", "方式"), 13, this);
+    unlockModeLabel->setWordWrap(false);
+    mouseLockBar->addWidget(unlockModeLabel);
+    m_unlockMouseModeCombo = new ElaComboBox(this);
+    m_unlockMouseModeCombo->setObjectName(QStringLiteral("UnlockMouseModeCombo"));
+    m_unlockMouseModeCombo->addItem(QCoreApplication::translate("rs4a", "按住"),
+                                    static_cast<int>(FreeCursorMode::Hold));
+    m_unlockMouseModeCombo->addItem(QCoreApplication::translate("rs4a", "切换"),
+                                    static_cast<int>(FreeCursorMode::Toggle));
+    m_unlockMouseModeCombo->setFixedWidth(96);
+    m_unlockMouseModeCombo->setToolTip(QCoreApplication::translate(
+        "rs4a", "按住：按住该键时解除锁定，松开后重新锁定；切换：按一下解除锁定，再按一下重新锁定"));
+    mouseLockBar->addWidget(m_unlockMouseModeCombo);
+    mouseLockBar->addStretch(1);
+    layout->addLayout(mouseLockBar);
+
     auto* toolbar = new QHBoxLayout();
     toolbar->setSpacing(8);
     auto* addTap = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 点按"), this);
@@ -2058,14 +2137,14 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_statusLabel->setText(QCoreApplication::translate("rs4a", "拖动控件调整位置；双击或 Enter 绑定按键；方向键微调；自动吸附边缘与中线；右侧可精确输入坐标/大小"));
     layout->addWidget(m_statusLabel);
 
-    setMinimumSize(820, 560);
+    setMinimumSize(820, 600);
     QSize target(1220, 760);
     if (!snapshot.isNull())
     {
         QSizeF imageSize(snapshot.width(), snapshot.height());
         imageSize.scale(QSizeF(900.0, 640.0), Qt::KeepAspectRatio);
         target = QSize(qRound(imageSize.width()) + 300 + 6 + 28,
-                       qRound(imageSize.height()) + kEditorAppBarHeight + 10 + 14 + 36 + 10 + 36 + 10 + 36 + 10 + 22 + 14);
+                       qRound(imageSize.height()) + kEditorAppBarHeight + 10 + 14 + 36 + 10 + 36 + 10 + 36 + 10 + 36 + 10 + 22 + 14);
     }
     if (const QScreen* primary = QGuiApplication::primaryScreen())
     {
@@ -2073,7 +2152,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
         if (available.isValid())
         {
             target.setWidth(qMin(target.width(), qMax(820, available.width() - 40)));
-            target.setHeight(qMin(target.height(), qMax(560, available.height() - 40)));
+            target.setHeight(qMin(target.height(), qMax(600, available.height() - 40)));
             resize(target);
             move(available.center() - QPoint(width() / 2, height() / 2));
         }
@@ -2204,6 +2283,41 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
         m_canvas->setProfile(profile);
         setDirty(true);
     });
+    connect(m_unlockMouseButton, &ElaPushButton::clicked, this, [this] {
+        if (m_canvas)
+        {
+            m_canvas->beginUnlockMouseCapture();
+        }
+    });
+    connect(m_clearUnlockMouseButton, &ElaPushButton::clicked, this, [this] {
+        if (!m_canvas || m_canvas->profile().freeCursor.isEmpty())
+        {
+            return;
+        }
+        KeymapProfile profile = m_canvas->profile();
+        profile.freeCursor.clear();
+        m_canvas->setProfile(profile);
+        syncMouseLockControls();
+        setDirty(true);
+        setStatus(QCoreApplication::translate("rs4a", "已清除解除鼠标锁定按键"));
+    });
+    connect(m_unlockMouseModeCombo, QOverload<int>::of(&QComboBox::activated), this,
+            [this](int) {
+                if (m_updatingMouseLockControls || !m_canvas)
+                {
+                    return;
+                }
+                const auto mode = static_cast<FreeCursorMode>(
+                    m_unlockMouseModeCombo->currentData().toInt());
+                KeymapProfile profile = m_canvas->profile();
+                if (profile.freeCursorMode == mode)
+                {
+                    return;
+                }
+                profile.freeCursorMode = mode;
+                m_canvas->setProfile(profile);
+                setDirty(true);
+            });
     connect(m_profileCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
         if (m_updatingProfileBar || index < 0)
         {
@@ -2232,6 +2346,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     });
     connect(m_canvas, &KeymapCanvas::profileChanged, this, [this] {
         syncPropertyPanel();
+        syncMouseLockControls();
         setDirty(true);
         setStatus(QCoreApplication::translate("rs4a", "布局已修改，点击“保存”写入配置"));
     });
@@ -2290,6 +2405,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     updateActions();
     syncPropertyPanel();
     refreshProfileBar();
+    syncMouseLockControls();
 }
 
 void KeymapEditorWindow::setDirty(bool dirty)
@@ -2405,6 +2521,7 @@ void KeymapEditorWindow::switchProfile(const QString& key)
     m_dirty = false;
     setWindowTitle(QCoreApplication::translate("rs4a", "按键映射 - %1").arg(m_profileKey));
     syncPropertyPanel();
+    syncMouseLockControls();
     if (!m_targetKey.isEmpty())
     {
         KeymapProfile::assignProfileToTarget(m_targetKey, m_profileKey);
@@ -2427,6 +2544,7 @@ bool KeymapEditorWindow::importProfileFile(const QString& path)
     m_canvas->setProfile(profile);
     m_canvas->setSelectedIndex(-1);
     syncPropertyPanel();
+    syncMouseLockControls();
     setDirty(true);
     setStatus(QCoreApplication::translate("rs4a", "已导入：%1").arg(QDir::toNativeSeparators(path)));
     return true;
@@ -2470,6 +2588,7 @@ bool KeymapEditorWindow::deleteCurrentProfile()
     m_dirty = false;
     setWindowTitle(QCoreApplication::translate("rs4a", "按键映射 - %1").arg(m_profileKey));
     syncPropertyPanel();
+    syncMouseLockControls();
     refreshProfileBar();
     if (!m_targetKey.isEmpty())
     {
@@ -2830,6 +2949,26 @@ void KeymapEditorWindow::syncPropertyPanel()
         }
     }
     m_keyEdit->setText(mixKey ? mixedText : firstKey);
+}
+
+void KeymapEditorWindow::syncMouseLockControls()
+{
+    if (!m_canvas || !m_unlockMouseButton || !m_unlockMouseModeCombo)
+    {
+        return;
+    }
+    const QScopedValueRollback<bool> guard(m_updatingMouseLockControls, true);
+    const KeymapProfile& profile = m_canvas->profile();
+    m_unlockMouseButton->setText(profile.freeCursor.isEmpty()
+                                     ? QCoreApplication::translate("rs4a", "未设置")
+                                     : profile.freeCursor);
+    m_clearUnlockMouseButton->setEnabled(!profile.freeCursor.isEmpty());
+    const int modeIndex = m_unlockMouseModeCombo->findData(
+        static_cast<int>(profile.freeCursorMode));
+    if (modeIndex >= 0)
+    {
+        m_unlockMouseModeCombo->setCurrentIndex(modeIndex);
+    }
 }
 
 void KeymapEditorWindow::applyControlFromPanel()
