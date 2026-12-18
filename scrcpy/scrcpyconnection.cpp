@@ -721,6 +721,51 @@ bool ScrcpyConnection::closeHardwareKeyboard()
     return true;
 }
 
+bool ScrcpyConnection::openHardwareTouchscreen()
+{
+    if (!hasControlChannel())
+    {
+        return false;
+    }
+    const QByteArray msg = ScrcpyProtocol::uhidCreateTouchscreenMessage();
+    if (m_controlSocket->write(msg) != msg.size())
+    {
+        return false;
+    }
+    m_controlSocket->flush();
+    return true;
+}
+
+bool ScrcpyConnection::sendHardwareTouchscreenReport(const QByteArray& report)
+{
+    if (!hasControlChannel() || report.isEmpty())
+    {
+        return false;
+    }
+    const QByteArray msg = ScrcpyProtocol::uhidTouchscreenInputMessage(report);
+    if (m_controlSocket->write(msg) != msg.size())
+    {
+        return false;
+    }
+    m_controlSocket->flush();
+    return true;
+}
+
+bool ScrcpyConnection::closeHardwareTouchscreen()
+{
+    if (!hasControlChannel())
+    {
+        return false;
+    }
+    const QByteArray msg = ScrcpyProtocol::uhidDestroyTouchscreenMessage();
+    if (m_controlSocket->write(msg) != msg.size())
+    {
+        return false;
+    }
+    m_controlSocket->flush();
+    return true;
+}
+
 Scrcpy::SessionInfo ScrcpyConnection::sessionInfo() const
 {
     Scrcpy::SessionInfo info;
@@ -1051,6 +1096,10 @@ void ScrcpyConnection::stepLaunch(quint64 gen)
         if (m_params.flexDisplay)
         {
             args << QStringLiteral("flex_display=true");
+        }
+        if (m_params.launchWindowingMode > 0)
+        {
+            args << QStringLiteral("launch_windowing_mode=%1").arg(m_params.launchWindowingMode);
         }
         // 虚拟屏的 IME 策略：不传的话系统默认把 IME 放到主屏，应用窗口里点输入框
         // 看不到键盘。应用虚拟屏统一传 local（见 MirrorPage 起会话处）。

@@ -28,18 +28,23 @@
 #include "sessionbus.h"
 #include "scrcpy/scrcpyconnection.h"
 #include "appwindowmemory.h"
+#include "smallwindowcompat.h"
 #include "confirmdialog.h"
 #include "dangerpushbutton.h"
 #include "ElaColorDialog.h"
 #include "ElaContentDialog.h"
+#include "ElaScrollArea.h"
+#include "devicestate.h"
 #include "utils.h"
 #include "logbus.h"
 #include "notify.h"
 #include "processcleanup.h"
 
+#include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QRegularExpression>
@@ -50,7 +55,9 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QProcess>
+#include <QScrollArea>
 #include <QSignalBlocker>
+#include <functional>
 #include <QSizePolicy>
 #include <QVBoxLayout>
 #include <utility>
@@ -163,6 +170,381 @@ QJsonObject editPcStorageNodes(QWidget* parent, const QJsonObject& initial)
         result.insert(item->text(0), QDir::fromNativeSeparators(item->text(1)));
     }
     return result;
+}
+
+QString currentDeviceSerialForCompat()
+{
+    const ScrcpyConnection* conn = SessionBus::instance()->connection();
+    const QString activeSerial = (conn && conn->isActive()) ? conn->serial() : QString();
+    const QString target =
+        DeviceState::targetSerial(activeSerial, SessionBus::instance()->selectedSerial());
+    if (!target.isEmpty())
+    {
+        return target;
+    }
+    const QStringList online = SessionBus::instance()->onlineAdbSerials();
+    return online.size() == 1 ? online.first() : QString();
+}
+
+void editSmallWindowTargets(QWidget* parent, const QString& serial)
+{
+    ElaContentDialog dialog(parent);
+    dialog.setWindowTitle(QCoreApplication::translate("rs4a", "小窗适配模式列表"));
+
+    auto* body = new QWidget(&dialog);
+    auto* layout = new QVBoxLayout(body);
+    layout->setContentsMargins(20, 24, 20, 14);
+    layout->setSpacing(10);
+
+    auto* titleLabel = new ElaText(
+        QCoreApplication::translate("rs4a", "小窗适配模式列表"),
+        UiStyle::FontDialogTitle, body);
+    titleLabel->setWordWrap(false);
+    layout->addWidget(titleLabel);
+
+    auto* addRowLayout = new QHBoxLayout;
+    addRowLayout->setSpacing(8);
+    auto* addBlank = new ElaPushButton(
+        QCoreApplication::translate("rs4a", "增加条目"), body);
+    auto* addCurrentId = new ElaPushButton(
+        QCoreApplication::translate("rs4a", "增加当前手机 ID"), body);
+    auto* addCurrentModel = new ElaPushButton(
+        QCoreApplication::translate("rs4a", "增加当前手机机型"), body);
+    addRowLayout->addWidget(addBlank);
+    addRowLayout->addWidget(addCurrentId);
+    addRowLayout->addWidget(addCurrentModel);
+    addRowLayout->addStretch();
+    layout->addLayout(addRowLayout);
+
+    auto* scroll = new ElaScrollArea(body);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    auto* rowsHost = new QWidget(scroll);
+    rowsHost->setObjectName(QStringLiteral("smallWindowTargetRows"));
+    rowsHost->setStyleSheet(QStringLiteral("QWidget#smallWindowTargetRows{background:transparent;}"));
+    auto* rowsLayout = new QVBoxLayout(rowsHost);
+    rowsLayout->setContentsMargins(0, 0, 0, 0);
+    rowsLayout->setSpacing(8);
+    rowsLayout->addStretch();
+    scroll->setWidget(rowsHost);
+    layout->addWidget(scroll, 1);
+
+    auto* validationLabel = new ElaText(QString(), UiStyle::FontDescription, body);
+    validationLabel->setWordWrap(true);
+    validationLabel->setStyleSheet(QStringLiteral("color:#c42b1c;"));
+    validationLabel->hide();
+    layout->addWidget(validationLabel);
+
+    const QStringList helpCommands{
+        QStringLiteral("adb shell settings get secure android_id"),
+        QStringLiteral("getprop ro.product.manufacturer"),
+        QStringLiteral("getprop ro.product.brand"),
+        QStringLiteral("getprop ro.product.model"),
+        QStringLiteral("getprop ro.product.name"),
+        QStringLiteral("getprop ro.product.device"),
+    };
+    const auto commandLink = [&helpCommands](int index) {
+        return QStringLiteral("<a href=\"copy:%1\">%2</a>")
+            .arg(index)
+            .arg(helpCommands.at(index).toHtmlEscaped());
+    };
+
+    auto* idHelp = new ElaText(
+        QCoreApplication::translate(
+            "rs4a",
+            "设备 ID 可通过 %1 获得，将仅在本地保存，不做他用")
+            .arg(commandLink(0)),
+        UiStyle::FontDescription, body);
+    idHelp->setTextFormat(Qt::RichText);
+    idHelp->setWordWrap(true);
+    idHelp->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    UiStyle::ApplyDetailTextColor(idHelp);
+    layout->addWidget(idHelp);
+
+    auto* modelHelp = new ElaText(
+        QCoreApplication::translate(
+            "rs4a",
+            "制造商、品牌、机型、名称和设备以逗号分隔，逗号后不要额外增加空格，"
+            "分别可通过 %1、%2、%3、%4、%5 获得，空置某段视为匹配任何值（不允许全空），"
+            "如 Microsoft Corporation,Windows,Subsystem for Android(TM),windows_x86_64 "
+            "就是省略了最后一个字段的合法型号")
+            .arg(commandLink(1), commandLink(2), commandLink(3), commandLink(4), commandLink(5)),
+        UiStyle::FontDescription, body);
+    modelHelp->setTextFormat(Qt::RichText);
+    modelHelp->setWordWrap(true);
+    modelHelp->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    UiStyle::ApplyDetailTextColor(modelHelp);
+    layout->addWidget(modelHelp);
+
+    const auto copyHelpCommand = [&dialog, helpCommands](const QString& link) {
+        if (!link.startsWith(QStringLiteral("copy:")))
+        {
+            return;
+        }
+        bool ok = false;
+        const int index = link.mid(5).toInt(&ok);
+        if (!ok || index < 0 || index >= helpCommands.size())
+        {
+            return;
+        }
+        const QString command = helpCommands.at(index);
+        QGuiApplication::clipboard()->setText(command);
+        notifySuccess(&dialog, QCoreApplication::translate("rs4a", "已复制"), command);
+    };
+    QObject::connect(idHelp, &QLabel::linkActivated, &dialog, copyHelpCommand);
+    QObject::connect(modelHelp, &QLabel::linkActivated, &dialog, copyHelpCommand);
+
+    struct RowState
+    {
+        QWidget* widget{nullptr};
+        ElaComboBox* kindCombo{nullptr};
+        ElaLineEdit* edit{nullptr};
+    };
+    QList<RowState> rows;
+    std::function<void()> refreshState;
+
+    const auto collectTargets = [&](QVector<SmallWindowCompat::Target>* targets,
+                                    QString* errorMessage) {
+        targets->clear();
+        for (int index = 0; index < rows.size(); ++index)
+        {
+            const RowState& row = rows.at(index);
+            const auto kind =
+                static_cast<SmallWindowCompat::Kind>(row.kindCombo->currentData().toInt());
+            QString normalized;
+            QString error;
+            if (!SmallWindowCompat::normalizeValue(kind, row.edit->text(),
+                                                   &normalized, &error))
+            {
+                if (errorMessage)
+                {
+                    *errorMessage = QCoreApplication::translate(
+                        "rs4a", "第 %1 条：%2").arg(index + 1).arg(error);
+                }
+                return false;
+            }
+            for (const SmallWindowCompat::Target& existing : *targets)
+            {
+                if (existing.kind == kind
+                    && (kind == SmallWindowCompat::Kind::DeviceId
+                            ? existing.value.compare(normalized, Qt::CaseInsensitive) == 0
+                            : existing.value == normalized))
+                {
+                    if (errorMessage)
+                    {
+                        *errorMessage = QCoreApplication::translate(
+                            "rs4a", "存在重复的条目：%1").arg(normalized);
+                    }
+                    return false;
+                }
+            }
+            targets->append(SmallWindowCompat::Target{0, kind, normalized});
+        }
+        return true;
+    };
+
+    const auto updatePlaceholder = [](ElaComboBox* combo, ElaLineEdit* edit) {
+        const auto kind = static_cast<SmallWindowCompat::Kind>(combo->currentData().toInt());
+        edit->setPlaceholderText(kind == SmallWindowCompat::Kind::DeviceId
+                                     ? QStringLiteral("id")
+                                     : QStringLiteral("制造商,品牌,机型,名称,设备"));
+    };
+
+    auto addRow = [&](SmallWindowCompat::Kind kind, const QString& value) {
+        auto* rowWidget = new QWidget(rowsHost);
+        auto* rowLayout = new QHBoxLayout(rowWidget);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(8);
+
+        auto* kindCombo = new ElaComboBox(rowWidget);
+        kindCombo->addItem(QCoreApplication::translate("rs4a", "按设备ID"),
+                           static_cast<int>(SmallWindowCompat::Kind::DeviceId));
+        kindCombo->addItem(QCoreApplication::translate("rs4a", "按型号"),
+                           static_cast<int>(SmallWindowCompat::Kind::Model));
+        kindCombo->setCurrentIndex(kind == SmallWindowCompat::Kind::DeviceId ? 0 : 1);
+        kindCombo->setFixedWidth(112);
+        rowLayout->addWidget(kindCombo);
+
+        auto* edit = new ElaLineEdit(rowWidget);
+        edit->setText(value);
+        updatePlaceholder(kindCombo, edit);
+        rowLayout->addWidget(edit, 1);
+
+        auto* remove = new ElaPushButton(
+            QCoreApplication::translate("rs4a", "删除"), rowWidget);
+        remove->setFixedWidth(64);
+        rowLayout->addWidget(remove);
+
+        rowsLayout->insertWidget(rowsLayout->count() - 1, rowWidget);
+        rows.append(RowState{rowWidget, kindCombo, edit});
+
+        QObject::connect(kindCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                         rowWidget, [kindCombo, edit, updatePlaceholder, &refreshState](int) {
+                             updatePlaceholder(kindCombo, edit);
+                             if (refreshState)
+                             {
+                                 refreshState();
+                             }
+                         });
+        QObject::connect(edit, &QLineEdit::textChanged, rowWidget,
+                         [&refreshState](const QString&) {
+                             if (refreshState)
+                             {
+                                 refreshState();
+                             }
+                         });
+        QObject::connect(remove, &ElaPushButton::clicked, &dialog,
+                         [&rows, &rowsLayout, &refreshState, rowWidget] {
+                             for (int i = 0; i < rows.size(); ++i)
+                             {
+                                 if (rows.at(i).widget == rowWidget)
+                                 {
+                                     rows.removeAt(i);
+                                     break;
+                                 }
+                             }
+                             rowsLayout->removeWidget(rowWidget);
+                             rowWidget->deleteLater();
+                             if (refreshState)
+                             {
+                                 refreshState();
+                             }
+                         });
+        return edit;
+    };
+
+    for (const SmallWindowCompat::Target& target : SmallWindowCompat::listTargets())
+    {
+        addRow(target.kind, target.value);
+    }
+
+    dialog.setCentralWidget(body);
+    dialog.setLeftButtonText(QCoreApplication::translate("rs4a", "取消"));
+    dialog.setMiddleButtonText(QString());
+    dialog.setRightButtonText(QCoreApplication::translate("rs4a", "保存"));
+    dialog.resize(760, 580);
+
+    ElaPushButton* saveButton = nullptr;
+    for (ElaPushButton* button : dialog.findChildren<ElaPushButton*>())
+    {
+        if (button->text() == QCoreApplication::translate("rs4a", "保存"))
+        {
+            saveButton = button;
+            break;
+        }
+    }
+    refreshState = [&] {
+        QVector<SmallWindowCompat::Target> targets;
+        QString error;
+        const bool valid = collectTargets(&targets, &error);
+        validationLabel->setText(valid ? QString() : error);
+        validationLabel->setVisible(!valid);
+        if (saveButton)
+        {
+            saveButton->setEnabled(valid);
+        }
+    };
+    refreshState();
+
+    SmallWindowCompat::DeviceInfo currentInfo;
+    bool currentInfoLoaded = false;
+    if (serial.isEmpty())
+    {
+        const QString noDevice = QCoreApplication::translate(
+            "rs4a", "请先连接并选择一台设备");
+        addCurrentId->setEnabled(false);
+        addCurrentModel->setEnabled(false);
+        addCurrentId->setToolTip(noDevice);
+        addCurrentModel->setToolTip(noDevice);
+    }
+    else
+    {
+        addCurrentId->setEnabled(false);
+        addCurrentModel->setEnabled(false);
+        const QString probing = QCoreApplication::translate("rs4a", "正在读取当前设备信息…");
+        addCurrentId->setToolTip(probing);
+        addCurrentModel->setToolTip(probing);
+        auto* probe = new AdbCommand(&dialog);
+        QObject::connect(probe, &AdbCommand::finished, &dialog,
+                         [probe, addCurrentId, addCurrentModel, &currentInfo,
+                          &currentInfoLoaded](bool ok, const QString& output,
+                                              const QString& errorMessage) {
+                             if (!ok)
+                             {
+                                 const QString tip = QCoreApplication::translate(
+                                     "rs4a", "读取当前设备信息失败：%1").arg(errorMessage);
+                                 addCurrentId->setToolTip(tip);
+                                 addCurrentModel->setToolTip(tip);
+                                 return;
+                             }
+                             currentInfo = SmallWindowCompat::parseProbe(output);
+                             currentInfoLoaded = !currentInfo.isEmpty();
+                             const bool hasId = !currentInfo.androidId.trimmed().isEmpty();
+                             const QString modelPattern =
+                                 SmallWindowCompat::modelPatternFor(currentInfo);
+                             const bool hasModel = !modelPattern
+                                                        .split(QLatin1Char(','),
+                                                               Qt::KeepEmptyParts)
+                                                        .join(QString())
+                                                        .isEmpty();
+                             addCurrentId->setEnabled(hasId);
+                             addCurrentModel->setEnabled(hasModel);
+                             addCurrentId->setToolTip(
+                                 hasId ? QCoreApplication::translate("rs4a", "添加当前设备的 Android ID")
+                                       : QCoreApplication::translate("rs4a", "未读取到设备 ID"));
+                             addCurrentModel->setToolTip(
+                                 hasModel ? QCoreApplication::translate("rs4a", "添加当前设备的型号字段")
+                                          : QCoreApplication::translate("rs4a", "未读取到型号字段"));
+                         });
+        probe->start({QStringLiteral("-s"), serial, QStringLiteral("shell"),
+                      SmallWindowCompat::probeCommand()});
+    }
+
+    QObject::connect(addBlank, &ElaPushButton::clicked, &dialog, [&] {
+        auto* edit = addRow(SmallWindowCompat::Kind::Model, QString());
+        edit->setFocus(Qt::OtherFocusReason);
+    });
+    QObject::connect(addCurrentId, &ElaPushButton::clicked, &dialog, [&] {
+        if (!currentInfoLoaded || currentInfo.androidId.trimmed().isEmpty())
+        {
+            return;
+        }
+        auto* edit = addRow(SmallWindowCompat::Kind::DeviceId,
+                            currentInfo.androidId.trimmed());
+        edit->setFocus(Qt::OtherFocusReason);
+    });
+    QObject::connect(addCurrentModel, &ElaPushButton::clicked, &dialog, [&] {
+        if (!currentInfoLoaded)
+        {
+            return;
+        }
+        const QString pattern = SmallWindowCompat::modelPatternFor(currentInfo);
+        QString normalized;
+        QString error;
+        if (!SmallWindowCompat::normalizeValue(SmallWindowCompat::Kind::Model, pattern,
+                                               &normalized, &error))
+        {
+            validationLabel->setText(error);
+            validationLabel->setVisible(true);
+            return;
+        }
+        auto* edit = addRow(SmallWindowCompat::Kind::Model, normalized);
+        edit->setFocus(Qt::OtherFocusReason);
+    });
+
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    QVector<SmallWindowCompat::Target> targets;
+    QString error;
+    if (!collectTargets(&targets, &error) || !SmallWindowCompat::saveTargets(targets))
+    {
+        notifyError(parent, QCoreApplication::translate("rs4a", "无法保存列表"),
+                    error.isEmpty() ? QCoreApplication::translate("rs4a", "写入本地数据库失败")
+                                    : error);
+    }
 }
 
 } // namespace
@@ -741,6 +1123,50 @@ SettingsPage::SettingsPage(QWidget* parent)
     inputDrawer->addDrawer(inputBody);
     root->addWidget(inputDrawer);
 
+    auto* windowsKeyDrawer = new ElaDrawerArea(m_content);
+    windowsKeyDrawer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    windowsKeyDrawer->setHeaderHeight(54);
+    auto* windowsKeyHeader = new QWidget(windowsKeyDrawer);
+    auto* windowsKeyHeaderLayout = new QHBoxLayout(windowsKeyHeader);
+    windowsKeyHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
+                                               UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
+    auto* windowsKeyTitle = new ElaText(QCoreApplication::translate("rs4a", "Windows 键透传"),
+                                        windowsKeyHeader);
+    windowsKeyTitle->setTextPixelSize(UiStyle::FontItemTitle);
+    windowsKeyTitle->setWordWrap(false);
+    windowsKeyHeaderLayout->addWidget(windowsKeyTitle);
+    windowsKeyHeaderLayout->addStretch();
+    auto* resetWindowsKey = new ElaPushButton(QCoreApplication::translate("rs4a", "恢复默认"),
+                                              windowsKeyHeader);
+    windowsKeyHeaderLayout->addWidget(resetWindowsKey);
+    windowsKeyDrawer->setDrawerHeader(windowsKeyHeader);
+    const auto windowsKeyRow = addDrawerRow(
+        windowsKeyDrawer, QCoreApplication::translate("rs4a", "透传模式"),
+        QCoreApplication::translate(
+            "rs4a", "禁用：Windows 键保留给本机；仅全屏：仅在投屏全屏时转发给设备；始终：投屏窗口聚焦时始终转发，并拦截本机开始菜单。"));
+    auto* windowsKeyCombo = new ElaComboBox(windowsKeyRow.widget);
+    windowsKeyCombo->setObjectName(QStringLiteral("WindowsKeyPassthroughCombo"));
+    windowsKeyCombo->setMinimumWidth(140);
+    windowsKeyCombo->addItem(QCoreApplication::translate("rs4a", "禁用"),
+                             int(AppConfig::WindowsKeyPassthrough::Disabled));
+    windowsKeyCombo->addItem(QCoreApplication::translate("rs4a", "仅全屏"),
+                             int(AppConfig::WindowsKeyPassthrough::FullscreenOnly));
+    windowsKeyCombo->addItem(QCoreApplication::translate("rs4a", "始终"),
+                             int(AppConfig::WindowsKeyPassthrough::Always));
+    windowsKeyCombo->setCurrentIndex(
+        windowsKeyCombo->findData(int(AppConfig::windowsKeyPassthrough)));
+    windowsKeyRow.layout->addWidget(windowsKeyCombo);
+    connect(windowsKeyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [windowsKeyCombo](int) {
+                AppConfig::windowsKeyPassthrough =
+                    static_cast<AppConfig::WindowsKeyPassthrough>(
+                        windowsKeyCombo->currentData().toInt());
+                AppConfig::save();
+            });
+    connect(resetWindowsKey, &ElaPushButton::clicked, windowsKeyCombo,
+            [windowsKeyCombo] { windowsKeyCombo->setCurrentIndex(0); });
+    root->addWidget(windowsKeyDrawer);
+
     auto* audioDrawer = new ElaDrawerArea(m_content);
     audioDrawer->setHeaderHeight(54);
     auto* audioHeader = new QWidget(audioDrawer);
@@ -1057,6 +1483,39 @@ SettingsPage::SettingsPage(QWidget* parent)
         row.layout->addWidget(m_swSyncWindowCreation);
     }
 
+    // 小窗适配模式：与普通设置行相同的卡片样式。
+    {
+        auto* card = new ElaScrollPageArea(m_content);
+        card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        auto* layout = new QHBoxLayout(card);
+        layout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin,
+                                   UiStyle::CardMargin, UiStyle::CardMargin);
+
+        auto* text = new QWidget(card);
+        auto* textLayout = new QVBoxLayout(text);
+        textLayout->setContentsMargins(0, 0, 0, 0);
+        textLayout->setSpacing(UiStyle::TitleDescSpacing);
+        auto* title = new ElaText(
+            QCoreApplication::translate("rs4a", "为设备单独启用小窗适配模式"),
+            UiStyle::FontItemTitle, text);
+        title->setWordWrap(false);
+        textLayout->addWidget(title);
+        textLayout->addWidget(detailText(
+            QCoreApplication::translate("rs4a", "观测到程序以小窗模式打开或大小调整异常请尝试"),
+            text));
+        layout->addWidget(text, 1);
+
+        auto* editTargets = new ElaPushButton(
+            QCoreApplication::translate("rs4a", "编辑列表"), card);
+        layout->addWidget(editTargets);
+        root->addWidget(card);
+
+        connect(editTargets, &ElaPushButton::clicked, this, [this] {
+            editSmallWindowTargets(this, currentDeviceSerialForCompat());
+            SessionBus::instance()->notifySmallWindowCompatChanged();
+        });
+    }
+
     // 输入与键盘：软键盘抑制 + 本机输入法转发
     auto* compatInput = addSettingsDrawer(QCoreApplication::translate("rs4a", "输入与键盘"));
     {
@@ -1082,6 +1541,18 @@ SettingsPage::SettingsPage(QWidget* parent)
             AppConfig::save();
             SessionBus::instance()->notifyForwardLocalImeChanged();
         });
+    }
+    {
+        const auto row = addDrawerRow(compatInput, QCoreApplication::translate("rs4a", "按键映射编辑时暂停"),
+                                      QCoreApplication::translate("rs4a", "输入文字时不触发映射"));
+        m_swKeymapPause = new ElaToggleSwitch(row.widget);
+        m_swKeymapPause->setIsToggled(AppConfig::keymapPauseOnEditing);
+        m_swKeymapPause->setToolTip(QCoreApplication::translate(
+            "rs4a", "默认开启：Android 焦点落在可编辑文本框，或本机输入法正在组字时，"
+                    "暂停按键映射并释放映射触点，让普通键盘和输入法正常输入。\n"
+                    "退出编辑后，仍按住的映射键需先松开再恢复映射。\n"
+                    "关闭：输入文字时按键映射仍然生效，可能截获要输入的按键。"));
+        row.layout->addWidget(m_swKeymapPause);
     }
 
     {
@@ -1474,6 +1945,11 @@ SettingsPage::SettingsPage(QWidget* parent)
     connect(m_swPreventSoftKeyboard, &ElaToggleSwitch::toggled, this, [](bool checked) {
         AppConfig::preventSoftKeyboard = checked;
         AppConfig::save();
+    });
+    connect(m_swKeymapPause, &ElaToggleSwitch::toggled, this, [](bool checked) {
+        AppConfig::keymapPauseOnEditing = checked;
+        AppConfig::save();
+        SessionBus::instance()->notifyKeymapPauseChanged();
     });
     connect(m_swSyncWindowCreation, &ElaToggleSwitch::toggled, this, [](bool checked) {
         AppConfig::syncWindowCreation = checked;

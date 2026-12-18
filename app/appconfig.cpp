@@ -42,7 +42,7 @@ constexpr int kTabWidth = 4;
 
 /// 配置文件的版本号。加新键时 +1 —— 老文件没有这个键（读到 0）会被补写一次，
 /// 让新加的项出现在文件里，用户才看得到、改得到。
-constexpr int kSchemaVersion = 7;
+constexpr int kSchemaVersion = 8;
 
 /// 找 key 与 value 之间的冒号：引号外、而且是**第一个**。
 /// 键里允许出现冒号（用引号包起来即可），所以不能简单用 indexOf。
@@ -321,6 +321,50 @@ QString numberText(double value)
 QString boolText(bool value)
 {
     return value ? QStringLiteral("true") : QStringLiteral("false");
+}
+
+QString windowsKeyPassthroughText(AppConfig::WindowsKeyPassthrough mode)
+{
+    switch (mode)
+    {
+    case AppConfig::WindowsKeyPassthrough::FullscreenOnly:
+        return QStringLiteral("fullscreen");
+    case AppConfig::WindowsKeyPassthrough::Always:
+        return QStringLiteral("always");
+    case AppConfig::WindowsKeyPassthrough::Disabled:
+    default:
+        return QStringLiteral("disabled");
+    }
+}
+
+AppConfig::WindowsKeyPassthrough windowsKeyPassthroughFromText(
+    const QString& text, AppConfig::WindowsKeyPassthrough fallback)
+{
+    const QString value = text.trimmed().toLower();
+    if (value == QLatin1String("disabled") || value == QLatin1String("off")
+        || value == QLatin1String("none"))
+    {
+        return AppConfig::WindowsKeyPassthrough::Disabled;
+    }
+    if (value == QLatin1String("fullscreen") || value == QLatin1String("full"))
+    {
+        return AppConfig::WindowsKeyPassthrough::FullscreenOnly;
+    }
+    if (value == QLatin1String("always") || value == QLatin1String("on"))
+    {
+        return AppConfig::WindowsKeyPassthrough::Always;
+    }
+    return fallback;
+}
+
+AppConfig::WindowsKeyPassthrough windowsKeyPassthroughValue(
+    const QHash<QString, QString>& values, const QString& key,
+    AppConfig::WindowsKeyPassthrough fallback)
+{
+    const auto it = values.constFind(key);
+    return it == values.constEnd()
+        ? fallback
+        : windowsKeyPassthroughFromText(it.value(), fallback);
 }
 
 /// 排序键的 YAML 取值。用固定单词而不是数字：手改文件时一眼能看懂。
@@ -618,6 +662,11 @@ QString serializeSettings()
     out << QStringLiteral("  preventSoftKeyboard: ") + boolText(AppConfig::preventSoftKeyboard);
     out << QStringLiteral("  rootShortcutLaunch: ") + boolText(AppConfig::rootShortcutLaunch);
     out << QStringLiteral("  forwardLocalIme: ") + boolText(AppConfig::forwardLocalIme);
+    out << QStringLiteral("  # Android 文本框编辑或本机输入法组字时暂停按键映射");
+    out << QStringLiteral("  keymapPauseOnEditing: ") + boolText(AppConfig::keymapPauseOnEditing);
+    out << QStringLiteral("  # Windows 键透传：disabled = 禁用 / fullscreen = 仅全屏 / always = 始终");
+    out << QStringLiteral("  windowsKeyPassthrough: ")
+        + windowsKeyPassthroughText(AppConfig::windowsKeyPassthrough);
     out << QStringLiteral("  inputMouse: ") + QString::number(AppConfig::inputTargets[0]);
     out << QStringLiteral("  inputPen: ") + QString::number(AppConfig::inputTargets[1]);
     out << QStringLiteral("  inputTouch: ") + QString::number(AppConfig::inputTargets[2]);
@@ -687,6 +736,8 @@ void applyDefaults()
     AppConfig::syncWindowCreation = true;
     AppConfig::preventSoftKeyboard = true;
     AppConfig::forwardLocalIme = true;
+    AppConfig::keymapPauseOnEditing = true;
+    AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::Disabled;
     AppConfig::rootShortcutLaunch = false;
     AppConfig::inputTargets = {0, 1, 2};
     AppConfig::framePerformanceLog = false;
@@ -752,6 +803,11 @@ void applyValues(const QHash<QString, QString>& values)
         boolValue(values, QStringLiteral("keyboard/preventSoftKeyboard"), true);
     AppConfig::rootShortcutLaunch = boolValue(values, QStringLiteral("keyboard/rootShortcutLaunch"), false);
     AppConfig::forwardLocalIme = boolValue(values, QStringLiteral("keyboard/forwardLocalIme"), true);
+    AppConfig::keymapPauseOnEditing =
+        boolValue(values, QStringLiteral("keyboard/keymapPauseOnEditing"), true);
+    AppConfig::windowsKeyPassthrough = windowsKeyPassthroughValue(
+        values, QStringLiteral("keyboard/windowsKeyPassthrough"),
+        AppConfig::WindowsKeyPassthrough::Disabled);
     for (int i = 0; i < 3; ++i) {
         const QString key = QStringLiteral("keyboard/") + QStringList{"inputMouse", "inputPen", "inputTouch"}[i];
         const int target = intValue(values, key, i);

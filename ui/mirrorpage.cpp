@@ -123,6 +123,8 @@ constexpr qreal kAppIconRadius = 7.0;
 
 /// 只读任务观察的采样间隔（毫秒）。
 constexpr int kTaskWatchIntervalMs = 600;
+/// 小窗适配等待任务出现/铺满时临时加快采样，避免首次打开或缩放后长时间停在旧尺寸。
+constexpr int kSmallWindowWatchIntervalMs = 150;
 
 QString formatTaskIds(const QSet<int>& ids)
 {
@@ -335,6 +337,8 @@ MirrorPage::MirrorPage(QWidget* parent)
     m_appMoveTask = new AdbCommand(this);
     m_appMoveVerify = new AdbCommand(this);
     m_taskWatchCommand = new AdbCommand(this);
+    m_smallWindowIdentityProbe = new AdbCommand(this);
+    m_smallWindowResizeCommand = new AdbCommand(this);
 
     connect(m_appDevices, &AdbCommand::finished, this, &MirrorPage::onAppsDevicesFinished);
     connect(m_appPush, &AdbCommand::finished, this, &MirrorPage::onAppsPushFinished);
@@ -351,6 +355,32 @@ MirrorPage::MirrorPage(QWidget* parent)
     m_taskWatchTimer->setInterval(kTaskWatchIntervalMs);
     connect(m_taskWatchTimer, &QTimer::timeout, this, &MirrorPage::pollTaskWatch);
     connect(m_taskWatchCommand, &AdbCommand::finished, this, &MirrorPage::onTaskWatchFinished);
+    connect(m_smallWindowIdentityProbe, &AdbCommand::finished, this,
+            &MirrorPage::onSmallWindowIdentityProbeFinished);
+    connect(m_smallWindowResizeCommand, &AdbCommand::finished, this,
+            [this](bool ok, const QString& output, const QString& errorMessage) {
+                const int taskId = m_smallWindowResizeActiveTask;
+                const QSize size = m_smallWindowResizeActiveSize;
+                const bool amFailure = output.contains(QLatin1String("Exception"))
+                                       || output.contains(QLatin1String("Error:"));
+                if (!ok || amFailure)
+                {
+                    const QString detail = !errorMessage.trimmed().isEmpty()
+                        ? errorMessage.trimmed() : output.trimmed();
+                    log(LogLevel::Warn, QCoreApplication::translate(
+                            "rs4a", "小窗适配：调整任务 %1 失败：%2").arg(taskId).arg(detail));
+                }
+                else
+                {
+                    log(QCoreApplication::translate(
+                            "rs4a", "小窗适配：已将任务 %1 调整为 %2x%3")
+                            .arg(taskId).arg(size.width()).arg(size.height()));
+                }
+                m_smallWindowResizeActiveSerial.clear();
+                m_smallWindowResizeActiveTask = 0;
+                m_smallWindowResizeActiveSize = QSize();
+                QTimer::singleShot(0, this, &MirrorPage::startNextSmallWindowResize);
+            });
     // 送进虚拟屏的那条 intent 单独接：它失败必须**弹窗**（见 onAppIntentFinished）。
 
     // 下面三条是"发出去就不管结果"的一次性命令（在主屏启动 / 强行终止 / 应用设置）。
@@ -424,6 +454,8 @@ MirrorPage::MirrorPage(QWidget* parent)
     auto* bus = SessionBus::instance();
     connect(bus, &SessionBus::screenControlChanged, this, &MirrorPage::onScreenControlChanged);
     connect(bus, &SessionBus::deviceConnectedChanged, this, &MirrorPage::onDeviceConnectedChanged);
+    connect(bus, &SessionBus::smallWindowCompatChanged, this,
+            [this] { refreshSmallWindowCompatDisplays(); });
     // 设备掉线（不论是谁先发现的：设备树监听、扫描/投屏失败）：立即清空应用列表。
     // 和"操作后检测到设备掉线"走同一个出口（SessionBus::deviceLost），保证两条路一致。
     connect(bus, &SessionBus::deviceLost, this,
@@ -771,6 +803,25 @@ void MirrorPage::onDeviceConnectedChanged(bool connected)
         m_pendingAppLabel.clear();
         m_deviceSize = QSize();
         m_deviceSizeSerial.clear();
+        if (m_smallWindowIdentityProbe)
+        {
+            m_smallWindowIdentityProbe->cancel();
+        }
+        m_smallWindowIdentitySerial.clear();
+        m_smallWindowDeviceInfo = {};
+        m_smallWindowIdentityPending = false;
+        m_smallWindowIdentityLoaded = false;
+        m_smallWindowIdentityMatched = false;
+        m_smallWindowInitialResizeSent.clear();
+        m_smallWindowResizeQueue.clear();
+        m_pendingDisplayLaunches.clear();
+        if (m_smallWindowResizeCommand && m_smallWindowResizeCommand->isRunning())
+        {
+            m_smallWindowResizeCommand->cancel();
+        }
+        m_smallWindowResizeActiveSerial.clear();
+        m_smallWindowResizeActiveTask = 0;
+        m_smallWindowResizeActiveSize = QSize();
     }
 
     // 先对齐"当前设备"：会话连上/断开都可能让目标变成另一台。
@@ -787,6 +838,10 @@ void MirrorPage::onDeviceConnectedChanged(bool connected)
     if (!desired.isEmpty() && desired != m_appSerial)
     {
         retargetDevice(desired);
+    }
+    if (connected && !desired.isEmpty())
+    {
+        ensureSmallWindowIdentity(desired);
     }
 
     // “启动”在未连接时请求过建会话：连上后把投屏接着起起来（这就是"连接 + 投屏"）。
@@ -968,10 +1023,31 @@ void MirrorPage::onAppSessionFinished(MirrorSession* session, const QString& rea
 
         package = m_appDisplays.at(i).package;
 
+        // 该屏上还没执行的小窗适配 resize 请求一并作废。
+        const int closingDisplayId = m_appDisplays.at(i).displayId;
+        const QString closingSerial = m_appDisplays.at(i).session->serial();
+        const auto closingWatch = m_taskWatch.constFind(closingDisplayId);
+        if (closingWatch != m_taskWatch.cend())
+        {
+            for (int id : closingWatch->ids)
+            {
+                m_smallWindowInitialResizeSent.remove(id);
+            }
+            for (int pos = m_smallWindowResizeQueue.size() - 1; pos >= 0; --pos)
+            {
+                const SmallWindowResizeRequest& request = m_smallWindowResizeQueue.at(pos);
+                if (request.serial == closingSerial
+                    && closingWatch->ids.contains(request.taskId))
+                {
+                    m_smallWindowResizeQueue.removeAt(pos);
+                }
+            }
+        }
+
         // 同 onSessionFinished()：回调可能就在会话自己的信号栈上，用 deleteLater。
         m_appDisplays.at(i).session->deleteLater();
         // 显示屏 id 可能被复用，结束时丢弃对应快照。
-        m_taskWatch.remove(m_appDisplays.at(i).displayId);
+        m_taskWatch.remove(closingDisplayId);
         ++m_taskWatchGeneration;
         // 补开的窗口没起来（或已被关掉）：它那个任务不再算"正在搬"，
         // 否则任务留在原屏上时，同一条根任务再也等不到第二次判断。
@@ -1012,6 +1088,170 @@ MirrorSession* MirrorPage::appDisplayFor(const QString& key) const
     return nullptr;
 }
 
+void MirrorPage::ensureSmallWindowIdentity(const QString& serial)
+{
+    if (serial.isEmpty() || !m_smallWindowIdentityProbe)
+    {
+        return;
+    }
+    if (m_smallWindowIdentitySerial == serial
+        && (m_smallWindowIdentityPending || m_smallWindowIdentityLoaded))
+    {
+        return;
+    }
+    m_smallWindowIdentitySerial = serial;
+    m_smallWindowDeviceInfo = {};
+    m_smallWindowIdentityPending = true;
+    m_smallWindowIdentityLoaded = false;
+    m_smallWindowIdentityMatched = false;
+    m_smallWindowIdentityProbe->start(
+        {QStringLiteral("-s"), serial, QStringLiteral("shell"),
+         SmallWindowCompat::probeCommand()});
+}
+
+bool MirrorPage::smallWindowMatchesForSerial(const QString& serial) const
+{
+    return m_smallWindowIdentityLoaded && m_smallWindowIdentityMatched
+           && !serial.isEmpty() && m_smallWindowIdentitySerial == serial;
+}
+
+void MirrorPage::refreshSmallWindowCompatDisplays()
+{
+    if (m_smallWindowIdentityLoaded && !m_smallWindowIdentitySerial.isEmpty())
+    {
+        m_smallWindowIdentityMatched =
+            !m_smallWindowDeviceInfo.isEmpty()
+            && SmallWindowCompat::matchesDevice(m_smallWindowDeviceInfo);
+    }
+    else
+    {
+        m_smallWindowIdentityMatched = false;
+    }
+    bool activate = false;
+    for (AppDisplay& display : m_appDisplays)
+    {
+        if (display.session
+            && display.session->serial() == m_smallWindowIdentitySerial)
+        {
+            display.smallWindowCompat = m_smallWindowIdentityMatched;
+            if (display.smallWindowCompat && display.videoReady && display.displayId > 0)
+            {
+                activate = true;
+            }
+        }
+    }
+    if (activate)
+    {
+        activateSmallWindowWatch();
+    }
+}
+
+void MirrorPage::activateSmallWindowWatch()
+{
+    if (!m_taskWatchTimer || !m_taskWatchTimer->isActive())
+    {
+        return;
+    }
+    if (m_taskWatchTimer->interval() != kSmallWindowWatchIntervalMs)
+    {
+        m_taskWatchTimer->setInterval(kSmallWindowWatchIntervalMs);
+    }
+    if (!m_taskWatchBusy)
+    {
+        QTimer::singleShot(0, this, [this] {
+            if (m_taskWatchTimer && m_taskWatchTimer->isActive()
+                && !m_taskWatchBusy)
+            {
+                pollTaskWatch();
+            }
+        });
+    }
+}
+
+void MirrorPage::onSmallWindowIdentityProbeFinished(bool ok, const QString& output,
+                                                    const QString& errorMessage)
+{
+    m_smallWindowIdentityPending = false;
+    if (!ok)
+    {
+        m_smallWindowDeviceInfo = {};
+        m_smallWindowIdentityLoaded = true;
+        m_smallWindowIdentityMatched = false;
+        log(LogLevel::Warn, QCoreApplication::translate(
+                "rs4a", "小窗适配：读取设备信息失败：%1").arg(errorMessage));
+        refreshSmallWindowCompatDisplays();
+        flushPendingDisplayLaunches();
+        return;
+    }
+    m_smallWindowDeviceInfo = SmallWindowCompat::parseProbe(output);
+    m_smallWindowIdentityLoaded = true;
+    refreshSmallWindowCompatDisplays();
+    if (m_smallWindowIdentityMatched)
+    {
+        log(QCoreApplication::translate("rs4a", "小窗适配：当前设备匹配目标列表，应用将以小窗模式启动并自动铺满"));
+    }
+    flushPendingDisplayLaunches();
+}
+
+void MirrorPage::flushPendingDisplayLaunches()
+{
+    const QList<PendingDisplayLaunch> pending = std::exchange(m_pendingDisplayLaunches, {});
+    for (const PendingDisplayLaunch& launch : pending)
+    {
+        if (!SessionBus::instance()->deviceConnected())
+        {
+            break;
+        }
+        startAppDisplaySession(launch.package, launch.intentArgs, launch.label, launch.title,
+                               launch.moveRootTaskId, launch.forked, launch.sourceDisplayId,
+                               launch.shortcutId);
+    }
+}
+
+void MirrorPage::scheduleSmallWindowResize(const QString& serial, int taskId,
+                                           const QSize& size)
+{
+    if (serial.isEmpty() || taskId <= 0 || !size.isValid()
+        || size.width() <= 0 || size.height() <= 0)
+    {
+        return;
+    }
+    for (SmallWindowResizeRequest& request : m_smallWindowResizeQueue)
+    {
+        if (request.serial == serial && request.taskId == taskId)
+        {
+            request.size = size;
+            return;
+        }
+    }
+    if (m_smallWindowResizeActiveSerial == serial
+        && m_smallWindowResizeActiveTask == taskId
+        && m_smallWindowResizeActiveSize == size)
+    {
+        return;
+    }
+    m_smallWindowResizeQueue.append(SmallWindowResizeRequest{serial, taskId, size});
+    startNextSmallWindowResize();
+}
+
+void MirrorPage::startNextSmallWindowResize()
+{
+    if (!m_smallWindowResizeCommand || m_smallWindowResizeCommand->isRunning()
+        || m_smallWindowResizeQueue.isEmpty())
+    {
+        return;
+    }
+    const SmallWindowResizeRequest request = m_smallWindowResizeQueue.takeFirst();
+    m_smallWindowResizeActiveSerial = request.serial;
+    m_smallWindowResizeActiveTask = request.taskId;
+    m_smallWindowResizeActiveSize = request.size;
+    m_smallWindowResizeCommand->start(
+        {QStringLiteral("-s"), request.serial, QStringLiteral("shell"),
+         QStringLiteral("am"), QStringLiteral("task"), QStringLiteral("resize"),
+         QString::number(request.taskId), QStringLiteral("0"), QStringLiteral("0"),
+         QString::number(request.size.width()), QString::number(request.size.height())});
+}
+
 void MirrorPage::updateTaskWatch()
 {
     for (const AppDisplay& display : std::as_const(m_appDisplays))
@@ -1020,6 +1260,7 @@ void MirrorPage::updateTaskWatch()
         {
             if (!m_taskWatchTimer->isActive())
             {
+                m_taskWatchTimer->setInterval(kTaskWatchIntervalMs);
                 m_taskWatchTimer->start();
             }
             return;
@@ -1073,6 +1314,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
     }
 
     bool snapshotFailure = false;
+    bool fastSmallWindowPoll = false;
     // 候选收集完再动手：开新窗口会往 m_appDisplays 里追加，边遍历边追加会让
     // 上面那个 range-for 的引用失效。
     QList<WindowCandidate> forkRequests;
@@ -1111,6 +1353,52 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
                 m_taskWatchFailureReported = true;
             }
             continue;
+        }
+        if (display.smallWindowCompat && display.session && display.videoReady
+            && display.session->virtualDisplayId() == display.displayId)
+        {
+            const QSize target = display.session->displaySizeTarget();
+            if (target.isValid() && target.width() > 0 && target.height() > 0)
+            {
+                const QRect fullBounds(QPoint(0, 0), target);
+                const QString serial = display.session->serial();
+                bool hasTask = false;
+                for (const DisplayTask& task : tasks)
+                {
+                    if (task.id <= 0 || task.package != display.package)
+                    {
+                        continue;
+                    }
+                    hasTask = true;
+                    if (task.visibilityKnown && !task.visible)
+                    {
+                        continue;
+                    }
+                    if (!task.bounds.isValid())
+                    {
+                        continue;
+                    }
+                    const bool firstResize =
+                        !m_smallWindowInitialResizeSent.contains(task.id);
+                    if (task.bounds == fullBounds && !firstResize)
+                    {
+                        continue;
+                    }
+                    if (task.bounds != fullBounds)
+                    {
+                        fastSmallWindowPoll = true;
+                    }
+                    if (firstResize)
+                    {
+                        m_smallWindowInitialResizeSent.insert(task.id);
+                    }
+                    scheduleSmallWindowResize(serial, task.id, target);
+                }
+                if (!hasTask)
+                {
+                    fastSmallWindowPoll = true;
+                }
+            }
         }
         QSet<int> current;
         QHash<int, bool> currentVisibility;
@@ -1152,6 +1440,7 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
         for (int id : changes.removed)
         {
             m_forkIgnoredTasks.remove(id);
+            m_smallWindowInitialResizeSent.remove(id);
         }
         if (!changes.becameVisible.isEmpty() || !changes.becameHidden.isEmpty())
         {
@@ -1185,6 +1474,15 @@ void MirrorPage::onTaskWatchFinished(bool ok, const QString& output, const QStri
     if (!snapshotFailure)
     {
         m_taskWatchFailureReported = false;
+    }
+    if (m_taskWatchTimer)
+    {
+        const int wantedInterval =
+            fastSmallWindowPoll ? kSmallWindowWatchIntervalMs : kTaskWatchIntervalMs;
+        if (m_taskWatchTimer->interval() != wantedInterval)
+        {
+            m_taskWatchTimer->setInterval(wantedInterval);
+        }
     }
     for (const WindowCandidate& candidate : std::as_const(forkRequests))
     {
@@ -1247,6 +1545,10 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
                              : QCoreApplication::translate("rs4a", "自动补窗已关闭，新窗口留在原窗口")));
         }
         updateTaskWatch();
+        if (display.smallWindowCompat && display.videoReady)
+        {
+            activateSmallWindowWatch();
+        }
 
         if (!display.restoreCandidates.isEmpty()) {
             if (!display.videoReady) return;
@@ -1292,6 +1594,7 @@ void MirrorPage::onAppDisplayIdReady(MirrorSession* session, int displayId)
         request.shortcutId = display.shortcutId;
         request.intent = intent;
         request.display = displayId;
+        request.windowingMode = display.launchWindowingMode;
         request.allowRoot = AppConfig::rootShortcutLaunch;
         const QString launchLabel = display.label;
         AppLaunch::Job::start(request, session, [this, launchLabel](const AppLaunch::Result& result) {
@@ -1311,6 +1614,10 @@ void MirrorPage::onAppVideoReady(MirrorSession* session)
         if (display.session == session)
         {
             display.videoReady = true;
+            if (display.smallWindowCompat && display.displayId > 0)
+            {
+                activateSmallWindowWatch();
+            }
             if (!display.restoreCandidates.isEmpty() && display.displayId > 0) {
                 onAppDisplayIdReady(session, display.displayId);
                 return;
@@ -1450,6 +1757,12 @@ void MirrorPage::retargetDevice(const QString& serial)
     if (serial == m_appSerial && !m_apps.isEmpty())
     {
         return; // 同一台、列表还在：什么都不用做（避免每次刷新都白重建一遍）
+    }
+
+    m_pendingDisplayLaunches.clear();
+    if (!serial.isEmpty())
+    {
+        ensureSmallWindowIdentity(serial);
     }
 
     // 上一台设备的一切作废：行、图标、快捷项、在途的图标导出。
@@ -2466,6 +2779,18 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
         return true;
     }
 
+    const QString serial = conn->serial();
+    ensureSmallWindowIdentity(serial);
+    if (moveRootTaskId <= 0 && !m_smallWindowIdentityLoaded)
+    {
+        // 规则决定虚拟屏 server 的启动模式，必须在创建会话前拿到设备身份；
+        // 探针回来后会再走一遍这里，保证首次启动就带上正确模式。
+        m_pendingDisplayLaunches.append(PendingDisplayLaunch{
+            package, intentArgs, label, title, moveRootTaskId, forked, sourceDisplayId, shortcutId});
+        return true;
+    }
+    const bool smallWindowCompat = smallWindowMatchesForSerial(serial);
+
     // ⚠️ 这里必须**自建 server**，不能像“桌面”那样 attach 那条常驻连接：
     //    new_display= 是**启动参数**，那条常驻连接投的是主屏，改不了。
     //    代价是设备上会同时有两个 scrcpy server。
@@ -2494,6 +2819,8 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
     // UiAutomation 一台设备只能注册一个：ime_bridge 只由常驻连接开，这里必须关掉，
     // 否则第二路 server 注册失败（应用窗口的画面照常，但 IME 桥接会报错）。
     params.imeBridge = false;
+    // 命中设备的应用直接以 freeform 小窗方式启动，后续 task watch 负责铺满屏幕。
+    params.launchWindowingMode = smallWindowCompat ? SmallWindowCompat::kFreeformWindowingMode : 0;
 
     auto* session = new MirrorSession(this);
     const QString windowTitle = title.isEmpty() ? (label.isEmpty() ? package : label) : title;
@@ -2546,6 +2873,9 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                                     sourceDisplayId});
     m_appDisplays.last().shortcutId = shortcutId;
     m_appDisplays.last().restoreCandidates = restoreCandidates;
+    ensureSmallWindowIdentity(serial);
+    m_appDisplays.last().smallWindowCompat = smallWindowCompat;
+    m_appDisplays.last().launchWindowingMode = params.launchWindowingMode;
     connect(session, &MirrorSession::backgroundRequested, this,
             [this, session] { backgroundAppSession(session); });
     // 音频定向：应用窗口只抓这个应用的音频，主屏其他应用的声音不会被带过来。

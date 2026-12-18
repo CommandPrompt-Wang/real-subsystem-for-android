@@ -528,11 +528,13 @@ index 0000000..6a393a4
 +}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/LaunchIntent.java b/server/src/main/java/com/genymobile/scrcpy/LaunchIntent.java
 new file mode 100644
-index 0000000..7c72d3e
+index 0000000..28a2c88
 --- /dev/null
 +++ b/server/src/main/java/com/genymobile/scrcpy/LaunchIntent.java
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,82 @@
 +package com.genymobile.scrcpy;
++
++import com.genymobile.scrcpy.device.Device;
 +
 +import android.app.ActivityOptions;
 +import android.app.PendingIntent;
@@ -556,6 +558,7 @@ index 0000000..7c72d3e
 +            int display = Integer.parseInt(args[0]);
 +            int user = Integer.parseInt(args[1]);
 +            Intent intent = new Intent();
++            int windowingMode = 0;
 +            for (int i = 2; i < args.length; ++i) {
 +                String option = args[i];
 +                String value = args[++i];
@@ -574,12 +577,14 @@ index 0000000..7c72d3e
 +                    case "--ei": intent.putExtra(value, Integer.parseInt(args[++i])); break;
 +                    case "--el": intent.putExtra(value, Long.parseLong(args[++i])); break;
 +                    case "--ez": intent.putExtra(value, Boolean.parseBoolean(args[++i])); break;
++                    case "--windowingMode": windowingMode = Integer.parseInt(value); break;
 +                    default: throw new IllegalArgumentException("Unsupported Intent option: " + option);
 +                }
 +            }
 +            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
 +            ActivityOptions options = ActivityOptions.makeBasic();
 +            options.setLaunchDisplayId(display);
++            Device.setLaunchWindowingMode(options, windowingMode);
 +            if (user < 0) {
 +                user = (Integer) Class.forName("android.app.ActivityManager").getMethod("getCurrentUser").invoke(null);
 +            }
@@ -610,10 +615,10 @@ index 0000000..7c72d3e
 +    }
 +}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/Options.java b/server/src/main/java/com/genymobile/scrcpy/Options.java
-index 26a6ba9..cf0053a 100644
+index 26a6ba9..79a5178 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/Options.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/Options.java
-@@ -60,14 +60,25 @@ public class Options {
+@@ -60,14 +60,31 @@ public class Options {
      private String audioEncoder;
      private boolean powerOffScreenOnClose;
      private boolean clipboardAutosync = true;
@@ -633,14 +638,20 @@ index 26a6ba9..cf0053a 100644
 +    private boolean vdSystemDecorations = false;
      private boolean flexDisplay;
 +    private boolean preserveDisplayOnEncoderLimit;
++    /// 新任务启动时的显式窗口模式（0 = 不指定；5 = WINDOWING_MODE_FREEFORM）。
++    private int launchWindowingMode;
 +
 +    public boolean getPreserveDisplayOnEncoderLimit() {
 +        return preserveDisplayOnEncoderLimit;
 +    }
++
++    public int getLaunchWindowingMode() {
++        return launchWindowingMode;
++    }
  
      private boolean keepActive;
      private boolean ignoreVideoEncoderConstraints;
-@@ -76,10 +87,13 @@ public class Options {
+@@ -76,10 +93,13 @@ public class Options {
      private Orientation captureOrientation = Orientation.Orient0;
  
      private boolean listEncoders;
@@ -654,7 +665,7 @@ index 26a6ba9..cf0053a 100644
  
      // Options not used by the scrcpy client, but useful to use scrcpy-server directly
      private boolean sendDeviceMeta = true; // send device name and size
-@@ -235,6 +249,18 @@ public class Options {
+@@ -235,6 +255,18 @@ public class Options {
          return clipboardAutosync;
      }
  
@@ -673,7 +684,7 @@ index 26a6ba9..cf0053a 100644
      public boolean getDownsizeOnError() {
          return downsizeOnError;
      }
-@@ -280,13 +306,17 @@ public class Options {
+@@ -280,13 +312,17 @@ public class Options {
      }
  
      public boolean getList() {
@@ -692,7 +703,7 @@ index 26a6ba9..cf0053a 100644
      public boolean getListDisplays() {
          return listDisplays;
      }
-@@ -303,6 +333,10 @@ public class Options {
+@@ -303,6 +339,10 @@ public class Options {
          return listApps;
      }
  
@@ -703,7 +714,7 @@ index 26a6ba9..cf0053a 100644
      public boolean getSendDeviceMeta() {
          return sendDeviceMeta;
      }
-@@ -422,6 +456,15 @@ public class Options {
+@@ -422,6 +462,15 @@ public class Options {
                  case "control":
                      options.control = Boolean.parseBoolean(value);
                      break;
@@ -719,7 +730,7 @@ index 26a6ba9..cf0053a 100644
                  case "display_id":
                      options.displayId = Integer.parseInt(value);
                      break;
-@@ -471,6 +514,9 @@ public class Options {
+@@ -471,6 +520,9 @@ public class Options {
                  case "list_encoders":
                      options.listEncoders = Boolean.parseBoolean(value);
                      break;
@@ -729,7 +740,7 @@ index 26a6ba9..cf0053a 100644
                  case "list_displays":
                      options.listDisplays = Boolean.parseBoolean(value);
                      break;
-@@ -483,6 +529,9 @@ public class Options {
+@@ -483,6 +535,9 @@ public class Options {
                  case "list_apps":
                      options.listApps = Boolean.parseBoolean(value);
                      break;
@@ -739,10 +750,13 @@ index 26a6ba9..cf0053a 100644
                  case "camera_id":
                      if (!value.isEmpty()) {
                          options.cameraId = value;
-@@ -533,6 +582,9 @@ public class Options {
+@@ -533,6 +588,12 @@ public class Options {
                  case "flex_display":
                      options.flexDisplay = Boolean.parseBoolean(value);
                      break;
++                case "launch_windowing_mode":
++                    options.launchWindowingMode = Integer.parseInt(value);
++                    break;
 +                case "preserve_display_on_encoder_limit":
 +                    options.preserveDisplayOnEncoderLimit = Boolean.parseBoolean(value);
 +                    break;
@@ -1596,7 +1610,7 @@ index b2591d6..4c15e6d 100644
          int x = dis.readInt();
          int y = dis.readInt();
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
-index 55d6e11..cacfb64 100644
+index 55d6e11..a6e6e7d 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
 @@ -3,6 +3,7 @@ package com.genymobile.scrcpy.control;
@@ -1649,7 +1663,7 @@ index 55d6e11..cacfb64 100644
  
      private Thread thread;
      private Thread keepActiveThread;
-@@ -91,6 +112,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -91,9 +112,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
      private final ControlChannel controlChannel;
      private final CleanUp cleanUp;
      private final DeviceMessageSender sender;
@@ -1657,7 +1671,11 @@ index 55d6e11..cacfb64 100644
      private final boolean clipboardAutosync;
      private final boolean powerOn;
      private final boolean keepActive;
-@@ -112,7 +134,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
++    private final int launchWindowingMode;
+ 
+     private final KeyCharacterMap charMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+ 
+@@ -112,7 +135,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
      // Used for resetting video encoding on RESET_VIDEO message or for sending camera controls
      private SurfaceCapture surfaceCapture;
  
@@ -1672,23 +1690,27 @@ index 55d6e11..cacfb64 100644
          this.camera = options.getVideoSource() == VideoSource.CAMERA;
          this.controlChannel = controlChannel;
          this.cleanUp = cleanUp;
-@@ -125,6 +154,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -125,6 +155,8 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              this.clipboardAutosync = false;
              this.powerOn = false;
              this.keepActive = false;
++            this.launchWindowingMode = 0;
 +            this.lifecycleMonitor = null;
              return;
          }
  
-@@ -135,6 +165,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -133,8 +165,10 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         this.clipboardAutosync = options.getClipboardAutosync();
+         this.powerOn = options.getPowerOn();
          this.keepActive = options.getKeepActive();
++        this.launchWindowingMode = options.getLaunchWindowingMode();
          initPointers();
          sender = new DeviceMessageSender(controlChannel);
 +        lifecycleMonitor = new VirtualDisplayLifecycleMonitor(sender);
  
          supportsInputEvents = Device.supportsInputEvents(displayId);
          if (!supportsInputEvents) {
-@@ -165,6 +196,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -165,6 +199,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
  
      @Override
      public void onNewVirtualDisplay(int virtualDisplayId, PositionMapper positionMapper) {
@@ -1698,7 +1720,7 @@ index 55d6e11..cacfb64 100644
          DisplayData data = new DisplayData(virtualDisplayId, positionMapper);
          DisplayData old = this.displayData.getAndSet(data);
          if (old == null) {
-@@ -272,6 +306,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -272,6 +309,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
  
      @Override
      public void start(TerminationListener listener) {
@@ -1706,7 +1728,7 @@ index 55d6e11..cacfb64 100644
          if (keepActive) {
              startKeepActiveThread();
          }
-@@ -297,6 +332,16 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -297,6 +335,16 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
  
      @Override
      public void stop() {
@@ -1723,7 +1745,7 @@ index 55d6e11..cacfb64 100644
          if (keepActiveThread != null) {
              keepActiveThread.interrupt();
          }
-@@ -359,6 +404,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -359,6 +407,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                                  msg.getAction(), msg.getPointerId(), msg.getPosition(), msg.getPressure(), msg.getActionButton(), msg.getButtons());
                      }
                      return true;
@@ -1735,7 +1757,7 @@ index 55d6e11..cacfb64 100644
                  case ControlMessage.TYPE_INJECT_SCROLL_EVENT:
                      if (supportsInputEvents) {
                          injectScroll(msg.getPosition(), msg.getHScroll(), msg.getVScroll(), msg.getButtons());
-@@ -392,7 +442,35 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -392,7 +445,35 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                  case ControlMessage.TYPE_ROTATE_DEVICE:
                      int actionDisplayId = getActionDisplayId();
                      if (actionDisplayId != Device.DISPLAY_ID_NONE) {
@@ -1772,7 +1794,7 @@ index 55d6e11..cacfb64 100644
                      }
                      return true;
                  case ControlMessage.TYPE_UHID_CREATE:
-@@ -416,6 +494,67 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -416,6 +497,67 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                  case ControlMessage.TYPE_SCAN_FILE:
                      scanFile(msg.getText());
                      return true;
@@ -1840,7 +1862,7 @@ index 55d6e11..cacfb64 100644
                  default:
                      // fall through
              }
-@@ -509,6 +648,42 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -509,6 +651,42 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          return Pair.create(point, targetDisplayId);
      }
  
@@ -1883,7 +1905,7 @@ index 55d6e11..cacfb64 100644
      private boolean injectTouch(int action, long pointerId, Position position, float pressure, int actionButton, int buttons) {
          long now = SystemClock.uptimeMillis();
  
-@@ -704,6 +879,201 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -704,6 +882,201 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          }
      }
  
@@ -2085,6 +2107,15 @@ index 55d6e11..cacfb64 100644
      private boolean setClipboard(String text, boolean paste, long sequence) {
          isSettingClipboard.set(true);
          boolean ok = Device.setClipboardText(text);
+@@ -811,7 +1184,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         }
+ 
+         Ln.i("Starting app \"" + app.getName() + "\" [" + app.getPackageName() + "] on display " + startAppDisplayId + "...");
+-        Device.startApp(app.getPackageName(), startAppDisplayId, forceStopBeforeStart);
++        Device.startApp(app.getPackageName(), startAppDisplayId, forceStopBeforeStart, launchWindowingMode);
+     }
+ 
+     private int getStartAppDisplayId() {
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
 index 079a7a0..6734830 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
@@ -2834,7 +2865,7 @@ index 0000000..d044b5d
 +    }
 +}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/device/Device.java b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
-index 615675a..f16767a 100644
+index 615675a..accb85b 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/device/Device.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
 @@ -15,6 +15,7 @@ import com.genymobile.scrcpy.wrappers.WindowManager;
@@ -2845,7 +2876,7 @@ index 615675a..f16767a 100644
  import android.content.Intent;
  import android.content.pm.ApplicationInfo;
  import android.content.pm.PackageManager;
-@@ -22,6 +23,7 @@ import android.os.Build;
+@@ -22,11 +23,13 @@ import android.os.Build;
  import android.os.Bundle;
  import android.os.IBinder;
  import android.os.SystemClock;
@@ -2853,7 +2884,13 @@ index 615675a..f16767a 100644
  import android.view.InputDevice;
  import android.view.InputEvent;
  import android.view.KeyCharacterMap;
-@@ -194,15 +196,38 @@ public final class Device {
+ import android.view.KeyEvent;
+ 
++import java.lang.reflect.Method;
+ import java.util.ArrayList;
+ import java.util.List;
+ import java.util.Locale;
+@@ -194,15 +197,38 @@ public final class Device {
          return pressReleaseKeycode(KeyEvent.KEYCODE_POWER, displayId, Device.INJECT_MODE_ASYNC);
      }
  
@@ -2895,7 +2932,7 @@ index 615675a..f16767a 100644
  
          int currentRotation = getCurrentRotation(displayId);
          int newRotation = (currentRotation & 1) ^ 1; // 0->1, 1->0, 2->1, 3->0
-@@ -211,10 +236,14 @@ public final class Device {
+@@ -211,10 +237,14 @@ public final class Device {
          Ln.i("Device rotation requested: " + newRotationString);
          wm.freezeRotation(displayId, newRotation);
  
@@ -2912,7 +2949,7 @@ index 615675a..f16767a 100644
      }
  
      private static int getCurrentRotation(int displayId) {
-@@ -239,7 +268,7 @@ public final class Device {
+@@ -239,7 +269,7 @@ public final class Device {
      }
  
      @SuppressLint("QueryPermissionsNeeded")
@@ -2921,7 +2958,18 @@ index 615675a..f16767a 100644
          List<ApplicationInfo> result = new ArrayList<>();
          for (ApplicationInfo appInfo : pm.getInstalledApplications(PackageManager.GET_META_DATA)) {
              if (appInfo.enabled && getLaunchIntent(pm, appInfo.packageName) != null) {
-@@ -304,7 +333,9 @@ public final class Device {
+@@ -296,6 +326,10 @@ public final class Device {
+     }
+ 
+     public static void startApp(String packageName, int displayId, boolean forceStop) {
++        startApp(packageName, displayId, forceStop, 0);
++    }
++
++    public static void startApp(String packageName, int displayId, boolean forceStop, int launchWindowingMode) {
+         PackageManager pm = FakeContext.get().getPackageManager();
+ 
+         Intent launchIntent = getLaunchIntent(pm, packageName);
+@@ -304,12 +338,15 @@ public final class Device {
              return;
          }
  
@@ -2932,7 +2980,13 @@ index 615675a..f16767a 100644
  
          Bundle options = null;
          if (Build.VERSION.SDK_INT >= AndroidVersions.API_26_ANDROID_8_0) {
-@@ -317,7 +348,20 @@ public final class Device {
+             ActivityOptions launchOptions = ActivityOptions.makeBasic();
+             launchOptions.setLaunchDisplayId(displayId);
++            setLaunchWindowingMode(launchOptions, launchWindowingMode);
+             options = launchOptions.toBundle();
+         }
+ 
+@@ -317,7 +354,37 @@ public final class Device {
          if (forceStop) {
              am.forceStopPackage(packageName);
          }
@@ -2950,6 +3004,23 @@ index 615675a..f16767a 100644
 +            }
 +        } catch (PendingIntent.CanceledException e) {
 +            Ln.w("Cannot start app \"" + packageName + "\": pending intent canceled");
++        }
++    }
++
++    /**
++     * Request an explicit launch windowing mode (e.g. 5 = WINDOWING_MODE_FREEFORM).
++     * Kept reflective so older Android releases and compile SDKs without the hidden
++     * ActivityOptions method simply fall back to the platform's default mode.
++     */
++    public static void setLaunchWindowingMode(ActivityOptions launchOptions, int windowingMode) {
++        if (launchOptions == null || windowingMode <= 0) {
++            return;
++        }
++        try {
++            Method setter = ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class);
++            setter.invoke(launchOptions, windowingMode);
++        } catch (Throwable error) {
++            Ln.w("Cannot set launch windowing mode " + windowingMode + ": " + error);
 +        }
      }
  

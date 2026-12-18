@@ -27,6 +27,10 @@ int main(int argc, char** argv) {
  request.package="test.app"; request.shortcutId="shortcut"; request.intent={"-n","test.app/.Private","--es","value","a'b; $(touch injected)"};
  CHECK(AppLaunch::command(request).contains("'com.genymobile.scrcpy.LaunchIntent' '7' '-1'"));
  CHECK(AppLaunch::command(request).contains("'a'\\''b; $(touch injected)'"));
+ CHECK(!AppLaunch::command(request).contains("--windowingMode"));
+ auto freeform = request; freeform.windowingMode = 5;
+ CHECK(AppLaunch::command(freeform).contains("'--windowingMode' '5'"));
+ CHECK(AppLaunch::command(freeform).contains("'-n' 'test.app/.Private'"));
  for(int mode=0;mode<7;++mode) {
   QFile::remove(path); qputenv("RS4A_LAUNCH_CASE",mode==3?"unknown":mode==6?"no-root":"denied");
   auto trial=request; trial.allowRoot=mode!=0; if(mode==2) trial.shortcutId.clear();

@@ -972,6 +972,8 @@ QList<DisplayTask> Utils::parseDisplayTasks(const QString& output, int displayId
 {
     static const QRegularExpression rootRe(
         QStringLiteral("^[ \\t]*(?:RootTask|Stack) id=(\\d+).*displayId=(\\d+)"));
+    static const QRegularExpression rootBoundsRe(
+        QStringLiteral("^[ \\t]*(?:RootTask|Stack) id=\\d+\\s+bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]"));
     static const QRegularExpression taskRe(
         QStringLiteral("^[ \\t]*taskId=(\\d+):\\s*([^/\\s]+)/"));
     static const QRegularExpression rootPrefixRe(
@@ -988,6 +990,7 @@ QList<DisplayTask> Utils::parseDisplayTasks(const QString& output, int displayId
     int currentDisplay = -1;
     bool currentIsHome = false;
     int currentIndex = -1;
+    QRect currentBounds;
 
     for (const QString& raw : output.split(QLatin1Char('\n')))
     {
@@ -999,6 +1002,19 @@ QList<DisplayTask> Utils::parseDisplayTasks(const QString& output, int displayId
             currentDisplay = root.captured(2).toInt();
             currentIsHome = raw.contains(QLatin1String("mActivityType=home"));
             currentIndex = -1;
+            currentBounds = QRect();
+            const QRegularExpressionMatch bounds = rootBoundsRe.match(raw);
+            if (bounds.hasMatch())
+            {
+                const int left = bounds.captured(1).toInt();
+                const int top = bounds.captured(2).toInt();
+                const int right = bounds.captured(3).toInt();
+                const int bottom = bounds.captured(4).toInt();
+                if (right > left && bottom > top)
+                {
+                    currentBounds = QRect(left, top, right - left, bottom - top);
+                }
+            }
             continue;
         }
         if (rootPrefixRe.match(raw).hasMatch())
@@ -1049,7 +1065,7 @@ QList<DisplayTask> Utils::parseDisplayTasks(const QString& output, int displayId
         // 根任务为单位，所以同一条根任务只产出一条，visible 取或。
         if (currentIndex < 0)
         {
-            tasks.append(DisplayTask{currentRoot, package, visible, visibleMatch.hasMatch()});
+            tasks.append(DisplayTask{currentRoot, package, visible, visibleMatch.hasMatch(), currentBounds});
             currentIndex = int(tasks.size()) - 1;
         }
         else

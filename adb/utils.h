@@ -9,6 +9,7 @@
 #include <QIcon>
 #include <QList>
 #include <QObject>
+#include <QRect>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSize>
@@ -68,6 +69,7 @@ struct DisplayTask
     QString package;     ///< 该根任务里的包名
     bool visible{false}; ///< 有 task 行标了 `visible=true`
     bool visibilityKnown{false}; ///< 可明确判断至少一个 task 可见，或全部不可见
+    QRect bounds;        ///< `RootTask id=... bounds=[l,t][r,b]`；缺失时为空
 };
 
 struct DisplayTaskChanges

@@ -22,6 +22,7 @@ class ElaToolButton;
 
 class GpuMirrorView;
 class CpuMirrorView;
+class KeymapOverlay;
 class QWidget;
 
 /**
@@ -58,6 +59,12 @@ public:
     void setStatusText(const QString& text);
     /// Assign a stable Windows taskbar group for an Android package.
     QString setTaskbarAppPackage(const QString& package);
+    /// 按键映射目标 key：应用窗口为包名，桌面窗口为 DESKTOP。
+    void setKeymapProfileKey(const QString& key);
+    /// 当前最近一帧设备画面的静态快照（用于独立按键映射编辑器）。
+    QImage captureSnapshot(int maxLongSide = 1600) const;
+    /// 当前用于输入映射的设备画面像素尺寸（与 mapFramePoint 使用的一致）。
+    QSize inputFrameSize() const { return frameSizeForInput(); }
 
     /// 启用 flex display 后，窗口客户区尺寸变化时通知会话同步虚拟屏尺寸。
     void setFlexDisplay(bool flex);
@@ -73,17 +80,24 @@ public:
     void releaseTouches();
     void setBackgroundAvailable(bool available);
     int minimizeForBackground();
+    /// 当前是否按设置把 Windows 键交给投屏目标（禁用/仅全屏/始终）。
+    bool windowsKeyPassthroughActive() const;
+    /// 低层键盘钩子捕获到 Windows 键后送入正常键盘通路；测试可直接调用。
+    void deliverHookedWindowsKey(bool down);
 
 signals:
     void inputsReleased();
+    void localImeComposingChanged(bool composing);
     void penInput(quint8 action, quint8 tool, QPoint position, QSize size,
                   quint16 pressure, qint16 xTilt, qint16 yTilt, qint32 buttons);
     void touchInput(quint8 action, quint64 id, quint16 pressure, QPoint pos, QSize frameSize);
     void resizedTo(const QSize& size);
     void mouseInput(int action, int actionButton, int buttons,
-                    const QPoint& position, const QSize& frameSize);
+                    const QPoint& position, const QSize& frameSize,
+                    Qt::MouseButton qtButton, Qt::KeyboardModifiers modifiers);
     void scrollInput(const QPoint& position, const QSize& frameSize,
-                     float hScroll, float vScroll, int buttons);
+                     float hScroll, float vScroll, int buttons,
+                     Qt::KeyboardModifiers modifiers);
     void textInput(const QString& text);
     void keyInput(bool down, int qtKey, Qt::KeyboardModifiers modifiers, const QString& text);
     void backRequested();
@@ -93,6 +107,8 @@ signals:
     void imeCommit(const QString& text);
     /// 用户关掉了窗口 —— 会话应据此收尾，而不是留一个没有出口的流在跑。
     void closed();
+    /// 当前按键映射配置被设置或编辑器保存后发出，会话据此重载映射引擎。
+    void keymapProfileChanged(const QString& key);
 
 protected:
     bool event(QEvent* event) override;
@@ -114,6 +130,7 @@ protected:
 
 private:
     void releaseTouchContacts();
+    void reloadKeymapOverlay();
     void showWindowMenu();
     void toggleFullScreen();
     void applyWindowMode();
@@ -124,11 +141,14 @@ private:
     void updateResizeMask();
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
     QWidget* m_resizeMask{nullptr};
+    bool m_windowsKeyHookRegistered = false;
     bool m_interactiveResize = false;
     bool m_resizeFrameReady = false;
     void clearTaskbarAppId();
     QPoint mapFramePoint(const QPoint& windowPoint, bool allowOutside = false) const;
     Qt::MouseButtons m_pressedMouseButtons = Qt::NoButton;
+    int m_wheelRestX = 0;
+    int m_wheelRestY = 0;
     QSize frameSizeForInput() const;
     QRect contentRect() const;
     /// 设备矩形 → 窗口坐标（用于 inputMethodQuery(ImCursorRectangle)）。
@@ -136,6 +156,7 @@ private:
 
     GpuMirrorView* m_gpuView{nullptr};
     CpuMirrorView* m_cpuView{nullptr};
+    KeymapOverlay* m_keymapOverlay{nullptr};
     QWidget* m_contentHost{nullptr};
     ElaAppBar* m_appBar{nullptr};
     QWidget* m_fullScreenAppBarBackdrop{nullptr};
@@ -151,6 +172,7 @@ private:
     qint64 m_fullScreenShortcutArmedAt{-1};
     QImage m_image;
     QString m_status;     ///< 无画面时的提示文字
+    QString m_keymapProfileKey{QStringLiteral("DESKTOP")};
     void adjustForFrameRotation(const QSize& next);
     bool m_streamClientResized = false;
     bool m_adjustingFrameGeometry = false;
@@ -167,6 +189,8 @@ private:
 
     /// PC 输入法桥：设备坐标下的焦点输入框矩形；空 = 没有可用输入框。
     QRect m_imeDeviceRect;
+    bool m_imeComposing = false;
+    void setImeComposing(bool composing);
 
     quint64 m_frames = 0;
 };

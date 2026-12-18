@@ -8,13 +8,22 @@
 // =============================================================================
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QKeyEvent>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QStandardPaths>
 #include <QPointer>
 #include <QTimer>
 #include "ElaAppBar.h"
 #include "ElaMenu.h"
 #include "ElaToolButton.h"
 #include "mirrorwindow.h"
+#include "keymapeditor.h"
+#include "keymapoverlay.h"
+#include "keymapprofile.h"
 #include "pinyinsearch.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -22,7 +31,9 @@
 #include <QFile>
 #include <QGraphicsOpacityEffect>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QProcess>
 #include <QPropertyAnimation>
 #include <QThread>
@@ -588,6 +599,1001 @@ int main(int argc, char **argv)
     }
     eApp->init();
 
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-editor")) {
+        QTemporaryDir temp;
+        if (!temp.isValid()) return 1;
+        QStandardPaths::setTestModeEnabled(true);
+        QFile::remove(KeymapProfile::databasePath());
+        QDir(KeymapProfile::directoryPath()).removeRecursively();
+
+        // CPU 路径：最近一帧 QImage 快照。
+        MirrorWindow cpuWindow(nullptr, false);
+        QImage frame(320, 200, QImage::Format_RGB32);
+        frame.fill(QColor(12, 120, 220));
+        cpuWindow.resize(480, 320);
+        cpuWindow.presentFrame(frame);
+        const QImage cpuSnapshot = cpuWindow.captureSnapshot(160);
+        if (cpuSnapshot.isNull() || cpuSnapshot.size() != QSize(160, 100)) return 2;
+        if (cpuSnapshot.pixelColor(10, 10) != QColor(12, 120, 220)) return 3;
+
+        // 本机输入法组字状态：preedit 非空开始组字、提交结束；关闭输入法时强制复位。
+        {
+            cpuWindow.setLocalImeEnabled(true);
+            QList<bool> composing;
+            QObject::connect(&cpuWindow, &MirrorWindow::localImeComposingChanged, &cpuWindow,
+                             [&](bool active) { composing.append(active); });
+            QInputMethodEvent preedit(QStringLiteral("ni"),
+                                      QList<QInputMethodEvent::Attribute>());
+            QApplication::sendEvent(&cpuWindow, &preedit);
+            QApplication::sendEvent(&cpuWindow, &preedit);
+            if (composing != QList<bool>{true}) return 300;
+            QInputMethodEvent commit(QString{}, QList<QInputMethodEvent::Attribute>{});
+            commit.setCommitString(QStringLiteral("你"));
+            QApplication::sendEvent(&cpuWindow, &commit);
+            if (composing != QList<bool>({true, false})) return 301;
+            QApplication::sendEvent(&cpuWindow, &preedit);
+            cpuWindow.setLocalImeEnabled(false);
+            if (composing != QList<bool>({true, false, true, false})) return 302;
+        }
+
+        // GPU 路径：NV12 最近帧直接转换，不依赖 GL 上下文。
+        MirrorWindow gpuWindow(nullptr, true);
+        Scrcpy::VideoFrame yuv;
+        yuv.size = QSize(320, 200);
+        yuv.strideY = 320;
+        yuv.strideUV = 320;
+        yuv.data = QByteArray(yuv.strideY * yuv.size.height()
+                              + yuv.strideUV * ((yuv.size.height() + 1) / 2), 0);
+        auto* raw = reinterpret_cast<uchar*>(yuv.data.data());
+        std::memset(raw, 16, size_t(yuv.strideY * yuv.size.height()));
+        std::memset(raw + yuv.strideY * yuv.size.height(), 128,
+                    size_t(yuv.strideUV * ((yuv.size.height() + 1) / 2)));
+        gpuWindow.presentFrameYuv(yuv);
+        const QImage gpuSnapshot = gpuWindow.captureSnapshot(160);
+        if (gpuSnapshot.isNull() || gpuSnapshot.size() != QSize(160, 100)) return 4;
+        const QColor black = gpuSnapshot.pixelColor(10, 10);
+        if (black.red() > 4 || black.green() > 4 || black.blue() > 4) return 5;
+        if (!cpuWindow.captureSnapshot().isNull()
+            && cpuWindow.captureSnapshot().size() != QSize(320, 200)) return 6;
+
+        // WSA-Next 未知字段/控件保留。
+        const QByteArray importedJson = R"JSON({
+            "package": "com.example.game",
+            "toggle": "F12",
+            "freeCursor": "LAlt",
+            "hints": true,
+            "heroX": 1.25,
+            "controls": [
+                {"type": "tap", "x": 0.25, "y": 0.75, "key": "F", "duration": 50},
+                {"type": "skill", "x": 0.80, "y": 0.80, "key": "Q", "range": 0.12}
+            ]
+        })JSON";
+        QJsonParseError parseError{};
+        const QJsonObject imported = QJsonDocument::fromJson(importedJson, &parseError).object();
+        if (parseError.error != QJsonParseError::NoError) return 7;
+        const KeymapProfile importedProfile = KeymapProfile::fromJson(imported);
+        if (importedProfile.controls.size() != 1 || importedProfile.preservedControls.size() != 1)
+            return 8;
+        const QJsonObject roundTrip = importedProfile.toJson();
+        if (roundTrip.value("heroX").toDouble() != 1.25) return 9;
+        if (roundTrip.value("controls").toArray().size() != 2) return 10;
+        if (roundTrip.value("controls").toArray().at(1).toObject().value("type").toString()
+            != QStringLiteral("skill")) return 11;
+
+        KeymapProfile seededProfile = KeymapProfile::fromJson(imported);
+        seededProfile.package = QStringLiteral("com.example.game");
+        if (!seededProfile.save(QStringLiteral("com.example.game"))) return 12;
+
+        KeymapEditorWindow editor(QStringLiteral("com.example.game"), cpuSnapshot,
+                                  QStringLiteral("com.example.window"));
+        editor.resize(1000, 760);
+        editor.show();
+        QApplication::processEvents();
+        if (!editor.isWindow() || editor.parentWidget() != nullptr) return 13;
+        KeymapCanvas* canvas = editor.canvas();
+        if (!canvas) return 14;
+        if (canvas->snapshot().size() != cpuSnapshot.size()) return 15;
+        if (canvas->profile().controls.size() != 1) return 16;
+        auto* propertyPanel = editor.findChild<QWidget*>(QStringLiteral("PropertyPanel"));
+        if (!propertyPanel) return 56;
+        auto* propX = editor.findChild<QDoubleSpinBox*>(QStringLiteral("PropXSpin"));
+        auto* propY = editor.findChild<QDoubleSpinBox*>(QStringLiteral("PropYSpin"));
+        auto* propToX = editor.findChild<QDoubleSpinBox*>(QStringLiteral("PropToXSpin"));
+        auto* propToY = editor.findChild<QDoubleSpinBox*>(QStringLiteral("PropToYSpin"));
+        auto* propRadius = editor.findChild<QDoubleSpinBox*>(QStringLiteral("PropRadiusSpin"));
+        auto* propSensitivity =
+            editor.findChild<QDoubleSpinBox*>(QStringLiteral("PropSensitivitySpin"));
+        auto* propDuration = editor.findChild<QSpinBox*>(QStringLiteral("PropDurationSpin"));
+        auto* propKeyEdit = editor.findChild<QLineEdit*>(QStringLiteral("PropKeyEdit"));
+        auto* propBindButton =
+            editor.findChild<ElaPushButton*>(QStringLiteral("PropBindKeyButton"));
+        if (!propX || !propY || !propToX || !propToY || !propRadius || !propSensitivity
+            || !propDuration || !propKeyEdit || !propBindButton) return 57;
+        if (propBindButton->text() != QStringLiteral("绑定...")) return 135;
+        if (propertyPanel->mapTo(&editor, QPoint()).x()
+            <= canvas->mapTo(&editor, QPoint()).x()) return 58;
+
+        auto sendMouse = [canvas](QEvent::Type type, const QPointF& pos,
+                                  Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent event(type, pos, canvas->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &event);
+            QApplication::processEvents();
+        };
+        const double frameWidth = canvas->snapshotRect().width();
+        const double frameHeight = canvas->snapshotRect().height();
+        if (frameWidth <= 0.0 || frameHeight <= 0.0) return 91;
+
+        // 右侧属性输入框 + 单位下拉应铺满面板宽度（Ela 的 spinbox 默认固定 115px 宽）。
+        const QWidget* xUnitWidget = editor.findChild<QWidget*>(QStringLiteral("PropXUnitCombo"));
+        const int spinRight = propX->mapTo(propertyPanel, QPoint(propX->width(), 0)).x();
+        const int fieldRight = xUnitWidget
+            ? xUnitWidget->mapTo(propertyPanel, QPoint(xUnitWidget->width(), 0)).x()
+            : spinRight;
+        if (propX->width() < 90 || fieldRight < propertyPanel->width() - 24) return 92;
+
+        // 拖动到中线附近应吸附到 0.5/0.5。
+        QPointF from = canvas->frameToWidget(0.25, 0.75);
+        QPointF to = canvas->frameToWidget(0.503, 0.502);
+        sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        if (canvas->selectedIndex() != 0) return 17;
+        if (qAbs(canvas->profile().controls[0].x - 0.5) > 0.001
+            || qAbs(canvas->profile().controls[0].y - 0.5) > 0.001) return 18;
+
+        // 拖到边缘应落在 0.98 的安全边缘内，再拖到 0.4/0.6。
+        from = canvas->frameToWidget(canvas->profile().controls[0].x,
+                                     canvas->profile().controls[0].y);
+        to = canvas->frameToWidget(0.995, 0.995);
+        sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        if (qAbs(canvas->profile().controls[0].x - 0.98) > 0.001
+            || qAbs(canvas->profile().controls[0].y - 0.98) > 0.001) return 19;
+        from = canvas->frameToWidget(canvas->profile().controls[0].x,
+                                     canvas->profile().controls[0].y);
+        to = canvas->frameToWidget(0.40, 0.60);
+        sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        if (qAbs(canvas->profile().controls[0].x - 0.40) > 0.002
+            || qAbs(canvas->profile().controls[0].y - 0.60) > 0.002) return 20;
+
+        // 双击绑定；短按 Esc（按下后松开）应能绑定 Escape 本身。
+        from = canvas->frameToWidget(canvas->profile().controls[0].x,
+                                     canvas->profile().controls[0].y);
+        sendMouse(QEvent::MouseButtonDblClick, from, Qt::LeftButton, Qt::LeftButton);
+        if (!canvas->isCapturingKey()) return 21;
+        {
+            QKeyEvent key(QEvent::KeyPress, Qt::Key_K, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &key);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("K")) return 22;
+        if (canvas->isCapturingKey()) return 23;
+
+        canvas->beginKeyCapture(0);
+        {
+            QKeyEvent modifier(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier);
+            QApplication::sendEvent(canvas, &modifier);
+            if (!canvas->isCapturingKey()) return 24;
+            QKeyEvent escapePress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &escapePress);
+            if (!canvas->isCapturingKey()) return 25;
+            QKeyEvent escapeRelease(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &escapeRelease);
+            if (canvas->isCapturingKey()) return 25;
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("Escape")) return 26;
+
+        // 组合键、单独修饰键、鼠标左右侧键与滚轮捕获（WSA-Next 命名）。
+        canvas->beginKeyCapture(0);
+        {
+            QKeyEvent combo(QEvent::KeyPress, Qt::Key_Q,
+                            Qt::ControlModifier | Qt::ShiftModifier);
+            QApplication::sendEvent(canvas, &combo);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("Ctrl+Shift+Q")) return 341;
+        if (canvas->isCapturingKey()) return 342;
+
+        canvas->beginKeyCapture(0);
+        {
+            QKeyEvent modifier(QEvent::KeyPress, Qt::Key_Control, Qt::ControlModifier);
+            QApplication::sendEvent(canvas, &modifier);
+            if (!canvas->isCapturingKey()) return 343;
+            QKeyEvent release(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &release);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("Ctrl")) return 344;
+        if (canvas->isCapturingKey()) return 345;
+
+        canvas->beginKeyCapture(0);
+        {
+            QMouseEvent right(QEvent::MouseButtonPress, from, canvas->mapToGlobal(from),
+                              Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &right);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("RButton")) return 346;
+        if (canvas->isCapturingKey()) return 347;
+
+        canvas->beginKeyCapture(0);
+        {
+            QMouseEvent side(QEvent::MouseButtonPress, from, canvas->mapToGlobal(from),
+                             Qt::BackButton, Qt::BackButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &side);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("XButton1")) return 348;
+        if (canvas->isCapturingKey()) return 349;
+
+        canvas->beginKeyCapture(0);
+        {
+            QWheelEvent wheel(from, canvas->mapToGlobal(from), QPoint(), QPoint(0, 120),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(canvas, &wheel);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("WheelUp")) return 350;
+        if (canvas->isCapturingKey()) return 351;
+
+        // 右侧属性面板：当前选中点按，显示 40% / 60%，可精确输入坐标和按键名。
+        if (qAbs(propX->value() - 40.0) > 0.01 || qAbs(propY->value() - 60.0) > 0.01)
+            return 59;
+        if (!propX->isEnabled() || !propRadius->isVisible() || propToX->isVisible())
+            return 60;
+        if (qAbs(propRadius->value() - 4.5) > 0.01) return 93;
+        propRadius->setValue(6.0);
+        if (qAbs(canvas->profile().controls[0].radius - 0.06) > 0.0001) return 94;
+        propX->setValue(12.34);
+        propY->setValue(87.65);
+        if (qAbs(canvas->profile().controls[0].x - 0.1234) > 0.0001
+            || qAbs(canvas->profile().controls[0].y - 0.8765) > 0.0001) return 61;
+        propKeyEdit->setText(QStringLiteral("Space"));
+        QMetaObject::invokeMethod(propKeyEdit, "editingFinished", Qt::DirectConnection);
+        if (canvas->profile().controls[0].key != QStringLiteral("Space")) return 62;
+        propBindButton->click();
+        QApplication::processEvents();
+        if (!canvas->isCapturingKey()) return 63;
+        {
+            QKeyEvent escapePress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &escapePress);
+        }
+        if (!canvas->isCapturingKey()) return 64;
+        pumpFor(750);
+        if (canvas->isCapturingKey()) return 136;
+        if (canvas->profile().controls[0].key != QStringLiteral("Space")) return 137;
+        {
+            QKeyEvent escapeRelease(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &escapeRelease);
+        }
+
+        // 通过属性面板“绑定...”按钮直接捕获键盘修饰键+鼠标侧键/滚轮组合（捕获期间抓取鼠标）。
+        propBindButton->click();
+        QApplication::processEvents();
+        if (!canvas->isCapturingKey()) return 352;
+        {
+            QMouseEvent side(QEvent::MouseButtonPress, from, canvas->mapToGlobal(from),
+                             Qt::ForwardButton, Qt::ForwardButton, Qt::ControlModifier);
+            QApplication::sendEvent(canvas, &side);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("Ctrl+XButton2")) return 353;
+        if (canvas->isCapturingKey()) return 354;
+        propBindButton->click();
+        QApplication::processEvents();
+        if (!canvas->isCapturingKey()) return 355;
+        {
+            QWheelEvent wheel(from, canvas->mapToGlobal(from), QPoint(), QPoint(0, -120),
+                              Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(canvas, &wheel);
+        }
+        if (canvas->profile().controls[0].key != QStringLiteral("Shift+WheelDown")) return 356;
+        if (canvas->isCapturingKey()) return 357;
+        propKeyEdit->setText(QStringLiteral("Ctrl+LButton"));
+        QMetaObject::invokeMethod(propKeyEdit, "editingFinished", Qt::DirectConnection);
+        if (canvas->profile().controls[0].key != QStringLiteral("Ctrl+LButton")) return 358;
+        propKeyEdit->setText(QStringLiteral("Space"));
+        QMetaObject::invokeMethod(propKeyEdit, "editingFinished", Qt::DirectConnection);
+        if (canvas->profile().controls[0].key != QStringLiteral("Space")) return 359;
+
+        // 添加滑动并拖终点。
+        auto* addSwipe = editor.findChild<ElaPushButton*>(QStringLiteral("AddSwipeButton"));
+        if (!addSwipe) return 27;
+        addSwipe->click();
+        QApplication::processEvents();
+        if (canvas->profile().controls.size() != 2 || canvas->selectedIndex() != 1) return 28;
+        if (canvas->profile().controls[1].type != KeymapControl::Type::Swipe) return 29;
+        const QPointF swipeEnd = canvas->frameToWidget(0.60, 0.55);
+        const QPointF swipeTarget = canvas->frameToWidget(0.70, 0.60);
+        sendMouse(QEvent::MouseButtonPress, swipeEnd, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, swipeTarget, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, swipeTarget, Qt::LeftButton, Qt::NoButton);
+        if (qAbs(canvas->profile().controls[1].toX - 0.70) > 0.002
+            || qAbs(canvas->profile().controls[1].toY - 0.60) > 0.002) return 30;
+        if (qAbs(canvas->profile().controls[1].x - 0.40) > 0.002
+            || qAbs(canvas->profile().controls[1].y - 0.55) > 0.002) return 31;
+
+        // 滑动属性：显示终点与持续时间，可精确调整；半径/灵敏度隐藏。
+        if (!propToX->isVisible() || !propToY->isVisible() || !propDuration->isVisible()
+            || propRadius->isVisible() || propSensitivity->isVisible()) return 65;
+        if (qAbs(propToX->value() - 70.0) > 0.01 || qAbs(propToY->value() - 60.0) > 0.01)
+            return 66;
+        propToX->setValue(75.50);
+        propToY->setValue(42.25);
+        propDuration->setValue(250);
+        if (qAbs(canvas->profile().controls[1].toX - 0.755) > 0.0001
+            || qAbs(canvas->profile().controls[1].toY - 0.4225) > 0.0001
+            || canvas->profile().controls[1].duration != 250) return 67;
+
+        // 滑动选中框右侧手柄：只拉伸终点 X，起点和终点 Y 不变。
+        double expectedSwipeToX = 0.755;
+        {
+            const QRectF swipeBounds = canvas->controlBounds(1);
+            if (swipeBounds.width() <= 0.0) return 95;
+            const QPointF handle(swipeBounds.right(), swipeBounds.center().y());
+            const QPointF target = handle + QPointF(20.0, 0.0);
+            sendMouse(QEvent::MouseButtonPress, handle, Qt::LeftButton, Qt::LeftButton);
+            sendMouse(QEvent::MouseMove, target, Qt::NoButton, Qt::LeftButton);
+            sendMouse(QEvent::MouseButtonRelease, target, Qt::LeftButton, Qt::NoButton);
+            expectedSwipeToX = 0.755 + 20.0 / frameWidth;
+            const KeymapControl& resized = canvas->profile().controls[1];
+            if (qAbs(resized.toX - expectedSwipeToX) > 0.004) return 96;
+            if (qAbs(resized.x - 0.40) > 0.001 || qAbs(resized.y - 0.55) > 0.001) return 97;
+            if (qAbs(resized.toY - 0.4225) > 0.001) return 98;
+            if (canvas->selectedIndex() != 1) return 99;
+        }
+
+        // 摇杆：四个键依次绑定。
+        auto* addJoystick = editor.findChild<ElaPushButton*>(QStringLiteral("AddJoystickButton"));
+        if (!addJoystick) return 32;
+        addJoystick->click();
+        QApplication::processEvents();
+        if (canvas->profile().controls.size() != 3) return 33;
+        const int joystickIndex = canvas->profile().controls.size() - 1;
+        if (canvas->profile().controls[joystickIndex].keys
+            != QStringList({QStringLiteral("W"), QStringLiteral("A"),
+                            QStringLiteral("S"), QStringLiteral("D")})) return 34;
+        // 选中摇杆显示 8 个缩放手柄；拖动右侧手柄调整半径，中心保持不变。
+        {
+            const QRectF joystickBounds = canvas->controlBounds(joystickIndex);
+            if (joystickBounds.width() <= 0.0) return 100;
+            const double beforeRadius = canvas->profile().controls[joystickIndex].radius;
+            const QPointF handle(joystickBounds.right(), joystickBounds.center().y());
+            const QPointF target = handle + QPointF(24.0, 0.0);
+            sendMouse(QEvent::MouseButtonPress, handle, Qt::LeftButton, Qt::LeftButton);
+            sendMouse(QEvent::MouseMove, target, Qt::NoButton, Qt::LeftButton);
+            sendMouse(QEvent::MouseButtonRelease, target, Qt::LeftButton, Qt::NoButton);
+            const KeymapControl& resized = canvas->profile().controls[joystickIndex];
+            if (qAbs(resized.radius - (beforeRadius + 24.0 / frameHeight)) > 0.004) return 101;
+            if (qAbs(resized.x - 0.18) > 0.001 || qAbs(resized.y - 0.76) > 0.001) return 102;
+            if (canvas->selectedIndex() != joystickIndex) return 103;
+        }
+        canvas->beginKeyCapture(joystickIndex);
+        for (int key : {Qt::Key_I, Qt::Key_J, Qt::Key_K, Qt::Key_L}) {
+            QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &event);
+        }
+        if (canvas->profile().controls[joystickIndex].keys
+            != QStringList({QStringLiteral("I"), QStringLiteral("J"),
+                            QStringLiteral("K"), QStringLiteral("L")})) return 35;
+        if (!propRadius->isVisible() || propSensitivity->isVisible()
+            || propToX->isVisible() || propKeyEdit->text() != QStringLiteral("I J K L")) return 68;
+        propRadius->setValue(16.5);
+        if (qAbs(canvas->profile().controls[joystickIndex].radius - 0.165) > 0.0001)
+            return 69;
+        propKeyEdit->setText(QStringLiteral("1 2"));
+        QMetaObject::invokeMethod(propKeyEdit, "editingFinished", Qt::DirectConnection);
+        if (canvas->profile().controls[joystickIndex].keys
+            != QStringList({QStringLiteral("I"), QStringLiteral("J"),
+                            QStringLiteral("K"), QStringLiteral("L")})) return 70;
+        propKeyEdit->setText(QStringLiteral("1 2 3 4"));
+        QMetaObject::invokeMethod(propKeyEdit, "editingFinished", Qt::DirectConnection);
+        if (canvas->profile().controls[joystickIndex].keys
+            != QStringList({QStringLiteral("1"), QStringLiteral("2"),
+                            QStringLiteral("3"), QStringLiteral("4")})) return 71;
+
+        // 视角控件：可调半径与灵敏度，再删除。
+        auto* addLook = editor.findChild<ElaPushButton*>(QStringLiteral("AddLookButton"));
+        if (!addLook) return 36;
+        addLook->click();
+        QApplication::processEvents();
+        if (canvas->profile().controls.size() != 4
+            || canvas->profile().controls.last().type != KeymapControl::Type::Look) return 37;
+        if (!propSensitivity->isVisible() || !propRadius->isVisible()
+            || propToX->isVisible()) return 72;
+        propSensitivity->setValue(2.5);
+        propRadius->setValue(20.0);
+        if (qAbs(canvas->profile().controls.last().sensitivity - 2.5) > 0.001
+            || qAbs(canvas->profile().controls.last().radius - 0.20) > 0.0001) return 73;
+        // 视角选中框右下角手柄等比放大半径，不改变灵敏度与中心。
+        {
+            const int lookIndex = canvas->profile().controls.size() - 1;
+            const QRectF lookBounds = canvas->controlBounds(lookIndex);
+            if (lookBounds.width() <= 0.0) return 104;
+            const QPointF handle = lookBounds.bottomRight();
+            const QPointF target = handle + QPointF(20.0, 20.0);
+            sendMouse(QEvent::MouseButtonPress, handle, Qt::LeftButton, Qt::LeftButton);
+            sendMouse(QEvent::MouseMove, target, Qt::NoButton, Qt::LeftButton);
+            sendMouse(QEvent::MouseButtonRelease, target, Qt::LeftButton, Qt::NoButton);
+            const KeymapControl& resized = canvas->profile().controls.at(lookIndex);
+            if (qAbs(resized.radius - (0.20 + 20.0 / frameHeight)) > 0.004) return 105;
+            if (qAbs(resized.sensitivity - 2.5) > 0.001) return 106;
+            if (qAbs(resized.x - 0.72) > 0.001 || qAbs(resized.y - 0.42) > 0.001) return 107;
+        }
+        auto* deleteButton =
+            editor.findChild<ElaPushButton*>(QStringLiteral("DeleteControlButton"));
+        if (!deleteButton || !deleteButton->isEnabled()) return 38;
+        deleteButton->click();
+        QApplication::processEvents();
+        if (canvas->profile().controls.size() != 3) return 39;
+        if (propX->isEnabled() || propKeyEdit->isEnabled()) return 74;
+
+        // 快照叠加渲染应得到非空图像。
+        const QImage rendered = canvas->grab().toImage();
+        if (rendered.isNull() || rendered.width() < 100) return 40;
+
+        // 保存并重新读取：WSA 未知控件/字段仍在。
+        auto* saveButton = editor.findChild<ElaPushButton*>(QStringLiteral("SaveProfileButton"));
+        if (!saveButton) return 41;
+        saveButton->click();
+        QApplication::processEvents();
+        if (!KeymapProfile::exists(QStringLiteral("com.example.game"))) return 42;
+        const KeymapProfile saved = KeymapProfile::load(QStringLiteral("com.example.game"));
+        if (saved.package != QStringLiteral("com.example.game")
+            || saved.controls.size() != 3 || saved.preservedControls.size() != 1) return 43;
+        if (saved.controls.at(0).key != QStringLiteral("Space")
+            || qAbs(saved.controls.at(0).x - 0.1234) > 0.0001
+            || qAbs(saved.controls.at(0).y - 0.8765) > 0.0001
+            || qAbs(saved.controls.at(0).radius - 0.06) > 0.0001) return 44;
+        if (saved.controls.at(1).type != KeymapControl::Type::Swipe
+            || qAbs(saved.controls.at(1).toX - expectedSwipeToX) > 0.004
+            || qAbs(saved.controls.at(1).toY - 0.4225) > 0.0001
+            || saved.controls.at(1).duration != 250) return 45;
+        if (qAbs(saved.controls.at(2).radius - 0.165) > 0.0001
+            || saved.controls.at(2).keys != QStringList({QStringLiteral("1"), QStringLiteral("2"),
+                                                          QStringLiteral("3"), QStringLiteral("4")}))
+            return 46;
+        if (saved.extraFields.value("heroX").toDouble() != 1.25) return 47;
+        const QJsonObject savedJson =
+            KeymapProfile::load(QStringLiteral("com.example.game")).toJson();
+        const QJsonArray savedControls = savedJson.value("controls").toArray();
+        if (savedControls.size() != 4) return 48;
+        if (savedControls.at(3).toObject().value("type").toString() != QStringLiteral("skill"))
+            return 49;
+
+        // 顶部配置栏：启用、配置下拉、导入/导出/保存/另存为与全局提示开关。
+        auto* enabledCheck = editor.findChild<QCheckBox*>(QStringLiteral("ProfileEnabledCheck"));
+        auto* profileCombo = editor.findChild<QComboBox*>(QStringLiteral("ProfileCombo"));
+        auto* importButton = editor.findChild<ElaPushButton*>(QStringLiteral("ImportProfileButton"));
+        auto* exportButton = editor.findChild<ElaPushButton*>(QStringLiteral("ExportProfileButton"));
+        auto* saveAsButton = editor.findChild<ElaPushButton*>(QStringLiteral("SaveAsProfileButton"));
+        auto* globalHintsCheck =
+            editor.findChild<QCheckBox*>(QStringLiteral("ProfileShowHintsCheck"));
+        auto* saveProfileButton =
+            editor.findChild<ElaPushButton*>(QStringLiteral("SaveProfileButton"));
+        auto* deleteProfileButton =
+            editor.findChild<ElaPushButton*>(QStringLiteral("DeleteProfileButton"));
+        if (!enabledCheck || !profileCombo || !importButton || !exportButton
+            || !saveAsButton || !globalHintsCheck || !saveProfileButton || !deleteProfileButton)
+            return 138;
+        // “启用”属于窗口绑定：切换后立即生效、不弄脏配置内容；导出 JSON 不携带 enabled。
+        if (enabledCheck->isChecked() || !globalHintsCheck->isChecked()) return 139;
+        if (profileCombo->currentText() != QStringLiteral("com.example.game")) return 140;
+        int enabledSignals = 0;
+        QObject::connect(&editor, &KeymapEditorWindow::profileActivated, &editor,
+                         [&](const QString&, const QString&) { ++enabledSignals; });
+        enabledCheck->setChecked(true);
+        QApplication::processEvents();
+        const KeymapBinding enabledBinding =
+            KeymapProfile::bindingForTarget(QStringLiteral("com.example.window"));
+        if (!enabledBinding.enabled
+            || enabledBinding.profileKey != QStringLiteral("com.example.game")
+            || enabledSignals != 1) return 318;
+        if (canvas->profile().enabled
+            || profileCombo->currentText().endsWith(QStringLiteral(" *"))) return 319;
+        const QString exportPath = temp.filePath("exported-profile.json");
+        if (!editor.exportProfileFile(exportPath)) return 141;
+        const KeymapProfile exportedProfile = KeymapProfile::loadFromFile(exportPath);
+        if (exportedProfile.controls.size() != 3 || exportedProfile.enabled) return 142;
+        if (QJsonDocument::fromJson([&] {
+                QFile file(exportPath);
+                return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+            }()).object().contains(QStringLiteral("enabled"))) return 320;
+        enabledCheck->setChecked(false);
+        QApplication::processEvents();
+        if (KeymapProfile::bindingForTarget(QStringLiteral("com.example.window")).enabled
+            || enabledSignals != 2) return 321;
+        globalHintsCheck->setChecked(false);
+        if (canvas->profile().hints || canvas->profile().enabled) return 143;
+        if (!profileCombo->currentText().endsWith(QStringLiteral(" *"))) return 144;
+        globalHintsCheck->setChecked(true);
+
+        // 选中单个控件时的透明度与反转显示状态设置。
+        auto* propOpacity = editor.findChild<QDoubleSpinBox*>(QStringLiteral("PropOpacitySpin"));
+        auto* propShowHint = editor.findChild<QCheckBox*>(QStringLiteral("PropShowHintCheck"));
+        if (!propOpacity || !propShowHint) return 108;
+        if (propShowHint->text() != QStringLiteral("反转显示状态")) return 145;
+        canvas->setSelectedIndex(0);
+        QApplication::processEvents();
+        if (qAbs(propOpacity->value() - 100.0) > 0.01
+            || propShowHint->checkState() != Qt::Unchecked) return 109;
+        propOpacity->setValue(35.0);
+        propShowHint->setCheckState(Qt::Checked);
+        if (qAbs(canvas->profile().controls[0].opacity - 0.35) > 0.0001
+            || canvas->profile().controls[0].showHint) return 110;
+        if (!editor.save()) return 111;
+        const KeymapProfile reloaded = KeymapProfile::load(QStringLiteral("com.example.game"));
+        if (reloaded.controls.size() != 3
+            || qAbs(reloaded.controls.at(0).opacity - 0.35) > 0.0001
+            || reloaded.controls.at(0).showHint) return 112;
+        const KeymapProfile importedFromFile = [&]() {
+            KeymapProfile result;
+            if (editor.importProfileFile(exportPath)) result = editor.canvas()->profile();
+            return result;
+        }();
+        if (importedFromFile.enabled || importedFromFile.controls.size() != 3) return 146;
+
+        // 单位下拉：% 默认兼容 WSA-Next；px；负坐标从右/下边缘计算；半径支持 %/px。
+        auto* xUnitCombo = editor.findChild<QComboBox*>(QStringLiteral("PropXUnitCombo"));
+        auto* radiusUnitCombo =
+            editor.findChild<QComboBox*>(QStringLiteral("PropRadiusUnitCombo"));
+        if (!xUnitCombo || !radiusUnitCombo) return 161;
+        canvas->setSelectedIndex(0);
+        QApplication::processEvents();
+        if (xUnitCombo->currentText() != QStringLiteral("%")) return 162;
+        xUnitCombo->setCurrentIndex(1);
+        QMetaObject::invokeMethod(xUnitCombo, "activated", Q_ARG(int, 1));
+        QApplication::processEvents();
+        if (qAbs(canvas->profile().controls[0].x - 0.1234) > 0.001) return 163;
+        if (qAbs(propX->value() - 0.1234 * 160.0) > 0.3) return 164;
+        if (canvas->profile().controls[0].xMetric.unit != KeymapMetric::Unit::Pixel) return 165;
+        propX->setValue(-20.0);
+        QApplication::processEvents();
+        if (qAbs(canvas->profile().controls[0].x - 0.875) > 0.001) return 166;
+        xUnitCombo->setCurrentIndex(0);
+        QMetaObject::invokeMethod(xUnitCombo, "activated", Q_ARG(int, 0));
+        QApplication::processEvents();
+        if (qAbs(propX->value() - (-12.5)) > 0.3) return 167;
+        if (qAbs(canvas->profile().controls[0].x - 0.875) > 0.001) return 168;
+        canvas->setSelectedIndex(2);
+        QApplication::processEvents();
+        if (!radiusUnitCombo->isEnabled() || radiusUnitCombo->currentText() != QStringLiteral("%"))
+            return 169;
+        radiusUnitCombo->setCurrentIndex(1);
+        QMetaObject::invokeMethod(radiusUnitCombo, "activated", Q_ARG(int, 1));
+        QApplication::processEvents();
+        if (canvas->profile().controls[2].radiusMetric.unit != KeymapMetric::Unit::Pixel)
+            return 170;
+        if (qAbs(canvas->profile().controls[2].radius - 0.165) > 0.0001) return 171;
+        if (qAbs(propRadius->value() - 16.5) > 0.5) return 172;
+        if (!editor.save()) return 173;
+        const KeymapProfile unitReloaded = KeymapProfile::load(QStringLiteral("com.example.game"));
+        if (unitReloaded.controls.at(0).xMetric.unit != KeymapMetric::Unit::Percent
+            || qAbs(unitReloaded.controls.at(0).xMetric.value - (-12.5)) > 0.001
+            || qAbs(unitReloaded.controls.at(0).x - 0.875) > 0.001
+            || unitReloaded.controls.at(2).radiusMetric.unit != KeymapMetric::Unit::Pixel)
+            return 174;
+
+        // 删除当前配置：移除文件并把编辑器重置为空配置。
+        if (deleteProfileButton->text() != QStringLiteral("删除配置")) return 175;
+        if (!editor.deleteCurrentProfile()) return 176;
+        if (KeymapProfile::exists(QStringLiteral("com.example.game"))) return 177;
+        if (!editor.canvas()->profile().controls.isEmpty()) return 178;
+        if (profileCombo->currentIndex() != -1) return 179;
+        editor.close();
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        // 空白处拖动框选：只选完整包围的控件；碰到边框不算。
+        {
+            KeymapProfile marqueeSeed;
+            marqueeSeed.package = QStringLiteral("com.example.marquee");
+            if (!marqueeSeed.save(QStringLiteral("com.example.marquee"))) return 134;
+            KeymapEditorWindow marqueeEditor(QStringLiteral("com.example.marquee"), cpuSnapshot);
+            marqueeEditor.resize(1000, 760);
+            marqueeEditor.show();
+            QApplication::processEvents();
+            KeymapCanvas* mc = marqueeEditor.canvas();
+            if (!mc) return 113;
+            auto send = [mc](QEvent::Type type, const QPointF& pos,
+                             Qt::MouseButton button, Qt::MouseButtons buttons) {
+                QMouseEvent event(type, pos, mc->mapToGlobal(pos), button, buttons,
+                                  Qt::NoModifier);
+                QApplication::sendEvent(mc, &event);
+                QApplication::processEvents();
+            };
+            auto addTapAt = [mc](double x, double y, const QString& key) {
+                const int index = mc->addControl(KeymapControl::Type::Tap);
+                KeymapControl control = mc->profile().controls.at(index);
+                control.x = x;
+                control.y = y;
+                control.radius = 0.06;
+                control.key = key;
+                mc->setControl(index, control);
+                return index;
+            };
+            const int idxA = addTapAt(0.20, 0.20, QStringLiteral("A"));
+            const int idxB = addTapAt(0.50, 0.20, QStringLiteral("B"));
+            const int idxC = addTapAt(0.80, 0.80, QStringLiteral("C"));
+            mc->setSelectedIndex(-1);
+            QApplication::processEvents();
+
+            // 起点落在空白处应显示叠加层提示，并处于框选状态。
+            const QPointF start = mc->frameToWidget(0.05, 0.05);
+            send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+            if (!mc->isMarqueeActive()) return 114;
+            if (mc->overlayHintText() != QStringLiteral("选中: 0")) return 115;
+
+            // 只碰到 A 的一部分，不完整包含 -> 不选中。
+            const QPointF partialEnd = mc->frameToWidget(0.225, 0.230);
+            send(QEvent::MouseMove, partialEnd, Qt::NoButton, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, partialEnd, Qt::LeftButton, Qt::NoButton);
+            if (!mc->selectedIndices().isEmpty()) return 116;
+            if (mc->overlayHintText() != QStringLiteral("选中: 0")) return 117;
+
+            // 完整包围 A、B，但不碰 C -> 应同时选中 A、B。
+            const QPointF fullStart = mc->frameToWidget(0.05, 0.05);
+            const QPointF fullEnd = mc->frameToWidget(0.70, 0.40);
+            send(QEvent::MouseButtonPress, fullStart, Qt::LeftButton, Qt::LeftButton);
+            send(QEvent::MouseMove, fullEnd, Qt::NoButton, Qt::LeftButton);
+            if (mc->overlayHintText() != QStringLiteral("选中: 2")) return 118;
+            send(QEvent::MouseButtonRelease, fullEnd, Qt::LeftButton, Qt::NoButton);
+            if (mc->overlayHintText() != QStringLiteral("选中: 2")) return 134;
+            if (mc->selectedIndices() != QList<int>({idxA, idxB})) return 119;
+            if (mc->selectedIndex() != -1) return 120;
+            auto* propType = marqueeEditor.findChild<ElaText*>(QStringLiteral("PropTypeLabel"));
+            auto* mPropX = marqueeEditor.findChild<QDoubleSpinBox*>(QStringLiteral("PropXSpin"));
+            auto* mPropY = marqueeEditor.findChild<QDoubleSpinBox*>(QStringLiteral("PropYSpin"));
+            auto* mPropOpacity =
+                marqueeEditor.findChild<QDoubleSpinBox*>(QStringLiteral("PropOpacitySpin"));
+            auto* mPropKeyEdit =
+                marqueeEditor.findChild<QLineEdit*>(QStringLiteral("PropKeyEdit"));
+            auto* mPropInvert =
+                marqueeEditor.findChild<QCheckBox*>(QStringLiteral("PropShowHintCheck"));
+            if (!propType || !mPropX || !mPropY || !mPropOpacity || !mPropKeyEdit || !mPropInvert)
+                return 121;
+            if (!propType->text().contains(QStringLiteral("2 个控件"))) return 122;
+            if (!mPropX->isEnabled() || !mPropOpacity->isEnabled() || !mPropInvert->isEnabled())
+                return 123;
+            const auto spinText = [](QDoubleSpinBox* spin) {
+                const QLineEdit* edit = spin ? spin->findChild<QLineEdit*>() : nullptr;
+                return edit ? edit->text() : QString();
+            };
+            // 多选时不一致的数值/文本显示 [多个值...]，一致的值正常显示。
+            if (spinText(mPropX) != QStringLiteral("[多个值...]")) return 147;
+            if (qAbs(mPropY->value() - 20.0) > 0.01) return 148;
+            if (mPropKeyEdit->text() != QStringLiteral("[多个值...]")) return 149;
+            if (mPropInvert->checkState() != Qt::Unchecked) return 150;
+
+            // 布尔开关的三态：A 显示、B 反转 -> 半选；改选后共享调整到全部。
+            KeymapControl toggleB = mc->profile().controls.at(idxB);
+            toggleB.showHint = false;
+            mc->setControl(idxB, toggleB);
+            QApplication::processEvents();
+            if (mPropInvert->checkState() != Qt::PartiallyChecked) return 151;
+            mPropInvert->setCheckState(Qt::Checked);
+            QApplication::processEvents();
+            if (mc->profile().controls.at(idxA).showHint
+                || mc->profile().controls.at(idxB).showHint) return 152;
+            // 修改布尔值不应把显示为 [多个值...] 的 X 覆盖成第一个控件的值。
+            if (qAbs(mc->profile().controls.at(idxA).x - 0.20) > 0.001
+                || qAbs(mc->profile().controls.at(idxB).x - 0.50) > 0.001) return 153;
+            mPropInvert->setCheckState(Qt::Unchecked);
+            QApplication::processEvents();
+            if (!mc->profile().controls.at(idxA).showHint
+                || !mc->profile().controls.at(idxB).showHint) return 154;
+
+            // 多选整体拖动：A、B 相对位置不变，C 不动。
+            const double beforeAx = mc->profile().controls.at(idxA).x;
+            const double beforeBx = mc->profile().controls.at(idxB).x;
+            const double beforeCx = mc->profile().controls.at(idxC).x;
+            const QPointF grab = mc->frameToWidget(0.20, 0.20);
+            const QPointF moveTo = mc->frameToWidget(0.25, 0.25);
+            send(QEvent::MouseButtonPress, grab, Qt::LeftButton, Qt::LeftButton);
+            send(QEvent::MouseMove, moveTo, Qt::NoButton, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, moveTo, Qt::LeftButton, Qt::NoButton);
+            if (qAbs(mc->profile().controls.at(idxA).x - (beforeAx + 0.05)) > 0.002
+                || qAbs(mc->profile().controls.at(idxB).x - (beforeBx + 0.05)) > 0.002)
+                return 124;
+            if (qAbs(qAbs(mc->profile().controls.at(idxA).x - mc->profile().controls.at(idxB).x)
+                     - qAbs(beforeAx - beforeBx)) > 0.002) return 125;
+            if (qAbs(mc->profile().controls.at(idxC).x - beforeCx) > 0.0001) return 126;
+            if (mc->selectedIndices().size() != 2) return 127;
+
+            // 共享调整：编辑多选中的 X 覆盖所有选中项；Y 仍相同，其他混合字段保持。
+            if (spinText(mPropX) != QStringLiteral("[多个值...]")) return 155;
+            mPropX->setValue(26.0);
+            QApplication::processEvents();
+            if (qAbs(mc->profile().controls.at(idxA).x - 0.26) > 0.001
+                || qAbs(mc->profile().controls.at(idxB).x - 0.26) > 0.001) return 156;
+            if (qAbs(mc->profile().controls.at(idxA).y - 0.25) > 0.002
+                || qAbs(mc->profile().controls.at(idxB).y - 0.25) > 0.002) return 157;
+            if (spinText(mPropX) == QStringLiteral("[多个值...]")) return 158;
+
+            // 多选删除一次删掉全部选中项，未选中的 C 保留。
+            if (!mc->removeSelected()) return 128;
+            if (mc->profile().controls.size() != 1
+                || mc->profile().controls.at(0).key != QStringLiteral("C")) return 129;
+            if (mc->selectedIndices().size() != 0) return 130;
+
+            // 透明度与提示开关渲染：透明度 20% 与 100% 的抓图应不同。
+            KeymapControl solo = mc->profile().controls.at(0);
+            solo.x = 0.5;
+            solo.y = 0.5;
+            solo.radius = 0.20;
+            solo.opacity = 1.0;
+            solo.showHint = true;
+            mc->setControl(0, solo);
+            mc->setSelectedIndex(0);
+            QApplication::processEvents();
+            const QColor opaquePixel =
+                mc->grab().toImage().pixelColor(mc->frameToWidget(0.5, 0.5).toPoint());
+            solo.opacity = 0.2;
+            solo.showHint = false;
+            mc->setControl(0, solo);
+            QApplication::processEvents();
+            const QColor fadedPixel =
+                mc->grab().toImage().pixelColor(mc->frameToWidget(0.5, 0.5).toPoint());
+            if (opaquePixel == fadedPixel) return 131;
+            if (!marqueeEditor.save()) return 132;
+            const KeymapProfile marqueeSaved =
+                KeymapProfile::load(QStringLiteral("com.example.marquee"));
+            if (marqueeSaved.controls.size() != 1
+                || qAbs(marqueeSaved.controls.at(0).opacity - 0.2) > 0.0001
+                || marqueeSaved.controls.at(0).showHint) return 133;
+            marqueeEditor.close();
+            QApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+
+        // 独立窗口复用：同一投屏目标再次打开应激活已有实例。
+        KeymapEditorWindow* first =
+            KeymapEditorWindow::openForProfile(QStringLiteral("com.example.reuse"), cpuSnapshot);
+        if (!first) return 50;
+        QApplication::processEvents();
+        KeymapEditorWindow* second =
+            KeymapEditorWindow::openForProfile(QStringLiteral("com.example.reuse"), cpuSnapshot);
+        if (second != first) return 51;
+        first->close();
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        // 投屏窗口菜单“按键映射……”打开独立顶层窗口并带入快照。
+        MirrorWindow menuWindow(nullptr, false);
+        menuWindow.setKeymapProfileKey(QStringLiteral("com.example.menu"));
+        menuWindow.presentFrame(frame);
+        menuWindow.show();
+        QApplication::processEvents();
+        auto* menuButton =
+            menuWindow.findChild<ElaToolButton*>(QStringLiteral("WindowMenuButton"));
+        if (!menuButton) return 52;
+        const QPointF menuPos = QRectF(menuButton->rect()).center();
+        QMouseEvent menuPress(QEvent::MouseButtonPress, menuPos,
+                              menuButton->mapToGlobal(menuPos), Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent menuRelease(QEvent::MouseButtonRelease, menuPos,
+                                menuButton->mapToGlobal(menuPos), Qt::LeftButton,
+                                Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(menuButton, &menuPress);
+        QApplication::sendEvent(menuButton, &menuRelease);
+        QApplication::processEvents();
+        auto* menu = menuWindow.findChild<ElaMenu*>(QStringLiteral("MirrorWindowMenu"));
+        if (!menu || menu->actions().size() < 2) return 53;
+        menu->actions().at(1)->trigger();
+        menu->close();
+        QApplication::processEvents();
+        KeymapEditorWindow* opened = nullptr;
+        for (QWidget* topLevel : QApplication::topLevelWidgets()) {
+            auto* candidate = qobject_cast<KeymapEditorWindow*>(topLevel);
+            if (candidate && candidate->profileKey() == QStringLiteral("com.example.menu")) {
+                opened = candidate;
+                break;
+            }
+        }
+        if (!opened || opened->parentWidget() != nullptr || !opened->isWindow()) return 54;
+        if (!opened->canvas() || opened->canvas()->snapshot().isNull()) return 55;
+        if (!menuWindow.findChild<QWidget*>(QStringLiteral("KeymapOverlay"))) return 140;
+        opened->close();
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        // 投屏窗口上的透明叠加层：按配置绘制提示；关闭提示或调低透明度应反映到画面。
+        {
+            KeymapOverlay overlay;
+            overlay.resize(320, 200);
+            overlay.setFrameSize(QSize(320, 200));
+            KeymapProfile overlayProfile;
+            overlayProfile.package = QStringLiteral("overlay.test");
+            overlayProfile.enabled = true;
+            KeymapControl control;
+            control.type = KeymapControl::Type::Tap;
+            control.x = 0.5;
+            control.y = 0.5;
+            control.radius = 0.15;
+            control.key = QStringLiteral("F");
+            control.opacity = 1.0;
+            control.showHint = true;
+            overlayProfile.controls.append(control);
+            overlay.setProfile(overlayProfile);
+            overlay.show();
+            QApplication::processEvents();
+            if (overlay.contentRect() != QRectF(0, 0, 320, 200)) return 141;
+            const QColor opaqueCenter = overlay.grab().toImage().pixelColor(160, 100);
+            if (opaqueCenter.alpha() == 0) return 142;
+            control.opacity = 0.3;
+            overlayProfile.controls[0] = control;
+            overlay.setProfile(overlayProfile);
+            QApplication::processEvents();
+            const QColor fadedCenter = overlay.grab().toImage().pixelColor(160, 100);
+            if (fadedCenter.alpha() >= opaqueCenter.alpha()) return 143;
+            control.showHint = false;
+            overlayProfile.controls[0] = control;
+            overlay.setProfile(overlayProfile);
+            QApplication::processEvents();
+            const QColor hiddenCenter = overlay.grab().toImage().pixelColor(160, 100);
+            if (hiddenCenter.alpha() != 0) return 144;
+            control.showHint = true;
+            overlayProfile.controls[0] = control;
+            overlayProfile.enabled = false;
+            overlay.setProfile(overlayProfile);
+            QApplication::processEvents();
+            if (overlay.grab().toImage().pixelColor(160, 100).alpha() != 0) return 159;
+            overlayProfile.enabled = true;
+            overlayProfile.hints = false;
+            overlay.setProfile(overlayProfile);
+            QApplication::processEvents();
+            if (overlay.grab().toImage().pixelColor(160, 100).alpha() != 0) return 160;
+            overlay.close();
+        }
+
+        // 配置绑定与窗口启用状态：立即生效、启用属于窗口而非配置内容、删除后回退。
+        {
+            if (KeymapProfile::normalizeTarget(QString()) != KeymapProfile::desktopTarget()
+                || KeymapProfile::normalizeTarget(QStringLiteral("DESKTOP"))
+                    != KeymapProfile::desktopTarget()) return 322;
+            KeymapProfile targetProfile;
+            targetProfile.package = QStringLiteral("com.example.bind");
+            KeymapControl targetControl;
+            targetControl.type = KeymapControl::Type::Tap;
+            targetControl.x = 0.25;
+            targetControl.y = 0.25;
+            targetControl.key = QStringLiteral("H");
+            targetProfile.controls.append(targetControl);
+            if (!targetProfile.save(QStringLiteral("com.example.bind"))) return 303;
+            KeymapProfile namedProfile;
+            namedProfile.package = QStringLiteral("my-layout");
+            KeymapControl namedControl;
+            namedControl.type = KeymapControl::Type::Tap;
+            namedControl.x = 0.5;
+            namedControl.y = 0.5;
+            namedControl.key = QStringLiteral("G");
+            namedProfile.controls.append(namedControl);
+            if (!namedProfile.save(QStringLiteral("my-layout"))) return 304;
+            if (KeymapProfile::load(QStringLiteral("my-layout")).enabled) return 323;
+            if (KeymapProfile::profileKeyForTarget(QStringLiteral("com.example.bind"))
+                != QStringLiteral("com.example.bind")) return 305;
+
+            MirrorWindow bindingWindow(nullptr, false);
+            bindingWindow.setKeymapProfileKey(QStringLiteral("com.example.bind"));
+            bindingWindow.presentFrame(frame);
+            bindingWindow.show();
+            QApplication::processEvents();
+            auto* bindingOverlay = bindingWindow.findChild<KeymapOverlay*>();
+            if (!bindingOverlay || bindingOverlay->profile().package != QStringLiteral("com.example.bind")
+                || bindingOverlay->profile().enabled
+                || bindingOverlay->profile().controls.size() != 1) return 324;
+            auto* bindMenuButton =
+                bindingWindow.findChild<ElaToolButton*>(QStringLiteral("WindowMenuButton"));
+            if (!bindMenuButton) return 306;
+            const QPointF bindMenuPos = QRectF(bindMenuButton->rect()).center();
+            QMouseEvent bindPress(QEvent::MouseButtonPress, bindMenuPos,
+                                  bindMenuButton->mapToGlobal(bindMenuPos), Qt::LeftButton,
+                                  Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent bindRelease(QEvent::MouseButtonRelease, bindMenuPos,
+                                    bindMenuButton->mapToGlobal(bindMenuPos), Qt::LeftButton,
+                                    Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(bindMenuButton, &bindPress);
+            QApplication::sendEvent(bindMenuButton, &bindRelease);
+            QApplication::processEvents();
+            auto* bindMenu = bindingWindow.findChild<ElaMenu*>(QStringLiteral("MirrorWindowMenu"));
+            if (!bindMenu || bindMenu->actions().size() < 2) return 306;
+            bindMenu->actions().at(1)->trigger();
+            bindMenu->close();
+            QApplication::processEvents();
+            KeymapEditorWindow* bindEditor = nullptr;
+            for (QWidget* topLevel : QApplication::topLevelWidgets()) {
+                auto* candidate = qobject_cast<KeymapEditorWindow*>(topLevel);
+                if (candidate && candidate->profileKey() == QStringLiteral("com.example.bind")) {
+                    bindEditor = candidate;
+                    break;
+                }
+            }
+            if (!bindEditor) return 306;
+            auto* bindCombo = bindEditor->findChild<QComboBox*>(QStringLiteral("ProfileCombo"));
+            auto* bindEnabled =
+                bindEditor->findChild<QCheckBox*>(QStringLiteral("ProfileEnabledCheck"));
+            if (!bindCombo || !bindEnabled) return 307;
+            int activatedCount = 0;
+            QString activatedTarget;
+            QString activatedKey = QStringLiteral("unset");
+            QObject::connect(bindEditor, &KeymapEditorWindow::profileActivated, bindEditor,
+                             [&](const QString& target, const QString& key) {
+                                 ++activatedCount;
+                                 activatedTarget = target;
+                                 activatedKey = key;
+                             });
+
+            // 启用只改窗口绑定并立即刷新叠加层；不保存配置内容、不产生未保存标记。
+            bindEnabled->setChecked(true);
+            QApplication::processEvents();
+            if (activatedCount != 1 || activatedTarget != QStringLiteral("com.example.bind")
+                || activatedKey != QStringLiteral("com.example.bind")) return 325;
+            KeymapBinding directBinding =
+                KeymapProfile::bindingForTarget(QStringLiteral("com.example.bind"));
+            if (!directBinding.enabled
+                || directBinding.profileKey != QStringLiteral("com.example.bind")
+                || KeymapProfile::load(QStringLiteral("com.example.bind")).enabled) return 326;
+            if (!bindingOverlay->profile().enabled
+                || bindCombo->currentText().endsWith(QStringLiteral(" *"))) return 327;
+
+            const int namedIndex = bindCombo->findData(QStringLiteral("my-layout"));
+            if (namedIndex < 0) return 308;
+            bindCombo->setCurrentIndex(namedIndex);
+            QMetaObject::invokeMethod(bindCombo, "activated", Q_ARG(int, namedIndex));
+            QApplication::processEvents();
+            if (bindEditor->profileKey() != QStringLiteral("my-layout")) return 309;
+            if (activatedCount != 2 || activatedTarget != QStringLiteral("com.example.bind")
+                || activatedKey != QStringLiteral("my-layout")) return 310;
+            if (KeymapProfile::profileKeyForTarget(QStringLiteral("com.example.bind"))
+                != QStringLiteral("my-layout")) return 311;
+            const KeymapProfile bound = KeymapProfile::loadForTarget(QStringLiteral("com.example.bind"));
+            if (!bound.enabled || bound.controls.size() != 1
+                || bound.controls.at(0).key != QStringLiteral("G")) return 312;
+            if (!bindingOverlay || bindingOverlay->profile().package != QStringLiteral("my-layout")
+                || !bindingOverlay->profile().enabled
+                || bindingOverlay->profile().controls.size() != 1) return 313;
+            if (KeymapProfile::load(QStringLiteral("my-layout")).enabled) return 328;
+
+            // 同一个配置绑定给第二个窗口：启用状态互不影响。
+            if (!KeymapProfile::assignProfileToTarget(QStringLiteral("com.example.other"),
+                                                      QStringLiteral("my-layout"))) return 329;
+            const KeymapProfile otherProfile =
+                KeymapProfile::loadForTarget(QStringLiteral("com.example.other"));
+            if (otherProfile.enabled || otherProfile.controls.size() != 1) return 330;
+
+            bindEnabled->setChecked(false);
+            QApplication::processEvents();
+            if (activatedCount != 3
+                || KeymapProfile::bindingForTarget(QStringLiteral("com.example.bind")).enabled
+                || bindingOverlay->profile().enabled) return 331;
+            bindEnabled->setChecked(true);
+            QApplication::processEvents();
+            if (activatedCount != 4 || !bindingOverlay->profile().enabled) return 332;
+
+            if (!bindEditor->deleteCurrentProfile()) return 314;
+            QApplication::processEvents();
+            if (KeymapProfile::exists(QStringLiteral("my-layout"))) return 333;
+            if (KeymapProfile::profileKeyForTarget(QStringLiteral("com.example.bind"))
+                != QStringLiteral("com.example.bind")) return 315;
+            if (activatedCount != 5 || activatedKey != QStringLiteral("com.example.bind")) return 316;
+            if (!bindingOverlay
+                || bindingOverlay->profile().package != QStringLiteral("com.example.bind")
+                || bindingOverlay->profile().enabled
+                || bindingOverlay->profile().controls.size() != 1) return 317;
+            const KeymapBinding otherAfterDelete =
+                KeymapProfile::bindingForTarget(QStringLiteral("com.example.other"));
+            if (otherAfterDelete.enabled
+                || otherAfterDelete.profileKey != QStringLiteral("com.example.other")) return 334;
+            if (bindEditor->profileKey() != QStringLiteral("com.example.bind")) return 335;
+
+            bindEditor->close();
+            QApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            bindingWindow.close();
+            KeymapProfile::clearAll();
+        }
+        KeymapProfile::clearAll();
+        QStandardPaths::setTestModeEnabled(false);
+        menuWindow.close();
+        return 0;
+    }
+
     if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--window-menu")) {
         MirrorWindow window(nullptr, false);
         window.setWindowTitle(QStringLiteral("window-menu probe"));
@@ -1074,6 +2080,14 @@ int main(int argc, char **argv)
         check(virtualDisplay.value(0).package == QStringLiteral("com.microsoft.emmx")
                   && virtualDisplay.value(1).package == QStringLiteral("com.microsoft.emmx"),
               QStringLiteral("包名取自 task 行，不受顶层 Activity 名影响"));
+        const QList<DisplayTask> freeformTask = Utils::parseDisplayTasks(QStringLiteral(
+            "RootTask id=105 bounds=[248,139][1472,827] displayId=6 userId=0\n"
+            " configuration={1.0 ?mcc?mnc winConfig={ mActivityType=standard }}\n"
+            "  taskId=105: com.android.documentsui/.files.FilesActivity"
+            " bounds=[248,139][1472,827] userId=0 visible=true topActivity=ComponentInfo{x}\n"), 6);
+        check(freeformTask.size() == 1
+                  && freeformTask.first().bounds == QRect(248, 139, 1224, 688),
+              QStringLiteral("根任务 bounds 被解析为像素矩形（小窗适配据此判断是否铺满）"));
 
         const QList<DisplayTask> mainDisplay = Utils::parseDisplayTasks(sample, 0);
         check(mainDisplay.isEmpty(),

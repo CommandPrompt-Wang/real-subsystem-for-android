@@ -1,0 +1,644 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
+#include "mirror/keymapmapper.h"
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QThread>
+
+#define CHECK(x) do { if (!(x)) { qCritical() << __LINE__ << #x; return 1; } } while (false)
+
+namespace {
+
+struct TouchEvent
+{
+    quint8 action = 0;
+    quint64 id = 0;
+    QPoint pos;
+    QSize size;
+    quint16 pressure = 0;
+};
+
+void pump(int milliseconds)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < milliseconds)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+}
+
+KeymapProfile enabledProfile()
+{
+    KeymapProfile profile;
+    profile.package = QStringLiteral("test");
+    profile.enabled = true;
+    return profile;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    const QSize frame(400, 200);
+
+    // 未启用配置：什么也不消费、不产生触摸。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        profile.enabled = false;
+        KeymapControl tap;
+        tap.type = KeymapControl::Type::Tap;
+        tap.x = 0.25;
+        tap.y = 0.5;
+        tap.key = QStringLiteral("F");
+        profile.controls.append(tap);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(!mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.isEmpty());
+    }
+
+    // 点按：按住保持、松开抬起；重复按下不重复触发；未映射键不消费。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl tap;
+        tap.type = KeymapControl::Type::Tap;
+        tap.x = 0.25;
+        tap.y = 0.5;
+        tap.key = QStringLiteral("F");
+        profile.controls.append(tap);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(!mapper.handleKey(true, Qt::Key_G, Qt::NoModifier, frame));
+        CHECK(events.isEmpty());
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 1);
+        CHECK(events[0].action == 0 && events[0].id == KeymapMapper::pointerIdForControl(0));
+        CHECK(events[0].pos == QPoint(100, 100) && events[0].pressure == 0xffff);
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame)); // auto-repeat
+        CHECK(events.size() == 1);
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 2 && events[1].action == 1 && events[1].pressure == 0);
+        CHECK(events[1].pos == QPoint(100, 100));
+        // WSA-Next Mapper::Button：绑定到该键的松开事件仍归映射认领；重复松开不会产生额外触摸，
+        // 会话层用 passedDown 保证按下曾透传的键松开仍交还 Android。
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
+        // 没有 Ctrl+F 组合绑定时，F 仍命中普通 F；松开即使修饰键先松也能抬起。
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::ControlModifier, frame));
+        CHECK(events.size() == 3 && events[2].action == 0);
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 4 && events[3].action == 1);
+    }
+
+    // 定时点按：duration>0 按下后自动抬起；提前松键不会额外抬起。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl tap;
+        tap.type = KeymapControl::Type::Tap;
+        tap.x = 0.5;
+        tap.y = 0.5;
+        tap.key = QStringLiteral("F");
+        tap.duration = 30;
+        profile.controls.append(tap);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events[0].action == 0);
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 1);
+        pump(80);
+        CHECK(events.size() == 2 && events[1].action == 1 && events[1].pos == QPoint(200, 100));
+    }
+
+    // 滑动：按下立即落点，按 duration 插值移动，结束自动抬起；松开键不取消。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl swipe;
+        swipe.type = KeymapControl::Type::Swipe;
+        swipe.x = 0.2;
+        swipe.y = 0.5;
+        swipe.toX = 0.8;
+        swipe.toY = 0.5;
+        swipe.duration = 60;
+        swipe.key = QStringLiteral("E");
+        profile.controls.append(swipe);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_E, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events[0].action == 0 && events[0].pos == QPoint(80, 100));
+        CHECK(mapper.handleKey(false, Qt::Key_E, Qt::NoModifier, frame));
+        pump(25);
+        CHECK(events.size() >= 2 && events.last().action == 2);
+        CHECK(events.last().pos.x() > 80 && events.last().pos.x() < 320);
+        CHECK(events.last().pos.y() == 100);
+        pump(80);
+        CHECK(events.last().action == 1 && events.last().pos == QPoint(320, 100));
+        bool sawMove = false;
+        for (const TouchEvent& event : events)
+        {
+            if (event.action == 2 && event.pos.x() > 80 && event.pos.x() <= 320)
+            {
+                sawMove = true;
+            }
+        }
+        CHECK(sawMove);
+        CHECK(events.first().id == events.last().id);
+    }
+
+    // 摇杆：按中心落点，方向键生成偏移；对角线归一化；松开一指保持另一方向；全松抬起。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl joystick;
+        joystick.type = KeymapControl::Type::Joystick;
+        joystick.x = 0.5;
+        joystick.y = 0.5;
+        joystick.radius = 0.25; // 200 * 0.25 = 50 px
+        joystick.keys = {QStringLiteral("W"), QStringLiteral("A"),
+                         QStringLiteral("S"), QStringLiteral("D")};
+        profile.controls.append(joystick);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_W, Qt::NoModifier, frame));
+        CHECK(events.size() == 2 && events[0].action == 0 && events[0].pos == QPoint(200, 100));
+        CHECK(events[1].action == 2 && events[1].pos == QPoint(200, 50));
+        CHECK(mapper.handleKey(true, Qt::Key_D, Qt::NoModifier, frame));
+        CHECK(events.size() == 3 && events[2].action == 2);
+        CHECK(qAbs(events[2].pos.x() - (200 + 35.36)) <= 1);
+        CHECK(qAbs(events[2].pos.y() - (100 - 35.36)) <= 1);
+        CHECK(mapper.handleKey(false, Qt::Key_W, Qt::NoModifier, frame));
+        CHECK(events.size() == 4 && events[3].action == 2 && events[3].pos == QPoint(250, 100));
+        CHECK(mapper.handleKey(false, Qt::Key_D, Qt::NoModifier, frame));
+        CHECK(events.size() == 5 && events[4].action == 1 && events[4].pos == QPoint(250, 100));
+    }
+
+    // 摇杆相反方向同时按下回到中心，仍保持按下；松开一键后恢复剩余方向。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl joystick;
+        joystick.type = KeymapControl::Type::Joystick;
+        joystick.x = 0.5;
+        joystick.y = 0.5;
+        joystick.radius = 0.25;
+        joystick.keys = {QStringLiteral("W"), QStringLiteral("A"),
+                         QStringLiteral("S"), QStringLiteral("D")};
+        profile.controls.append(joystick);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_W, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
+        CHECK(mapper.handleKey(true, Qt::Key_S, Qt::NoModifier, frame));
+        CHECK(events.size() == 3 && events[2].action == 1 && events[2].pos == QPoint(200, 50));
+        CHECK(mapper.handleKey(false, Qt::Key_S, Qt::NoModifier, frame));
+        CHECK(events.size() == 5 && events[3].action == 0 && events[3].pos == QPoint(200, 100));
+        CHECK(events[4].action == 2 && events[4].pos == QPoint(200, 50));
+        CHECK(mapper.handleKey(false, Qt::Key_W, Qt::NoModifier, frame));
+        CHECK(events.last().action == 1 && events.last().pos == QPoint(200, 50));
+    }
+
+    // 视角区域：鼠标进入区域后从中心起笔，移动产生 MOVE；移到边缘抬起重置；离开区域抬起并恢复普通鼠标。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.75; // 300,100
+        look.y = 0.5;
+        look.radius = 0.25; // 50 px
+        look.sensitivity = 1.0;
+        profile.controls.append(look);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(!mapper.handleMouseMove(QPointF(50, 50), frame));
+        CHECK(events.isEmpty());
+        CHECK(mapper.handleMouseMove(QPointF(300, 100), frame));
+        CHECK(events.size() == 1 && events[0].action == 0 && events[0].pos == QPoint(300, 100));
+        CHECK(mapper.handleMouseMove(QPointF(310, 110), frame));
+        CHECK(events.size() == 2 && events[1].action == 2
+              && events[1].pos == QPoint(310, 110));
+        CHECK(mapper.handleMouseMove(QPointF(328, 128), frame));
+        // 达到重定心阈值：MOVE 到边界 -> UP -> DOWN 中心 -> MOVE 余量。
+        CHECK(events.size() >= 6);
+        CHECK(events[2].action == 2);
+        const QPoint boundary = events[2].pos;
+        CHECK(qAbs(boundary.x() - (300 + 50 * 0.7071)) <= 1
+              && qAbs(boundary.y() - (100 + 50 * 0.7071)) <= 1);
+        CHECK(events[3].action == 1 && events[3].pos == boundary);
+        CHECK(events[4].action == 0 && events[4].pos == QPoint(300, 100));
+        CHECK(events.last().action == 2);
+        CHECK(!mapper.handleMouseMove(QPointF(20, 150), frame));
+        CHECK(events.last().action == 1);
+    }
+
+    // 按键绑定视角：按住绑定键后任意位置移动均可拖动，松开按键抬起。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.3;
+        look.key = QStringLiteral("L");
+        profile.controls.append(look);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(!mapper.handleMouseMove(QPointF(10, 10), frame));
+        CHECK(events.isEmpty());
+        CHECK(mapper.handleKey(true, Qt::Key_L, Qt::NoModifier, frame));
+        CHECK(mapper.handleMouseMove(QPointF(10, 10), frame));
+        CHECK(events.size() == 1 && events[0].action == 0);
+        CHECK(mapper.handleMouseMove(QPointF(20, 20), frame));
+        CHECK(events.size() == 2 && events[1].action == 2);
+        CHECK(mapper.handleKey(false, Qt::Key_L, Qt::NoModifier, frame));
+        CHECK(events.size() == 3 && events[2].action == 1);
+        CHECK(!mapper.handleMouseMove(QPointF(30, 30), frame));
+    }
+
+    // 失焦释放：抬起所有触点并清空按键状态；之后绑定键的松开仍由映射认领，但不再产生触摸
+    // （会话 passedDown 为 false，不会发给 Android）。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl tap;
+        tap.type = KeymapControl::Type::Tap;
+        tap.x = 0.5;
+        tap.y = 0.5;
+        tap.key = QStringLiteral("F");
+        profile.controls.append(tap);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 1);
+        mapper.releaseAll();
+        CHECK(events.size() == 2 && events[1].action == 1 && events[1].pos == QPoint(200, 100));
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        mapper.releaseAll();
+        CHECK(events.size() == 2);
+    }
+
+    // 编辑暂停：进入暂停立即抬起映射触点，暂停期间键透传；退出暂停后仍按住的键等松开才恢复映射。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl tap;
+        tap.type = KeymapControl::Type::Tap;
+        tap.x = 0.5;
+        tap.y = 0.5;
+        tap.key = QStringLiteral("F");
+        profile.controls.append(tap);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events[0].action == 0);
+        mapper.setPaused(true);
+        CHECK(mapper.isPaused());
+        CHECK(events.size() == 2 && events[1].action == 1 && events[1].pos == QPoint(200, 100));
+        // 暂停期间松键与重新按键都原样透传，不产生触摸。
+        CHECK(!mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(!mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
+        // 停用时仍按住的 F 在恢复后要先放开，不能立即再次触发映射。
+        mapper.setPaused(false);
+        CHECK(!mapper.isPaused());
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame)); // auto-repeat 被消费
+        CHECK(events.size() == 2);
+        CHECK(!mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame)); // 松开透传
+        CHECK(events.size() == 2);
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 3 && events[2].action == 0);
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 4 && events[3].action == 1);
+    }
+
+    // 视角区域同样受编辑暂停影响：暂停时抬起触点并恢复普通鼠标，恢复后重新生效。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.4;
+        profile.controls.append(look);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(!mapper.handleMouseMove(QPointF(100, 100), frame));
+        mapper.setPaused(true);
+        CHECK(!mapper.handleMouseMove(QPointF(200, 100), frame));
+        CHECK(events.isEmpty());
+        mapper.setPaused(false);
+        CHECK(mapper.handleMouseMove(QPointF(200, 100), frame));
+        CHECK(events.size() == 1 && events[0].action == 0);
+        mapper.setPaused(true);
+        CHECK(events.size() == 2 && events[1].action == 1 && events[1].pos == QPoint(200, 100));
+        CHECK(!mapper.handleMouseMove(QPointF(210, 100), frame));
+        CHECK(events.size() == 2);
+    }
+
+    // WSA-Next 按键命名与组合键优先级：Ctrl+Q 优先于 Q，Ctrl+Shift+Q 优先于 Ctrl+Q。
+    {
+        CHECK(KeymapKeys::canonical(QStringLiteral("ctrl+shift+q"))
+              == QStringLiteral("Ctrl+Shift+Q"));
+        CHECK(KeymapKeys::withModifiers(QStringLiteral("Q"),
+                                        Qt::ControlModifier | Qt::ShiftModifier)
+              == QStringLiteral("Ctrl+Shift+Q"));
+        CHECK(KeymapKeys::canonical(QStringLiteral("MouseBack")) == QStringLiteral("XButton1"));
+        CHECK(KeymapKeys::canonical(QStringLiteral("MouseForward")) == QStringLiteral("XButton2"));
+        CHECK(KeymapKeys::canonical(QStringLiteral("WheelUp")) == QStringLiteral("WheelUp"));
+        CHECK(KeymapKeys::canonical(QStringLiteral("ctrl+lbutton")) == QStringLiteral("Ctrl+LButton"));
+        CHECK(KeymapKeys::withModifiers(QStringLiteral("LButton"), Qt::ControlModifier)
+              == QStringLiteral("Ctrl+LButton"));
+        CHECK(KeymapKeys::canonical(QStringLiteral("shift+wheelup"))
+              == QStringLiteral("Shift+WheelUp"));
+        CHECK(KeymapKeys::nameForQtKey(Qt::Key_Semicolon) == QStringLiteral("Semicolon"));
+        CHECK(KeymapKeys::nameForQtKey(Qt::Key_Apostrophe) == QStringLiteral("Quote"));
+
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl plain;
+        plain.type = KeymapControl::Type::Tap;
+        plain.x = 0.25;
+        plain.y = 0.5;
+        plain.key = QStringLiteral("Q");
+        KeymapControl ctrl = plain;
+        ctrl.x = 0.75;
+        ctrl.key = QStringLiteral("Ctrl+Q");
+        KeymapControl both = plain;
+        both.x = 0.5;
+        both.y = 0.25;
+        both.key = QStringLiteral("Ctrl+Shift+Q");
+        KeymapControl modifierOnly = plain;
+        modifierOnly.x = 0.5;
+        modifierOnly.y = 0.75;
+        modifierOnly.key = QStringLiteral("Ctrl");
+        profile.controls = {plain, ctrl, both, modifierOnly};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events[0].action == 0 && events[0].pos == QPoint(100, 100));
+        CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(events.size() == 2 && events[1].action == 1 && events[1].pos == QPoint(100, 100));
+
+        CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::ControlModifier, frame));
+        CHECK(events.size() == 3 && events[2].action == 0 && events[2].pos == QPoint(300, 100));
+        CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(events.size() == 4 && events[3].action == 1 && events[3].pos == QPoint(300, 100));
+
+        CHECK(mapper.handleKey(true, Qt::Key_Q,
+                               Qt::ControlModifier | Qt::ShiftModifier, frame));
+        CHECK(events.size() == 5 && events[4].action == 0 && events[4].pos == QPoint(200, 50));
+        CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::ControlModifier, frame));
+        CHECK(events.size() == 6 && events[5].action == 1 && events[5].pos == QPoint(200, 50));
+
+        CHECK(mapper.handleKey(true, Qt::Key_Control, Qt::ControlModifier, frame));
+        CHECK(events.size() == 7 && events[6].action == 0 && events[6].pos == QPoint(200, 150));
+        CHECK(mapper.handleKey(false, Qt::Key_Control, Qt::NoModifier, frame));
+        CHECK(events.size() == 8 && events[7].action == 1 && events[7].pos == QPoint(200, 150));
+    }
+
+    // 鼠标左/右/中键、左右侧键与上下滚轮：按键按住/松开、滚轮触发短脉冲。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        const auto addTap = [&profile](const QString& key, double x, double y) {
+            KeymapControl control;
+            control.type = KeymapControl::Type::Tap;
+            control.x = x;
+            control.y = y;
+            control.key = key;
+            profile.controls.append(control);
+        };
+        addTap(QStringLiteral("LButton"), 0.2, 0.5);
+        addTap(QStringLiteral("RButton"), 0.4, 0.5);
+        addTap(QStringLiteral("XButton1"), 0.6, 0.5);
+        addTap(QStringLiteral("XButton2"), 0.8, 0.5);
+        addTap(QStringLiteral("WheelUp"), 0.5, 0.2);
+        addTap(QStringLiteral("WheelDown"), 0.5, 0.8);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        const struct { Qt::MouseButton button; QPoint pos; } buttons[] = {
+            {Qt::LeftButton, QPoint(80, 100)},
+            {Qt::RightButton, QPoint(160, 100)},
+            {Qt::BackButton, QPoint(240, 100)},
+            {Qt::ForwardButton, QPoint(320, 100)},
+        };
+        for (const auto& item : buttons)
+        {
+            const int before = events.size();
+            CHECK(mapper.handleMouseButton(true, item.button, Qt::NoModifier, frame));
+            CHECK(events.size() == before + 1 && events.last().action == 0
+                  && events.last().pos == item.pos);
+            CHECK(mapper.handleMouseButton(false, item.button, Qt::NoModifier, frame));
+            CHECK(events.size() == before + 2 && events.last().action == 1
+                  && events.last().pos == item.pos);
+        }
+        CHECK(mapper.handleMouseWheel(0.0f, 1.0f, Qt::NoModifier, frame));
+        CHECK(events.size() == 9 && events.last().action == 0
+              && events.last().pos == QPoint(200, 40));
+        pump(100);
+        CHECK(events.size() == 10 && events.last().action == 1
+              && events.last().pos == QPoint(200, 40));
+        CHECK(mapper.handleMouseWheel(0.0f, -1.0f, Qt::NoModifier, frame));
+        pump(100);
+        CHECK(events.size() == 12 && events.last().action == 1
+              && events.last().pos == QPoint(200, 160));
+        CHECK(!mapper.handleMouseWheel(1.0f, 0.0f, Qt::NoModifier, frame));
+        CHECK(!mapper.handleMouseButton(true, Qt::MiddleButton, Qt::NoModifier, frame));
+
+        // WSA-Next Mapper::Button：绑定到该鼠标键/按键的控件，其松开仍由映射认领（即使按下状态已因配置重载被清掉）。
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        mapper.setProfile(profile);
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        KeymapProfile withF = profile;
+        KeymapControl fTap;
+        fTap.type = KeymapControl::Type::Tap;
+        fTap.key = QStringLiteral("F");
+        withF.controls.append(fTap);
+        mapper.setProfile(withF);
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        mapper.setProfile(withF);
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+    }
+
+    // 键盘修饰键 + 鼠标按键/滚轮组合：Ctrl+LButton 优先于 LButton，按下记录的组合在修饰键先松开时也能正确抬起。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        const auto addTap = [&profile](const QString& key, double x, double y) {
+            KeymapControl control;
+            control.type = KeymapControl::Type::Tap;
+            control.x = x;
+            control.y = y;
+            control.key = key;
+            profile.controls.append(control);
+        };
+        addTap(QStringLiteral("LButton"), 0.2, 0.5);
+        addTap(QStringLiteral("Ctrl+LButton"), 0.5, 0.5);
+        addTap(QStringLiteral("Ctrl+Shift+LButton"), 0.8, 0.5);
+        addTap(QStringLiteral("WheelUp"), 0.3, 0.2);
+        addTap(QStringLiteral("Ctrl+WheelUp"), 0.7, 0.2);
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events.last().action == 0
+              && events.last().pos == QPoint(80, 100));
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.size() == 2 && events.last().action == 1
+              && events.last().pos == QPoint(80, 100));
+
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::ControlModifier, frame));
+        CHECK(events.size() == 3 && events.last().action == 0
+              && events.last().pos == QPoint(200, 100));
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.size() == 4 && events.last().action == 1
+              && events.last().pos == QPoint(200, 100));
+
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton,
+                                       Qt::ControlModifier | Qt::ShiftModifier, frame));
+        CHECK(events.size() == 5 && events.last().action == 0
+              && events.last().pos == QPoint(320, 100));
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::ControlModifier, frame));
+        CHECK(events.size() == 6 && events.last().action == 1
+              && events.last().pos == QPoint(320, 100));
+
+        CHECK(!mapper.handleMouseButton(true, Qt::RightButton, Qt::ControlModifier, frame));
+        CHECK(!mapper.handleMouseButton(false, Qt::RightButton, Qt::ControlModifier, frame));
+        CHECK(events.size() == 6);
+
+        CHECK(mapper.handleMouseWheel(0.0f, 1.0f, Qt::NoModifier, frame));
+        CHECK(events.size() == 7 && events.last().action == 0
+              && events.last().pos == QPoint(120, 40));
+        pump(100);
+        CHECK(events.size() == 8 && events.last().action == 1
+              && events.last().pos == QPoint(120, 40));
+        CHECK(mapper.handleMouseWheel(0.0f, 1.0f, Qt::ControlModifier, frame));
+        CHECK(events.size() == 9 && events.last().action == 0
+              && events.last().pos == QPoint(280, 40));
+        pump(100);
+        CHECK(events.size() == 10 && events.last().action == 1
+              && events.last().pos == QPoint(280, 40));
+        CHECK(mapper.handleMouseWheel(0.0f, 1.0f, Qt::ShiftModifier, frame));
+        CHECK(events.size() == 11 && events.last().action == 0
+              && events.last().pos == QPoint(120, 40));
+        pump(100);
+        CHECK(events.size() == 12 && events.last().action == 1
+              && events.last().pos == QPoint(120, 40));
+    }
+
+    // 不同控件分配不同指针 ID；编辑器单位元数据不影响运行时归一化坐标。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl first;
+        first.type = KeymapControl::Type::Tap;
+        first.x = 0.5;
+        first.y = 0.5;
+        first.radius = 0.2;
+        first.key = QStringLiteral("F");
+        first.xMetric = {KeymapMetric::Unit::Pixel, 999.0, true};
+        KeymapControl second = first;
+        second.key = QStringLiteral("G");
+        second.x = 0.75;
+        profile.controls = {first, second};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(mapper.handleKey(true, Qt::Key_G, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
+        CHECK(events[0].id != events[1].id);
+        CHECK(events[0].pos == QPoint(200, 100) && events[1].pos == QPoint(300, 100));
+        CHECK(events[0].id != quint64(-1) && events[1].id != quint64(-1));
+        mapper.releaseAll();
+        CHECK(events.size() == 4);
+    }
+
+    return 0;
+}

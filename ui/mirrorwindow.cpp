@@ -9,12 +9,16 @@
 #include "ElaMenu.h"
 #include "ElaToolButton.h"
 #include "mirrorwindow.h"
+#include "keymapeditor.h"
+#include "keymapoverlay.h"
 #include "widgets/toast.h"
 
 #include "scrcpy/scrcpyprotocol.h"
+#include "scrcpy/yuvconvert.h"
 #include "app/appconfig.h"
 #include "app/logbus.h"
 #include <QElapsedTimer>
+#include <QHash>
 #ifdef Q_OS_WIN
 #include <dwmapi.h>
 #include <windows.h>
@@ -197,6 +201,12 @@ public:
         update();
     }
 
+    QImage snapshot() const
+    {
+        QMutexLocker locker(&m_mutex);
+        return m_frame;
+    }
+
     void setFlexDisplay(bool flex)
     {
         m_flexDisplay = flex;
@@ -220,7 +230,7 @@ protected:
     }
 
 private:
-    QMutex m_mutex;
+    mutable QMutex m_mutex;
     QImage m_frame;
     bool m_flexDisplay = false;
 };
@@ -242,6 +252,34 @@ public:
         m_frame = frame;
         m_hasFrame = true;
         update();
+    }
+
+    QImage snapshotRgb(int maxLongSide) const
+    {
+        Scrcpy::VideoFrame frame;
+        {
+            QMutexLocker locker(&m_frameMutex);
+            if (!m_hasFrame || !m_frame.isValid())
+            {
+                return {};
+            }
+            frame = m_frame;
+        }
+        QSize target = frame.size;
+        if (maxLongSide > 0 && qMax(target.width(), target.height()) > maxLongSide)
+        {
+            target = target.scaled(maxLongSide, maxLongSide, Qt::KeepAspectRatio);
+        }
+        if (target.isEmpty())
+        {
+            return {};
+        }
+        QImage image(target, QImage::Format_RGB32);
+        if (!Yuv::nv12ToRgb32(frame, image))
+        {
+            return {};
+        }
+        return image;
     }
 
     void setFlexDisplay(bool flex)
@@ -371,7 +409,7 @@ protected:
     }
 
 private:
-    QMutex m_frameMutex;
+    mutable QMutex m_frameMutex;
     Scrcpy::VideoFrame m_frame;
     bool m_hasFrame = false;
     bool m_flexDisplay = false;
@@ -415,6 +453,111 @@ protected:
         painter.fillRect(rect(), ElaThemeColor(eTheme->getThemeMode(), WindowBase));
     }
 };
+
+#ifdef Q_OS_WIN
+namespace {
+
+QHash<HWND, MirrorWindow*>& windowsKeyHookWindows()
+{
+    static QHash<HWND, MirrorWindow*> windows;
+    return windows;
+}
+
+HHOOK g_windowsKeyHook = nullptr;
+QPointer<MirrorWindow> g_windowsKeyDownWindow;
+
+LRESULT CALLBACK mirrorKeyboardHookProc(int code, WPARAM wParam, LPARAM lParam)
+{
+    if (code == HC_ACTION)
+    {
+        const auto* info = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+        if (info && !(info->flags & LLKHF_INJECTED))
+        {
+            const bool down = wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN;
+            HWND foreground = GetForegroundWindow();
+            MirrorWindow* window = windowsKeyHookWindows().value(foreground, nullptr);
+            const bool active = window && window->windowsKeyPassthroughActive();
+            if (!active)
+            {
+                if (g_windowsKeyDownWindow)
+                {
+                    const QPointer<MirrorWindow> old = g_windowsKeyDownWindow;
+                    g_windowsKeyDownWindow = nullptr;
+                    if (old)
+                    {
+                        old->deliverHookedWindowsKey(false);
+                    }
+                }
+                return CallNextHookEx(g_windowsKeyHook, code, wParam, lParam);
+            }
+            if (g_windowsKeyDownWindow && g_windowsKeyDownWindow != window)
+            {
+                const QPointer<MirrorWindow> old = g_windowsKeyDownWindow;
+                g_windowsKeyDownWindow = nullptr;
+                if (old)
+                {
+                    old->deliverHookedWindowsKey(false);
+                }
+            }
+            if (info->vkCode == VK_LWIN || info->vkCode == VK_RWIN)
+            {
+                if (down)
+                {
+                    if (!g_windowsKeyDownWindow)
+                    {
+                        g_windowsKeyDownWindow = window;
+                        window->deliverHookedWindowsKey(true);
+                    }
+                }
+                else if (g_windowsKeyDownWindow)
+                {
+                    const QPointer<MirrorWindow> old = g_windowsKeyDownWindow;
+                    g_windowsKeyDownWindow = nullptr;
+                    if (old)
+                    {
+                        old->deliverHookedWindowsKey(false);
+                    }
+                }
+                return 1;
+            }
+        }
+    }
+    return CallNextHookEx(g_windowsKeyHook, code, wParam, lParam);
+}
+
+void registerWindowsKeyHook(HWND hwnd, MirrorWindow* window)
+{
+    if (!hwnd || !window)
+    {
+        return;
+    }
+    windowsKeyHookWindows().insert(hwnd, window);
+    if (!g_windowsKeyHook)
+    {
+        g_windowsKeyHook = SetWindowsHookExW(WH_KEYBOARD_LL, mirrorKeyboardHookProc,
+                                              GetModuleHandleW(nullptr), 0);
+    }
+}
+
+void unregisterWindowsKeyHook(HWND hwnd, MirrorWindow* window)
+{
+    if (windowsKeyHookWindows().value(hwnd) == window)
+    {
+        windowsKeyHookWindows().remove(hwnd);
+    }
+    if (g_windowsKeyDownWindow == window)
+    {
+        g_windowsKeyDownWindow = nullptr;
+    }
+    if (windowsKeyHookWindows().isEmpty() && g_windowsKeyHook)
+    {
+        UnhookWindowsHookEx(g_windowsKeyHook);
+        g_windowsKeyHook = nullptr;
+    }
+}
+
+} // namespace
+#endif
 
 MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     : ElaWidget(parent)
@@ -546,6 +689,20 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     m_fullScreenAppBarBackdrop = new WindowBackdrop(this);
     m_fullScreenAppBarBackdrop->setObjectName(QStringLiteral("FullScreenAppBarBackdrop"));
     m_fullScreenAppBarBackdrop->hide();
+
+    m_keymapOverlay = new KeymapOverlay(m_contentHost);
+    m_keymapOverlay->setGeometry(m_contentHost->rect());
+    m_keymapOverlay->show();
+    m_keymapOverlay->raise();
+    if (m_appBar)
+    {
+        m_appBar->raise();
+    }
+    reloadKeymapOverlay();
+#ifdef Q_OS_WIN
+    registerWindowsKeyHook(reinterpret_cast<HWND>(winId()), this);
+    m_windowsKeyHookRegistered = true;
+#endif
 }
 
 namespace {
@@ -603,7 +760,33 @@ bool MirrorWindow::nativeEvent(const QByteArray& eventType, void* message, qintp
 
 MirrorWindow::~MirrorWindow()
 {
+#ifdef Q_OS_WIN
+    if (m_windowsKeyHookRegistered)
+    {
+        unregisterWindowsKeyHook(reinterpret_cast<HWND>(winId()), this);
+        m_windowsKeyHookRegistered = false;
+    }
+#endif
     clearTaskbarAppId();
+}
+
+bool MirrorWindow::windowsKeyPassthroughActive() const
+{
+    switch (AppConfig::windowsKeyPassthrough)
+    {
+    case AppConfig::WindowsKeyPassthrough::Always:
+        return true;
+    case AppConfig::WindowsKeyPassthrough::FullscreenOnly:
+        return m_fullScreenMode || isFullScreen();
+    case AppConfig::WindowsKeyPassthrough::Disabled:
+    default:
+        return false;
+    }
+}
+
+void MirrorWindow::deliverHookedWindowsKey(bool down)
+{
+    emit keyInput(down, Qt::Key_Meta, down ? Qt::MetaModifier : Qt::NoModifier, QString());
 }
 
 QString MirrorWindow::setTaskbarAppPackage(const QString& package)
@@ -643,6 +826,47 @@ QString MirrorWindow::setTaskbarAppPackage(const QString& package)
     Q_UNUSED(package);
 #endif
     return {};
+}
+
+void MirrorWindow::setKeymapProfileKey(const QString& key)
+{
+    m_keymapProfileKey = KeymapProfile::normalizeTarget(key);
+    reloadKeymapOverlay();
+}
+
+void MirrorWindow::reloadKeymapOverlay()
+{
+    if (!m_keymapOverlay)
+    {
+        return;
+    }
+    KeymapProfile profile = KeymapProfile::loadForTarget(m_keymapProfileKey);
+    m_keymapOverlay->setFrameSize(m_frameSize);
+    m_keymapOverlay->setProfile(profile);
+    emit keymapProfileChanged(m_keymapProfileKey);
+}
+
+QImage MirrorWindow::captureSnapshot(int maxLongSide) const
+{
+    QImage image;
+    if (m_gpuView)
+    {
+        image = m_gpuView->snapshotRgb(maxLongSide);
+    }
+    else if (m_cpuView)
+    {
+        image = m_cpuView->snapshot();
+    }
+    else
+    {
+        image = m_image;
+    }
+    if (!image.isNull() && maxLongSide > 0
+        && qMax(image.width(), image.height()) > maxLongSide)
+    {
+        image = image.scaled(maxLongSide, maxLongSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    return image;
 }
 
 void MirrorWindow::clearTaskbarAppId()
@@ -834,6 +1058,10 @@ void MirrorWindow::applyWindowMode()
         {
             m_cpuView->setGeometry(m_contentHost->rect());
         }
+        if (m_keymapOverlay)
+        {
+            m_keymapOverlay->setGeometry(m_contentHost->rect());
+        }
     }
 #ifdef Q_OS_WIN
     if (m_fullScreenMode && isFullScreen())
@@ -948,8 +1176,18 @@ void MirrorWindow::showWindowMenu()
     QAction* keyMapping = menu->addAction(
         icon(0xe765), QCoreApplication::translate("rs4a", "按键映射……"));
     connect(keyMapping, &QAction::triggered, this, [this] {
-        Toast::show(this, Toast::Info, QCoreApplication::translate("rs4a", "按键映射"),
-                    QCoreApplication::translate("rs4a", "功能尚未实现。"));
+        const QImage snapshot = captureSnapshot();
+        KeymapEditorWindow* editor = KeymapEditorWindow::openForProfile(m_keymapProfileKey, snapshot);
+        if (editor)
+        {
+            connect(editor, &KeymapEditorWindow::profileSaved, this,
+                    &MirrorWindow::reloadKeymapOverlay, Qt::UniqueConnection);
+            connect(editor, &KeymapEditorWindow::profileActivated, this,
+                    &MirrorWindow::reloadKeymapOverlay, Qt::UniqueConnection);
+            editor->show();
+            editor->raise();
+            editor->activateWindow();
+        }
     });
 
     QAction* background = menu->addAction(
@@ -1008,6 +1246,10 @@ QPoint MirrorWindow::mapFramePoint(const QPoint& windowPoint, bool allowOutside)
 void MirrorWindow::setLocalImeEnabled(bool enabled)
 {
     setAttribute(Qt::WA_InputMethodEnabled, enabled);
+    if (!enabled)
+    {
+        setImeComposing(false);
+    }
     if (QApplication::focusWidget() == this)
     {
         if (!enabled)
@@ -1016,6 +1258,16 @@ void MirrorWindow::setLocalImeEnabled(bool enabled)
         }
         QGuiApplication::inputMethod()->update(Qt::ImEnabled);
     }
+}
+
+void MirrorWindow::setImeComposing(bool composing)
+{
+    if (m_imeComposing == composing)
+    {
+        return;
+    }
+    m_imeComposing = composing;
+    emit localImeComposingChanged(composing);
 }
 
 void MirrorWindow::setImeFocusRect(const QRect& deviceRect)
@@ -1061,8 +1313,10 @@ void MirrorWindow::inputMethodEvent(QInputMethodEvent* event)
     {
         return;
     }
-    // 组字过程（preedit）不画：候选窗由 Windows 输入法自己绘制。这里只取提交结果。
-    if (testAttribute(Qt::WA_InputMethodEnabled) && !event->commitString().isEmpty())
+    // 组字过程（preedit）不画：候选窗由 Windows 输入法自己绘制；只追踪组字状态并在提交时转发结果。
+    const bool enabled = testAttribute(Qt::WA_InputMethodEnabled);
+    setImeComposing(enabled && !event->preeditString().isEmpty());
+    if (enabled && !event->commitString().isEmpty())
     {
         emit imeCommit(event->commitString());
     }
@@ -1136,6 +1390,10 @@ void MirrorWindow::presentFrameYuv(const Scrcpy::VideoFrame& frame)
             m_frameSize = frame.size;
             m_status.clear();
         }
+        if (m_keymapOverlay)
+        {
+            m_keymapOverlay->setFrameSize(m_frameSize);
+        }
     }
 }
 
@@ -1157,6 +1415,10 @@ void MirrorWindow::presentFrame(const QImage& frame)
     m_image = frame;
     m_frameSize = frame.size();
     ++m_frames;
+    if (m_keymapOverlay)
+    {
+        m_keymapOverlay->setFrameSize(m_frameSize);
+    }
     if (m_cpuView)
     {
         m_cpuView->presentFrame(frame);
@@ -1220,6 +1482,10 @@ void MirrorWindow::resizeEvent(QResizeEvent* event)
         {
             m_cpuView->setGeometry(m_contentHost->rect());
         }
+        if (m_keymapOverlay)
+        {
+            m_keymapOverlay->setGeometry(m_contentHost->rect());
+        }
     }
     if (m_appBar)
     {
@@ -1254,6 +1520,9 @@ void MirrorWindow::releaseTouches()
 {
     m_pressedMouseButtons = Qt::NoButton;
     m_suppressedMouseButtons = Qt::NoButton;
+    m_wheelRestX = 0;
+    m_wheelRestY = 0;
+    setImeComposing(false);
     releasePen();
     releaseTouchContacts();
     emit inputsReleased();
@@ -1462,10 +1731,20 @@ void MirrorWindow::mousePressEvent(QMouseEvent* event)
         actionButton = ScrcpyProtocol::kMotionButtonTertiary;
         buttons |= ScrcpyProtocol::kMotionButtonTertiary;
     }
+    if (event->button() & Qt::BackButton)
+    {
+        actionButton = ScrcpyProtocol::kMotionButtonBack;
+        buttons |= ScrcpyProtocol::kMotionButtonBack;
+    }
+    if (event->button() & Qt::ForwardButton)
+    {
+        actionButton = ScrcpyProtocol::kMotionButtonForward;
+        buttons |= ScrcpyProtocol::kMotionButtonForward;
+    }
     const QSize frameSize = frameSizeForInput();
     m_pressedMouseButtons |= event->button();
     emit mouseInput(ScrcpyProtocol::kMotionActionDown, actionButton, buttons,
-                    framePoint, frameSize);
+                    framePoint, frameSize, event->button(), event->modifiers());
 }
 
 void MirrorWindow::mouseMoveEvent(QMouseEvent* event)
@@ -1481,10 +1760,12 @@ void MirrorWindow::mouseMoveEvent(QMouseEvent* event)
     if (event->buttons() & Qt::LeftButton) buttons |= ScrcpyProtocol::kMotionButtonPrimary;
     if (event->buttons() & Qt::RightButton) buttons |= ScrcpyProtocol::kMotionButtonSecondary;
     if (event->buttons() & Qt::MiddleButton) buttons |= ScrcpyProtocol::kMotionButtonTertiary;
+    if (event->buttons() & Qt::BackButton) buttons |= ScrcpyProtocol::kMotionButtonBack;
+    if (event->buttons() & Qt::ForwardButton) buttons |= ScrcpyProtocol::kMotionButtonForward;
     const QSize frameSize = frameSizeForInput();
     emit mouseInput(buttons ? ScrcpyProtocol::kMotionActionMove
                             : ScrcpyProtocol::kMotionActionHoverMove,
-                    0, buttons, framePoint, frameSize);
+                    0, buttons, framePoint, frameSize, Qt::NoButton, event->modifiers());
 }
 
 void MirrorWindow::mouseReleaseEvent(QMouseEvent* event)
@@ -1507,12 +1788,22 @@ void MirrorWindow::mouseReleaseEvent(QMouseEvent* event)
     {
         actionButton = ScrcpyProtocol::kMotionButtonTertiary;
     }
+    if (event->button() & Qt::BackButton)
+    {
+        actionButton = ScrcpyProtocol::kMotionButtonBack;
+    }
+    if (event->button() & Qt::ForwardButton)
+    {
+        actionButton = ScrcpyProtocol::kMotionButtonForward;
+    }
     if (event->buttons() & Qt::LeftButton) buttons |= ScrcpyProtocol::kMotionButtonPrimary;
     if (event->buttons() & Qt::RightButton) buttons |= ScrcpyProtocol::kMotionButtonSecondary;
     if (event->buttons() & Qt::MiddleButton) buttons |= ScrcpyProtocol::kMotionButtonTertiary;
+    if (event->buttons() & Qt::BackButton) buttons |= ScrcpyProtocol::kMotionButtonBack;
+    if (event->buttons() & Qt::ForwardButton) buttons |= ScrcpyProtocol::kMotionButtonForward;
     const QSize frameSize = frameSizeForInput();
     emit mouseInput(ScrcpyProtocol::kMotionActionUp, actionButton, buttons,
-                    framePoint, frameSize);
+                    framePoint, frameSize, event->button(), event->modifiers());
 }
 
 void MirrorWindow::wheelEvent(QWheelEvent* event)
@@ -1522,13 +1813,29 @@ void MirrorWindow::wheelEvent(QWheelEvent* event)
     {
         return;
     }
+    // 与 WSA-Next 的 wheelRest/hwheelRest 一致：高分辨率滚轮先累计，满一格（120）才转发。
+    const QPoint delta = event->angleDelta();
+    m_wheelRestX += delta.x();
+    m_wheelRestY += delta.y();
+    const int notchesX = m_wheelRestX / 120;
+    const int notchesY = m_wheelRestY / 120;
+    if (notchesX == 0 && notchesY == 0)
+    {
+        event->accept();
+        return;
+    }
+    m_wheelRestX -= notchesX * 120;
+    m_wheelRestY -= notchesY * 120;
+    const int clampedX = qBound(-127, notchesX, 127);
+    const int clampedY = qBound(-127, notchesY, 127);
     int buttons = 0;
     if (event->buttons() & Qt::LeftButton) buttons |= ScrcpyProtocol::kMotionButtonPrimary;
     if (event->buttons() & Qt::RightButton) buttons |= ScrcpyProtocol::kMotionButtonSecondary;
     if (event->buttons() & Qt::MiddleButton) buttons |= ScrcpyProtocol::kMotionButtonTertiary;
-    const float h = event->angleDelta().x() / 120.f;
-    const float v = event->angleDelta().y() / 120.f;
-    emit scrollInput(framePoint, frameSizeForInput(), h, v, buttons);
+    if (event->buttons() & Qt::BackButton) buttons |= ScrcpyProtocol::kMotionButtonBack;
+    if (event->buttons() & Qt::ForwardButton) buttons |= ScrcpyProtocol::kMotionButtonForward;
+    emit scrollInput(framePoint, frameSizeForInput(), float(clampedX), float(clampedY), buttons,
+                     event->modifiers());
 }
 
 void MirrorWindow::keyPressEvent(QKeyEvent* event)
@@ -1556,7 +1863,14 @@ void MirrorWindow::keyPressEvent(QKeyEvent* event)
                         : QCoreApplication::translate("rs4a", "再次按下 F11 将进入全屏"));
         return;
     }
-    emit keyInput(true, event->key(), event->modifiers(), event->text());
+    Qt::KeyboardModifiers modifiers = event->modifiers();
+#ifdef Q_OS_WIN
+    if (g_windowsKeyDownWindow == this)
+    {
+        modifiers |= Qt::MetaModifier;
+    }
+#endif
+    emit keyInput(true, event->key(), modifiers, event->text());
 }
 
 void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
@@ -1567,7 +1881,14 @@ void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
         event->accept();
         return;
     }
-    emit keyInput(false, event->key(), event->modifiers(), QString());
+    Qt::KeyboardModifiers modifiers = event->modifiers();
+#ifdef Q_OS_WIN
+    if (g_windowsKeyDownWindow == this)
+    {
+        modifiers |= Qt::MetaModifier;
+    }
+#endif
+    emit keyInput(false, event->key(), modifiers, QString());
 }
 
 void MirrorWindow::closeEvent(QCloseEvent* event)

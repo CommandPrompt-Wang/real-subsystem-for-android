@@ -16,6 +16,7 @@ struct Request {
     QString adb, serial, package, shortcutId;
     int user = -1, display = -1;
     QStringList intent; // Raw arguments; shell escaping belongs to this module.
+    int windowingMode = 0; // 0 = platform default; 5 = WINDOWING_MODE_FREEFORM.
     bool allowRoot = false;
 };
 struct Result { Backend backend; Outcome outcome; QString detail; };
@@ -23,6 +24,9 @@ inline QString quote(QString value) { return "'" + value.replace("'", "'\\''") +
 inline QString command(const Request& request) {
     QStringList args{"app_process", "/", "com.genymobile.scrcpy.LaunchIntent",
         QString::number(request.display), QString::number(request.user)};
+    if (request.windowingMode > 0) {
+        args << QStringLiteral("--windowingMode") << QString::number(request.windowingMode);
+    }
     args += request.intent;
     for (auto& arg : args) arg = quote(arg);
     return "CLASSPATH=/data/local/tmp/rs4a-launch.jar " + args.join(' ');

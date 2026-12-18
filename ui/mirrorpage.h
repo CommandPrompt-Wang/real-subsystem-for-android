@@ -17,6 +17,7 @@
 #include <QStringList>
 
 #include "ElaScrollPage.h"
+#include "smallwindowcompat.h"
 #include "utils.h" // DeviceApp
 
 class QImage;
@@ -547,6 +548,10 @@ private:
         QJsonArray restoreCandidates;
         bool backgrounding{false};
         bool restoring{false};
+        /// 当前设备命中“小窗适配模式”目标时，把该虚拟屏上的任务铺满显示区域。
+        bool smallWindowCompat{false};
+        /// 本窗口创建时确定的新任务启动模式（5 = 小窗 / freeform）。
+        int launchWindowingMode{0};
     };
     QList<AppDisplay> m_appDisplays;
     QHash<QString, QJsonArray> m_backgroundTasks;
@@ -560,6 +565,51 @@ private:
     quint64 m_taskWatchPollGeneration{0};
 
     QHash<int, DisplayTaskSnapshot> m_taskWatch;
+
+    /// 小窗适配：按当前设备身份匹配 SQLite 中的设备 ID / 型号条目。
+    AdbCommand* m_smallWindowIdentityProbe{nullptr};
+    QString m_smallWindowIdentitySerial;
+    SmallWindowCompat::DeviceInfo m_smallWindowDeviceInfo;
+    bool m_smallWindowIdentityPending{false};
+    bool m_smallWindowIdentityLoaded{false};
+    bool m_smallWindowIdentityMatched{false};
+    void ensureSmallWindowIdentity(const QString& serial);
+    void onSmallWindowIdentityProbeFinished(bool ok, const QString& output,
+                                            const QString& errorMessage);
+    void refreshSmallWindowCompatDisplays();
+    bool smallWindowMatchesForSerial(const QString& serial) const;
+    void activateSmallWindowWatch();
+
+    /// 身份探针未返回时暂存的启动请求：等确认是否命中规则后，再决定虚拟屏
+    /// server 的启动窗口模式，保证第一次启动就是正确模式。
+    struct PendingDisplayLaunch
+    {
+        QString package;
+        QStringList intentArgs;
+        QString label;
+        QString title;
+        int moveRootTaskId{0};
+        bool forked{false};
+        int sourceDisplayId{0};
+        QString shortcutId;
+    };
+    QList<PendingDisplayLaunch> m_pendingDisplayLaunches;
+    void flushPendingDisplayLaunches();
+    QSet<int> m_smallWindowInitialResizeSent;
+
+    struct SmallWindowResizeRequest
+    {
+        QString serial;
+        int taskId{0};
+        QSize size;
+    };
+    AdbCommand* m_smallWindowResizeCommand{nullptr};
+    QList<SmallWindowResizeRequest> m_smallWindowResizeQueue;
+    QString m_smallWindowResizeActiveSerial;
+    int m_smallWindowResizeActiveTask{0};
+    QSize m_smallWindowResizeActiveSize;
+    void scheduleSmallWindowResize(const QString& serial, int taskId, const QSize& size);
+    void startNextSmallWindowResize();
 
     /// 正在为它开新窗口的根任务：搬移没结束之前不许再开第二个。
     QSet<int> m_forkingTasks;

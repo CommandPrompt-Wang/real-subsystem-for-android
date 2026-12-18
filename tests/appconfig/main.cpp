@@ -24,6 +24,7 @@
 #include <QTextStream>
 
 #include <cstdio>
+#include <utility>
 
 #include "appconfig.h"
 
@@ -67,6 +68,7 @@ void resetGlobals()
     AppConfig::forwardLocalIme = false;
     AppConfig::framePerformanceLog = true;
     AppConfig::activityEventLog = true;
+    AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::FullscreenOnly;
     AppConfig::syncWindowCreation = true;
     AppConfig::clipboardSync = false;
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::Light;
@@ -138,6 +140,7 @@ void testDefaults()
     CHECK(AppConfig::language == AppConfig::Language::System);
     // 声音没有总开关；链路选择默认 auto（按设备 Android 版本决定）。
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Auto);
+    CHECK(AppConfig::windowsKeyPassthrough == AppConfig::WindowsKeyPassthrough::Disabled);
     // 首次运行就要落盘：文件是配置项的唯一说明，用户得能看到能改。
     CHECK(QFile::exists(AppConfig::settingsFilePath()));
 
@@ -152,6 +155,7 @@ void testDefaults()
     CHECK(text.contains(QStringLiteral("language: system")));
     CHECK(text.contains(QStringLiteral("audio:")));
     CHECK(text.contains(QStringLiteral("backend: auto")));
+    CHECK(text.contains(QStringLiteral("windowsKeyPassthrough: disabled")));
 }
 
 // -----------------------------------------------------------------------------
@@ -195,6 +199,7 @@ void testRoundTrip()
     AppConfig::audioRoutes = {3, 0, 2};
     AppConfig::syncSystemVolume = false;
     AppConfig::rootShortcutLaunch = true;
+    AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::Always;
     AppConfig::adbPath = QStringLiteral("D:/tools/platform-tools/adb.exe");
     AppConfig::save();
 
@@ -246,6 +251,7 @@ void testRoundTrip()
     CHECK(AppConfig::audioBackend == AppConfig::AudioBackend::Sndcpy);
     CHECK(!AppConfig::syncSystemVolume);
     CHECK(AppConfig::rootShortcutLaunch);
+    CHECK(AppConfig::windowsKeyPassthrough == AppConfig::WindowsKeyPassthrough::Always);
     CHECK(AppConfig::audioRoutes[0] == 3);
     CHECK(AppConfig::audioRoutes[1] == 0);
     CHECK(AppConfig::audioRoutes[2] == 2);
@@ -262,6 +268,18 @@ void testRoundTrip()
     AppConfig::pcDiskCleanup = AppConfig::PcDiskCleanup::All;
     AppConfig::load();
     CHECK(AppConfig::pcDiskCleanup == AppConfig::PcDiskCleanup::Off);
+
+    for (const auto [text, mode] : {
+             std::pair{"disabled", AppConfig::WindowsKeyPassthrough::Disabled},
+             std::pair{"fullscreen", AppConfig::WindowsKeyPassthrough::FullscreenOnly},
+             std::pair{"always", AppConfig::WindowsKeyPassthrough::Always}}) {
+        writeSettingsFile(QByteArray("keyboard:\n  windowsKeyPassthrough: ") + text + "\n");
+        AppConfig::load();
+        CHECK(AppConfig::windowsKeyPassthrough == mode);
+    }
+    writeSettingsFile("keyboard:\n  windowsKeyPassthrough: typo\n");
+    AppConfig::load();
+    CHECK(AppConfig::windowsKeyPassthrough == AppConfig::WindowsKeyPassthrough::Disabled);
 }
 
 // -----------------------------------------------------------------------------

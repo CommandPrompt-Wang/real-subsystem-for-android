@@ -138,7 +138,7 @@ index d1a73db..fc3805d 100644
              }
              else if (bopt->state.testFlag(QStyle::State_NoChange))
 diff --git a/ElaWidgetTools/Development/ElaComboBoxStyle.cpp b/ElaWidgetTools/Development/ElaComboBoxStyle.cpp
-index c01848c..6a41f8b 100644
+index 365e2fa..c55735b 100644
 --- a/ElaWidgetTools/Development/ElaComboBoxStyle.cpp
 +++ b/ElaWidgetTools/Development/ElaComboBoxStyle.cpp
 @@ -181,7 +181,7 @@ void ElaComboBoxStyle::drawComplexControl(ComplexControl control, const QStyleOp
@@ -150,6 +150,17 @@ index c01848c..6a41f8b 100644
                  painter->restore();
              }
          }
+@@ -246,7 +246,9 @@ QSize ElaComboBoxStyle::sizeFromContents(ContentsType type, const QStyleOption*
+     }
+     case QStyle::CT_ComboBox:
+     {
+-        QSize comboBoxSize = QProxyStyle::sizeFromContents(type, option, size, widget);
++        // Windows 11 原生样式在 PM_MenuButtonIndicator 里用像素字号算 pointSize()，
++        // 会得到 -1 并触发 QFont::setPointSize 警告；不传 widget 让它走默认箭头宽度。
++        QSize comboBoxSize = QProxyStyle::sizeFromContents(type, option, size, nullptr);
+         comboBoxSize.setWidth(comboBoxSize.width() + 26);
+         return comboBoxSize;
+     }
 diff --git a/ElaWidgetTools/Development/ElaDrawerHeader.cpp b/ElaWidgetTools/Development/ElaDrawerHeader.cpp
 index e648934..5bbac3d 100644
 --- a/ElaWidgetTools/Development/ElaDrawerHeader.cpp

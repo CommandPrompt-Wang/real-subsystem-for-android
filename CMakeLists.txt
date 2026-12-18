@@ -47,8 +47,13 @@ qt_add_executable(rs4a
     ui/widgets/pairingdialog.h ui/widgets/pairingdialog.cpp
     ui/mirrorpage.h ui/mirrorpage.cpp ui/mirrorpage.ui
     ui/mirrorwindow.h ui/mirrorwindow.cpp
+    ui/keymapprofile.h ui/keymapprofile.cpp
+    ui/keymapeditor.h ui/keymapeditor.cpp
+    ui/keymapoverlay.h ui/keymapoverlay.cpp
     ui/settingspage.h ui/settingspage.cpp
     mirror/mirrorsession.h mirror/mirrorsession.cpp
+    mirror/keymapmapper.h mirror/keymapmapper.cpp
+    mirror/uhidtouchscreen.h mirror/uhidtouchscreen.cpp
     mirror/virtualdisplaycleanup.h
     scrcpy/videodecodeworker.h scrcpy/videodecodeworker.cpp
     scrcpy/yuvconvert.h scrcpy/yuvconvert.cpp
@@ -88,6 +93,7 @@ qt_add_executable(rs4a
     ui/uistyle.h
     audio/sndcpysession.h audio/sndcpysession.cpp
     app/appwindowmemory.h app/appwindowmemory.cpp
+    app/smallwindowcompat.h app/smallwindowcompat.cpp
     scrcpy/scrcpyprotocol.h
     scrcpy/sessioninfo.h
     scrcpy/scrcpystreamparser.h scrcpy/scrcpystreamparser.cpp
@@ -382,6 +388,8 @@ ela_widget_tools_link(rs4a)
 
 add_subdirectory(tests/app_launcher)
 add_subdirectory(tests/input_router)
+add_subdirectory(tests/keymap_mapper)
+add_subdirectory(tests/uhid_touchscreen)
 add_subdirectory(tests/audio_mixer)
 add_subdirectory(tests/async_cleanup)
 add_subdirectory(tests/mirror_touch)
@@ -513,6 +521,15 @@ endif()
 option(DEVICECAPS_BUILD_TEST "构建设备能力判定测试" ON)
 if(DEVICECAPS_BUILD_TEST)
     add_subdirectory(tests/devicecaps)
+endif()
+
+# =============================================================================
+#  小窗适配目标列表测试（可选，默认开）
+#    纯 Qt Core + Sql，不需要真机：预设型号、通配符/校验、设备 ID、删空不重建预设。
+# =============================================================================
+option(SMALLWINDOWCOMPAT_BUILD_TEST "构建小窗适配目标列表测试" ON)
+if(SMALLWINDOWCOMPAT_BUILD_TEST)
+    add_subdirectory(tests/smallwindowcompat)
 endif()
 
 # =============================================================================

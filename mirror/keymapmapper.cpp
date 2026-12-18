@@ -1,0 +1,887 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CommandPrompt-Wang
+
+#include "keymapmapper.h"
+
+#include <QLineF>
+#include <QtMath>
+
+#include <cmath>
+
+namespace {
+
+constexpr quint64 kMappedPointerBase = 0x52534B4D00000000ULL;
+
+struct ParsedChord
+{
+    QString key;
+    unsigned mods = 0;
+};
+
+ParsedChord parseChord(const QString& text)
+{
+    ParsedChord result;
+    const QString canonical = KeymapKeys::canonical(text);
+    if (canonical.isEmpty())
+    {
+        return result;
+    }
+    const QStringList parts = canonical.split(QLatin1Char('+'), Qt::KeepEmptyParts);
+    for (int i = 0; i + 1 < parts.size(); ++i)
+    {
+        const QString& part = parts.at(i);
+        if (part == QLatin1String("Ctrl"))
+        {
+            result.mods |= KeymapKeys::ModCtrl;
+        }
+        else if (part == QLatin1String("Alt"))
+        {
+            result.mods |= KeymapKeys::ModAlt;
+        }
+        else if (part == QLatin1String("Shift"))
+        {
+            result.mods |= KeymapKeys::ModShift;
+        }
+        else if (part == QLatin1String("Win"))
+        {
+            result.mods |= KeymapKeys::ModWin;
+        }
+    }
+    result.key = parts.last();
+    return result;
+}
+
+int bitCount(unsigned value)
+{
+    int count = 0;
+    while (value)
+    {
+        value &= value - 1;
+        ++count;
+    }
+    return count;
+}
+
+bool isMappedKey(const KeymapControl& control, const QString& keyName)
+{
+    if (control.type == KeymapControl::Type::Joystick)
+    {
+        for (const QString& key : control.keys)
+        {
+            if (parseChord(key).key.compare(parseChord(keyName).key, Qt::CaseInsensitive) == 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (control.type == KeymapControl::Type::Look && control.key.isEmpty())
+    {
+        return false;
+    }
+    return parseChord(control.key).key.compare(parseChord(keyName).key, Qt::CaseInsensitive) == 0;
+}
+
+} // namespace
+
+KeymapMapper::KeymapMapper(QObject* parent)
+    : QObject(parent)
+{
+    m_clock.start();
+    m_timer = new QTimer(this);
+    m_timer->setInterval(16);
+    m_timer->setTimerType(Qt::PreciseTimer);
+    connect(m_timer, &QTimer::timeout, this, &KeymapMapper::tick);
+}
+
+quint64 KeymapMapper::pointerIdForControl(int index)
+{
+    return kMappedPointerBase | quint64(quint32(index));
+}
+
+void KeymapMapper::setProfile(const KeymapProfile& profile)
+{
+    releaseAllTouches(true);
+    m_profile = profile;
+}
+
+void KeymapMapper::setPaused(bool paused)
+{
+    if (m_paused == paused)
+    {
+        return;
+    }
+    m_paused = paused;
+    if (paused)
+    {
+        releaseAllTouches(false);
+        m_consumedKeys.clear();
+        m_waitReleaseKeys.clear();
+        return;
+    }
+    m_consumedKeys.clear();
+    m_waitReleaseKeys.clear();
+    if (!m_profile.enabled)
+    {
+        return;
+    }
+    for (const QString& pressed : m_pressedKeys)
+    {
+        for (const KeymapControl& control : m_profile.controls)
+        {
+            if (isMappedKey(control, pressed))
+            {
+                m_waitReleaseKeys.insert(pressed);
+                break;
+            }
+        }
+    }
+}
+
+QPointF KeymapMapper::normalizedToPixel(double nx, double ny, const QSize& frameSize) const
+{
+    const double width = qMax(1, frameSize.width());
+    const double height = qMax(1, frameSize.height());
+    return QPointF(qBound(0.0, nx * width, width - 1.0),
+                   qBound(0.0, ny * height, height - 1.0));
+}
+
+void KeymapMapper::sendTouch(int controlIndex, quint8 action, const QPointF& pixelPosition,
+                             const QSize& frameSize)
+{
+    if (frameSize.isEmpty() || controlIndex < 0
+        || controlIndex >= m_profile.controls.size())
+    {
+        return;
+    }
+    const QPoint clamped(qBound(0, qRound(pixelPosition.x()), qMax(0, frameSize.width() - 1)),
+                         qBound(0, qRound(pixelPosition.y()), qMax(0, frameSize.height() - 1)));
+    const quint16 pressure = action == 1 ? 0 : 0xffff;
+    if (action == 0 || m_touches.contains(controlIndex))
+    {
+        m_touches[controlIndex] = {action != 1, QPointF(clamped), frameSize};
+    }
+    if (action == 1)
+    {
+        m_touches.remove(controlIndex);
+    }
+    emit touch(action, pointerIdForControl(controlIndex), clamped, frameSize, pressure);
+}
+
+void KeymapMapper::releaseTouch(int controlIndex, const QPointF& fallbackPosition,
+                                const QSize& fallbackFrame)
+{
+    const auto it = m_touches.constFind(controlIndex);
+    if (it != m_touches.constEnd())
+    {
+        const TouchRecord record = it.value();
+        m_touches.erase(it);
+        if (record.active && !record.frameSize.isEmpty())
+        {
+            emit touch(1, pointerIdForControl(controlIndex), record.position.toPoint(),
+                       record.frameSize, 0);
+        }
+        return;
+    }
+    if (!fallbackFrame.isEmpty())
+    {
+        emit touch(1, pointerIdForControl(controlIndex), fallbackPosition.toPoint(),
+                   fallbackFrame, 0);
+    }
+}
+
+void KeymapMapper::startTap(int controlIndex, const QSize& frameSize)
+{
+    if (controlIndex < 0 || controlIndex >= m_profile.controls.size())
+    {
+        return;
+    }
+    if (m_touches.contains(controlIndex) || m_timedTaps.contains(controlIndex))
+    {
+        return;
+    }
+    const KeymapControl& control = m_profile.controls.at(controlIndex);
+    sendTouch(controlIndex, 0, normalizedToPixel(control.x, control.y, frameSize), frameSize);
+    if (control.duration > 0)
+    {
+        m_timedTaps.insert(controlIndex, m_clock.elapsed() + control.duration);
+        ensureTimer();
+    }
+}
+
+void KeymapMapper::startSwipe(int controlIndex, const QSize& frameSize)
+{
+    if (controlIndex < 0 || controlIndex >= m_profile.controls.size())
+    {
+        return;
+    }
+    if (m_touches.contains(controlIndex) || m_swipes.contains(controlIndex))
+    {
+        return;
+    }
+    const KeymapControl& control = m_profile.controls.at(controlIndex);
+    SwipeState state;
+    state.start = normalizedToPixel(control.x, control.y, frameSize);
+    state.end = normalizedToPixel(control.toX, control.toY, frameSize);
+    state.frameSize = frameSize;
+    state.startMs = m_clock.elapsed();
+    state.durationMs = qMax(1, control.duration);
+    m_swipes.insert(controlIndex, state);
+    sendTouch(controlIndex, 0, state.start, frameSize);
+    ensureTimer();
+    if (state.durationMs <= 1)
+    {
+        sendTouch(controlIndex, 2, state.end, frameSize);
+        releaseTouch(controlIndex);
+        m_swipes.remove(controlIndex);
+    }
+}
+
+bool KeymapMapper::joystickKeyHeld(const KeymapControl& control, int direction) const
+{
+    if (direction < 0 || direction >= control.keys.size())
+    {
+        return false;
+    }
+    const QString& bound = control.keys.at(direction);
+    for (const QString& pressed : m_pressedKeys)
+    {
+        if (KeymapKeys::matches(bound, pressed))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void KeymapMapper::updateJoystick(int controlIndex, const QSize& frameSize)
+{
+    if (controlIndex < 0 || controlIndex >= m_profile.controls.size())
+    {
+        return;
+    }
+    const KeymapControl& control = m_profile.controls.at(controlIndex);
+    const bool up = joystickKeyHeld(control, 0);
+    const bool left = joystickKeyHeld(control, 1);
+    const bool down = joystickKeyHeld(control, 2);
+    const bool right = joystickKeyHeld(control, 3);
+    double dx = (right ? 1.0 : 0.0) - (left ? 1.0 : 0.0);
+    double dy = (down ? 1.0 : 0.0) - (up ? 1.0 : 0.0);
+    if (dx == 0.0 && dy == 0.0)
+    {
+        if (m_touches.contains(controlIndex))
+        {
+            releaseTouch(controlIndex);
+        }
+        return;
+    }
+    const double length = std::sqrt(dx * dx + dy * dy);
+    dx /= length;
+    dy /= length;
+    const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
+    const double radiusPixels = qMax(1.0, control.radius * qMax(1, frameSize.height()));
+    const QPointF target(center.x() + dx * radiusPixels, center.y() + dy * radiusPixels);
+    if (!m_touches.contains(controlIndex))
+    {
+        sendTouch(controlIndex, 0, center, frameSize);
+    }
+    sendTouch(controlIndex, 2, target, frameSize);
+}
+
+bool KeymapMapper::isLookActive(int controlIndex, const QPointF& framePosition,
+                                const QSize& frameSize) const
+{
+    if (controlIndex < 0 || controlIndex >= m_profile.controls.size())
+    {
+        return false;
+    }
+    const KeymapControl& control = m_profile.controls.at(controlIndex);
+    if (control.type != KeymapControl::Type::Look)
+    {
+        return false;
+    }
+    if (!control.key.isEmpty())
+    {
+        return isControlTriggered(controlIndex);
+    }
+    if (frameSize.isEmpty())
+    {
+        return false;
+    }
+    const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
+    const double radiusPixels = qMax(8.0, control.radius * qMax(1, frameSize.height()));
+    return QLineF(framePosition, center).length() <= radiusPixels;
+}
+
+void KeymapMapper::startLook(int controlIndex, const QSize& frameSize)
+{
+    if (controlIndex < 0 || controlIndex >= m_profile.controls.size())
+    {
+        return;
+    }
+    stopLook();
+    m_lookControl = controlIndex;
+    m_lookOffset = QPointF(0.0, 0.0);
+    m_lookFrameSize = frameSize;
+    const KeymapControl& control = m_profile.controls.at(controlIndex);
+    sendTouch(controlIndex, 0, normalizedToPixel(control.x, control.y, frameSize), frameSize);
+}
+
+void KeymapMapper::stopLook()
+{
+    if (m_lookControl >= 0)
+    {
+        if (m_touches.contains(m_lookControl))
+        {
+            releaseTouch(m_lookControl);
+        }
+        m_lookControl = -1;
+        m_lookOffset = QPointF(0.0, 0.0);
+        m_lookFrameSize = QSize();
+    }
+}
+
+bool KeymapMapper::hasBoundKey(const QString& pressed) const
+{
+    const ParsedChord eventChord = parseChord(pressed);
+    if (eventChord.key.isEmpty())
+    {
+        return false;
+    }
+    for (const KeymapControl& control : m_profile.controls)
+    {
+        if (control.type == KeymapControl::Type::Joystick)
+        {
+            for (const QString& key : control.keys)
+            {
+                if (parseChord(key).key.compare(eventChord.key, Qt::CaseInsensitive) == 0)
+                {
+                    return true;
+                }
+            }
+            continue;
+        }
+        if (control.key.isEmpty())
+        {
+            continue;
+        }
+        if (parseChord(control.key).key.compare(eventChord.key, Qt::CaseInsensitive) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned heldModifiers,
+                                    const QSize& frameSize, bool chorded)
+{
+    if (m_paused)
+    {
+        if (down)
+        {
+            m_pressedKeys.insert(pressed);
+        }
+        else
+        {
+            m_pressedKeys.remove(pressed);
+        }
+        return false;
+    }
+    if (!down && m_waitReleaseKeys.remove(pressed))
+    {
+        // 松开事件要透传给 Android，抵消暂停期间已经透传下去的按下。
+        m_pressedKeys.remove(pressed);
+        m_consumedKeys.remove(pressed);
+        m_triggered.remove(pressed);
+        return false;
+    }
+    if (!m_profile.enabled || frameSize.isEmpty())
+    {
+        if (down)
+        {
+            m_pressedKeys.insert(pressed);
+        }
+        else
+        {
+            m_pressedKeys.remove(pressed);
+        }
+        return false;
+    }
+    if (down && m_waitReleaseKeys.contains(pressed))
+    {
+        m_pressedKeys.insert(pressed);
+        return true;
+    }
+
+    if (down)
+    {
+        if (m_pressedKeys.contains(pressed))
+        {
+            return m_consumedKeys.contains(pressed);
+        }
+        m_pressedKeys.insert(pressed);
+
+        const ParsedChord eventChord = parseChord(pressed);
+        const unsigned availableModifiers = chorded ? heldModifiers : 0;
+        int bestSpecificity = -1;
+        if (chorded)
+        {
+            for (const KeymapControl& control : m_profile.controls)
+            {
+                if (control.type == KeymapControl::Type::Joystick
+                    || (control.type == KeymapControl::Type::Look && control.key.isEmpty())
+                    || control.key.isEmpty())
+                {
+                    continue;
+                }
+                const ParsedChord bound = parseChord(control.key);
+                if (bound.key.compare(eventChord.key, Qt::CaseInsensitive) != 0
+                    || (bound.mods & ~availableModifiers) != 0)
+                {
+                    continue;
+                }
+                bestSpecificity = qMax(bestSpecificity, bitCount(bound.mods));
+            }
+        }
+
+        QList<int> matched;
+        for (int i = 0; i < m_profile.controls.size(); ++i)
+        {
+            const KeymapControl& control = m_profile.controls.at(i);
+            if (control.type == KeymapControl::Type::Joystick)
+            {
+                if (chorded && bestSpecificity > 0)
+                {
+                    continue;
+                }
+                bool keyMatches = false;
+                for (const QString& key : control.keys)
+                {
+                    if (parseChord(key).key.compare(eventChord.key, Qt::CaseInsensitive) == 0)
+                    {
+                        keyMatches = true;
+                        break;
+                    }
+                }
+                if (keyMatches)
+                {
+                    matched.append(i);
+                }
+                continue;
+            }
+            if (control.type == KeymapControl::Type::Look && control.key.isEmpty())
+            {
+                continue;
+            }
+            if (control.key.isEmpty())
+            {
+                continue;
+            }
+            const ParsedChord bound = parseChord(control.key);
+            if (bound.key.compare(eventChord.key, Qt::CaseInsensitive) != 0
+                || (bound.mods & ~availableModifiers) != 0)
+            {
+                continue;
+            }
+            if (!chorded || bitCount(bound.mods) == bestSpecificity)
+            {
+                matched.append(i);
+            }
+        }
+        if (matched.isEmpty())
+        {
+            return false;
+        }
+        m_consumedKeys.insert(pressed);
+        m_triggered.insert(pressed, matched);
+        for (int index : matched)
+        {
+            const KeymapControl& control = m_profile.controls.at(index);
+            switch (control.type)
+            {
+            case KeymapControl::Type::Tap:
+                startTap(index, frameSize);
+                break;
+            case KeymapControl::Type::Swipe:
+                startSwipe(index, frameSize);
+                break;
+            case KeymapControl::Type::Joystick:
+                updateJoystick(index, frameSize);
+                break;
+            case KeymapControl::Type::Look:
+                break;
+            }
+        }
+        return true;
+    }
+
+    m_pressedKeys.remove(pressed);
+    const bool consumed = m_consumedKeys.remove(pressed);
+    const QList<int> matched = m_triggered.take(pressed);
+    if (matched.isEmpty() && !consumed)
+    {
+        // WSA-Next Mapper::Button：绑定到这个键的控件，其按键松开归映射所有
+        // （即使按下时状态已因重载/暂停被清掉）；会话层再用 passedDown 保证转给 Android 的按下必收到松开。
+        return hasBoundKey(pressed);
+    }
+    for (int index : matched)
+    {
+        if (index < 0 || index >= m_profile.controls.size())
+        {
+            continue;
+        }
+        const KeymapControl& control = m_profile.controls.at(index);
+        switch (control.type)
+        {
+        case KeymapControl::Type::Tap:
+            if (control.duration <= 0 && !m_timedTaps.contains(index)
+                && m_touches.contains(index))
+            {
+                releaseTouch(index);
+            }
+            break;
+        case KeymapControl::Type::Swipe:
+            break;
+        case KeymapControl::Type::Joystick:
+            updateJoystick(index, frameSize);
+            break;
+        case KeymapControl::Type::Look:
+            if (m_lookControl == index)
+            {
+                stopLook();
+            }
+            break;
+        }
+    }
+    return true;
+}
+
+bool KeymapMapper::handleKey(bool down, int qtKey, Qt::KeyboardModifiers modifiers,
+                             const QSize& frameSize)
+{
+    const QString baseName = KeymapKeys::nameForQtKey(qtKey);
+    if (baseName.isEmpty())
+    {
+        return false;
+    }
+    QString pressed;
+    if (down)
+    {
+        const auto existing = m_keyDownNames.constFind(qtKey);
+        if (existing != m_keyDownNames.constEnd())
+        {
+            pressed = existing.value();
+        }
+        else
+        {
+            pressed = KeymapKeys::withModifiers(baseName, modifiers);
+            m_keyDownNames.insert(qtKey, pressed);
+        }
+    }
+    else
+    {
+        pressed = m_keyDownNames.take(qtKey);
+        if (pressed.isEmpty())
+        {
+            pressed = KeymapKeys::withModifiers(baseName, modifiers);
+        }
+    }
+    return handleButtonLike(down, pressed, KeymapKeys::modifierMask(modifiers), frameSize, true);
+}
+
+bool KeymapMapper::handleMouseButton(bool down, Qt::MouseButton button,
+                                     Qt::KeyboardModifiers modifiers, const QSize& frameSize)
+{
+    const QString baseName = KeymapKeys::mouseButtonName(button);
+    if (baseName.isEmpty())
+    {
+        return false;
+    }
+    const int buttonKey = static_cast<int>(button);
+    QString pressed;
+    if (down)
+    {
+        const auto existing = m_mouseDownNames.constFind(buttonKey);
+        if (existing != m_mouseDownNames.constEnd())
+        {
+            pressed = existing.value();
+        }
+        else
+        {
+            pressed = KeymapKeys::withModifiers(baseName, modifiers);
+            m_mouseDownNames.insert(buttonKey, pressed);
+        }
+    }
+    else
+    {
+        pressed = m_mouseDownNames.take(buttonKey);
+        if (pressed.isEmpty())
+        {
+            pressed = KeymapKeys::withModifiers(baseName, modifiers);
+        }
+    }
+    return handleButtonLike(down, pressed, KeymapKeys::modifierMask(modifiers), frameSize, true);
+}
+
+bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
+                                    Qt::KeyboardModifiers modifiers, const QSize& frameSize)
+{
+    if (m_paused || !m_profile.enabled || frameSize.isEmpty())
+    {
+        return false;
+    }
+    const QString wheelBase = KeymapKeys::wheelName(qRound(hScroll * 120.0f),
+                                                    qRound(vScroll * 120.0f));
+    if (wheelBase.isEmpty())
+    {
+        return false;
+    }
+    const unsigned heldModifiers = KeymapKeys::modifierMask(modifiers);
+    int bestSpecificity = -1;
+    for (const KeymapControl& control : m_profile.controls)
+    {
+        if (control.type != KeymapControl::Type::Tap
+            && control.type != KeymapControl::Type::Swipe)
+        {
+            continue;
+        }
+        const ParsedChord bound = parseChord(control.key);
+        if (bound.key.compare(wheelBase, Qt::CaseInsensitive) != 0
+            || (bound.mods & ~heldModifiers) != 0)
+        {
+            continue;
+        }
+        bestSpecificity = qMax(bestSpecificity, bitCount(bound.mods));
+    }
+    if (bestSpecificity < 0)
+    {
+        return false;
+    }
+    QList<int> matched;
+    for (int i = 0; i < m_profile.controls.size(); ++i)
+    {
+        const KeymapControl& control = m_profile.controls.at(i);
+        if (control.type != KeymapControl::Type::Tap
+            && control.type != KeymapControl::Type::Swipe)
+        {
+            continue;
+        }
+        const ParsedChord bound = parseChord(control.key);
+        if (bound.key.compare(wheelBase, Qt::CaseInsensitive) == 0
+            && (bound.mods & ~heldModifiers) == 0
+            && bitCount(bound.mods) == bestSpecificity)
+        {
+            matched.append(i);
+        }
+    }
+    if (matched.isEmpty())
+    {
+        return false;
+    }
+    for (int index : matched)
+    {
+        const KeymapControl& control = m_profile.controls.at(index);
+        if (control.type == KeymapControl::Type::Tap)
+        {
+            if (m_touches.contains(index) || m_timedTaps.contains(index))
+            {
+                continue;
+            }
+            sendTouch(index, 0, normalizedToPixel(control.x, control.y, frameSize), frameSize);
+            const int duration = control.duration > 0 ? control.duration : 60;
+            m_timedTaps.insert(index, m_clock.elapsed() + duration);
+            ensureTimer();
+        }
+        else if (control.type == KeymapControl::Type::Swipe)
+        {
+            startSwipe(index, frameSize);
+        }
+    }
+    return true;
+}
+
+bool KeymapMapper::isControlTriggered(int index) const
+{
+    for (auto it = m_triggered.constBegin(); it != m_triggered.constEnd(); ++it)
+    {
+        if (it.value().contains(index))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool KeymapMapper::handleMouseMove(const QPointF& framePosition, const QSize& frameSize)
+{
+    if (m_paused || !m_profile.enabled || frameSize.isEmpty())
+    {
+        stopLook();
+        m_hasLastMouse = false;
+        return false;
+    }
+    if (m_lookControl >= 0
+        && (!isLookActive(m_lookControl, framePosition, frameSize)
+            || m_lookFrameSize != frameSize))
+    {
+        stopLook();
+    }
+
+    int candidate = m_lookControl;
+    if (candidate < 0)
+    {
+        for (int i = 0; i < m_profile.controls.size(); ++i)
+        {
+            if (isLookActive(i, framePosition, frameSize))
+            {
+                candidate = i;
+                break;
+            }
+        }
+    }
+    if (candidate < 0)
+    {
+        m_lastMousePosition = framePosition;
+        m_hasLastMouse = true;
+        return false;
+    }
+
+    QPointF delta(0.0, 0.0);
+    if (m_lookControl < 0)
+    {
+        // 进入视角区域时忽略跨越边界的位移，从中心重新起笔。
+        startLook(candidate, frameSize);
+        m_lastMousePosition = framePosition;
+        m_hasLastMouse = true;
+        return true;
+    }
+    if (m_hasLastMouse)
+    {
+        delta = framePosition - m_lastMousePosition;
+    }
+    m_lastMousePosition = framePosition;
+    m_hasLastMouse = true;
+    if (delta.isNull())
+    {
+        return true;
+    }
+
+    const KeymapControl& control = m_profile.controls.at(candidate);
+    const double sensitivity = qBound(0.05, control.sensitivity, 20.0);
+    m_lookOffset += delta * sensitivity;
+    const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
+    const double radiusPixels = qMax(8.0, control.radius * qMax(1, frameSize.height()));
+    // 在到达区域边缘前重新落笔，给鼠标光标留出继续留在区域内的余量。
+    const double recenterPixels = qMax(4.0, radiusPixels * 0.75);
+    const double length = std::sqrt(m_lookOffset.x() * m_lookOffset.x()
+                                    + m_lookOffset.y() * m_lookOffset.y());
+    if (length >= recenterPixels)
+    {
+        const QPointF direction = m_lookOffset / length;
+        const QPointF boundary = center + direction * radiusPixels;
+        sendTouch(candidate, 2, boundary, frameSize);
+        releaseTouch(candidate);
+        const QPointF residual = m_lookOffset - direction * recenterPixels;
+        sendTouch(candidate, 0, center, frameSize);
+        m_lookOffset = residual;
+        if (!m_lookOffset.isNull())
+        {
+            sendTouch(candidate, 2, center + m_lookOffset, frameSize);
+        }
+    }
+    else
+    {
+        sendTouch(candidate, 2, center + m_lookOffset, frameSize);
+    }
+    return true;
+}
+
+void KeymapMapper::ensureTimer()
+{
+    if (m_timer && !m_timer->isActive()
+        && (!m_swipes.isEmpty() || !m_timedTaps.isEmpty()))
+    {
+        m_timer->start();
+    }
+}
+
+void KeymapMapper::tick()
+{
+    const qint64 now = m_clock.elapsed();
+    const QList<int> swipeKeys = m_swipes.keys();
+    for (int index : swipeKeys)
+    {
+        if (!m_swipes.contains(index))
+        {
+            continue;
+        }
+        const SwipeState state = m_swipes.value(index);
+        const double progress = state.durationMs > 0
+            ? double(now - state.startMs) / double(state.durationMs)
+            : 1.0;
+        if (progress >= 1.0)
+        {
+            sendTouch(index, 2, state.end, state.frameSize);
+            releaseTouch(index);
+            m_swipes.remove(index);
+            continue;
+        }
+        if (progress > 0.0)
+        {
+            const QPointF position = state.start + (state.end - state.start) * progress;
+            sendTouch(index, 2, position, state.frameSize);
+        }
+    }
+    const QList<int> tapKeys = m_timedTaps.keys();
+    for (int index : tapKeys)
+    {
+        if (m_timedTaps.value(index) <= now)
+        {
+            releaseTouch(index);
+            m_timedTaps.remove(index);
+        }
+    }
+    if (m_swipes.isEmpty() && m_timedTaps.isEmpty())
+    {
+        m_timer->stop();
+    }
+}
+
+void KeymapMapper::releaseAllTouches(bool clearKeys)
+{
+    if (m_timer)
+    {
+        m_timer->stop();
+    }
+    m_swipes.clear();
+    m_timedTaps.clear();
+    m_lookControl = -1;
+    m_lookOffset = QPointF(0.0, 0.0);
+    m_lookFrameSize = QSize();
+    m_hasLastMouse = false;
+    m_triggered.clear();
+    if (clearKeys)
+    {
+        m_pressedKeys.clear();
+        m_consumedKeys.clear();
+        m_waitReleaseKeys.clear();
+        m_keyDownNames.clear();
+        m_mouseDownNames.clear();
+    }
+    const QHash<int, TouchRecord> active = m_touches;
+    m_touches.clear();
+    for (auto it = active.constBegin(); it != active.constEnd(); ++it)
+    {
+        if (it.value().active && !it.value().frameSize.isEmpty())
+        {
+            emit touch(1, pointerIdForControl(it.key()), it.value().position.toPoint(),
+                       it.value().frameSize, 0);
+        }
+    }
+}
+
+void KeymapMapper::releaseAll()
+{
+    releaseAllTouches(true);
+}

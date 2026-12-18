@@ -84,6 +84,8 @@ public:
     void requestShutdown();
     void notifyScrcpyDebugLogsChanged();
     void notifyForwardLocalImeChanged();
+    void notifyKeymapPauseChanged();
+    void notifySmallWindowCompatChanged();
 
     /// “保持物理屏幕熄灭”偏好 —— 它管的是**物理面板**。
     ///
@@ -146,6 +148,8 @@ signals:
     void shutdownRequested();
     void scrcpyDebugLogsChanged();
     void forwardLocalImeChanged();
+    void keymapPauseChanged();
+    void smallWindowCompatChanged();
     void inputRoutingChanged();
 
     /// “设备已连接”变化（含 attach 时若已就绪的那一次同步通知）。

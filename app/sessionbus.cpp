@@ -273,6 +273,16 @@ void SessionBus::notifyForwardLocalImeChanged()
     emit forwardLocalImeChanged();
 }
 
+void SessionBus::notifyKeymapPauseChanged()
+{
+    emit keymapPauseChanged();
+}
+
+void SessionBus::notifySmallWindowCompatChanged()
+{
+    emit smallWindowCompatChanged();
+}
+
 void SessionBus::setKeepPhysScreenOff(bool on)
 {
     if (m_keepPhysScreenOff == on)

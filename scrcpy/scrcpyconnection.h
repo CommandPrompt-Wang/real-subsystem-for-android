@@ -186,6 +186,9 @@ public:
     bool openHardwareKeyboard();
     bool sendHardwareKeyboardReport(const QByteArray& report);
     bool closeHardwareKeyboard();
+    bool openHardwareTouchscreen();
+    bool sendHardwareTouchscreenReport(const QByteArray& report);
+    bool closeHardwareTouchscreen();
 
     /// 请服务端在**它正在投的那个显示**上启动一个应用（发 START_APP，包名）。
     ///

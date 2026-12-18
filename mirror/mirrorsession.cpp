@@ -6,6 +6,8 @@
 #include "virtualdisplaycleanup.h"
 
 #include "mirrorwindow.h"
+#include "displayrotation.h"
+#include "keymapmapper.h"
 #include "appwindowmemory.h"
 #include "audiorouter.h"
 #include "sessionbus.h"
@@ -22,6 +24,7 @@
 #include <QApplication>
 #include <QMetaObject>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QTimer>
 #include <QtMath>
@@ -148,6 +151,17 @@ qint32 qtMetaState(Qt::KeyboardModifiers modifiers)
 MirrorSession::MirrorSession(QObject* parent)
     : QObject(parent)
 {
+    m_keymapMapper = new KeymapMapper(this);
+    connect(m_keymapMapper, &KeymapMapper::touch, this,
+            [this](quint8 action, quint64 pointerId, const QPoint& position,
+                   const QSize& frameSize, quint16 pressure) {
+                if (m_stopping || !m_conn || frameSize.isEmpty())
+                {
+                    return;
+                }
+                sendKeymapTouch(action, pointerId, position, frameSize, pressure);
+            });
+
     m_resizeTimer = new QTimer(this);
     m_resizeTimer->setSingleShot(true);
     m_resizeTimer->setInterval(50);
@@ -318,6 +332,7 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
         if (ready)
         {
             ensureHardwareKeyboard();
+            syncHardwareTouchscreen();
             // 窗口可能先于控制通道打开：通道就绪后补发一次音频开关状态。
             AudioRouter::instance()->refresh();
         }
@@ -327,6 +342,7 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
     if (m_conn->hasControlChannel())
     {
         ensureHardwareKeyboard();
+        syncHardwareTouchscreen();
     }
     // 虚拟屏 id 是"能在这块屏上跑任意 intent"的前提，逐层转给页面。
     connect(m_conn, &ScrcpyConnection::virtualDisplayIdChanged, this,
@@ -340,6 +356,7 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
                 // START_APP 可能在新虚拟屏建立前就收到控制通道就绪信号。
                 // 等 display id 到达后重试，避免被服务端忽略而窗口一直是空/桌面。
                 applyStartApp();
+                syncHardwareTouchscreen();
             });
     // START_APP 必须等控制通道就绪才能发；它比 session 包来得晚，所以两处都要试。
     connect(m_conn, &ScrcpyConnection::controlChannelChanged, this,
@@ -350,6 +367,7 @@ void MirrorSession::bindConnection(ScrcpyConnection* connection)
                     applyStartApp();
                     applyLifecycleTarget();
                     ensureHardwareKeyboard();
+                    syncHardwareTouchscreen();
                 }
             });
 }
@@ -361,6 +379,18 @@ MirrorSession::~MirrorSession()
 
 void MirrorSession::bindWindow()
 {
+    if (m_window)
+    {
+        m_window->setKeymapProfileKey(m_taskbarAppPackage.isEmpty()
+                                          ? KeymapProfile::desktopTarget()
+                                          : m_taskbarAppPackage);
+    }
+    if (m_window)
+    {
+        connect(m_window, &MirrorWindow::keymapProfileChanged, this,
+                &MirrorSession::reloadKeymapProfile, Qt::UniqueConnection);
+    }
+    reloadKeymapProfile();
     m_inputRouter.setTargets(AppConfig::inputTargets);
     m_inputRouter.output = [this](const InputRouter::Event& e) {
         if (m_stopping || !m_conn || e.size.isEmpty()) return;
@@ -373,7 +403,21 @@ void MirrorSession::bindWindow()
     connect(SessionBus::instance(), &SessionBus::inputRoutingChanged, this, [this] {
         m_inputRouter.setTargets(AppConfig::inputTargets);
     });
-    connect(m_window, &MirrorWindow::inputsReleased, this, [this] { m_inputRouter.releaseAll(); });
+    connect(m_window, &MirrorWindow::inputsReleased, this, [this] {
+        m_inputRouter.releaseAll();
+        if (m_keymapMapper)
+        {
+            m_keymapMapper->releaseAll();
+        }
+        m_forwardedKeys.clear();
+        m_forwardedMouseButtons.clear();
+        if (m_hardwareKeyboardCreated)
+        {
+            m_hardwareKeys.clear();
+            m_hardwareModifiers = 0;
+            sendHardwareKeyboardReport();
+        }
+    });
     connect(m_window, &MirrorWindow::closed, this, &MirrorSession::onWindowClosed);
     connect(m_window, &MirrorWindow::backgroundRequested, this, &MirrorSession::backgroundRequested);
     connect(m_window, &MirrorWindow::resizedTo, this, &MirrorSession::onWindowResized);
@@ -415,6 +459,10 @@ void MirrorSession::bindWindow()
         }
     });
     connect(m_window, &MirrorWindow::imeCommit, this, &MirrorSession::onImeCommit);
+    connect(m_window, &MirrorWindow::localImeComposingChanged, this, [this](bool composing) {
+        m_localImeComposing = composing;
+        updateKeymapPause();
+    });
 
     // 点击可能落在子控件上或早于焦点变化，需要在窗口激活时轮询焦点。
     if (!m_imePollTimer)
@@ -430,6 +478,8 @@ void MirrorSession::bindWindow()
     }
     connect(SessionBus::instance(), &SessionBus::forwardLocalImeChanged, this,
             &MirrorSession::syncLocalIme, Qt::UniqueConnection);
+    connect(SessionBus::instance(), &SessionBus::keymapPauseChanged, this,
+            &MirrorSession::syncKeymapPause, Qt::UniqueConnection);
     syncLocalIme();
 }
 
@@ -473,6 +523,19 @@ MirrorWindow* MirrorSession::mirrorWindow() const
 int MirrorSession::virtualDisplayId() const
 {
     return m_conn ? m_conn->virtualDisplayId() : -1;
+}
+
+QSize MirrorSession::displaySizeTarget() const
+{
+    if (m_pendingResize.isValid())
+    {
+        return m_pendingResize;
+    }
+    if (m_window)
+    {
+        return m_window->physicalContentSize();
+    }
+    return {};
 }
 
 bool MirrorSession::setDisplayPower(bool on)
@@ -927,6 +990,15 @@ void MirrorSession::onFrameSizeChanged(const QSize& videoSize)
                         .arg(videoSize.width())
                         .arg(videoSize.height()));
     checkRotationApplied(videoSize);
+    if (m_params.newDisplay.isEmpty() && m_keymapMapper && m_keymapMapper->isActive())
+    {
+        QTimer::singleShot(80, this, [this] {
+            if (!m_stopping)
+            {
+                refreshDisplayRotation();
+            }
+        });
+    }
 }
 
 void MirrorSession::checkRotationApplied(const QSize& videoSize)
@@ -1049,14 +1121,104 @@ void MirrorSession::sendBack()
 }
 
 
+void MirrorSession::reloadKeymapProfile()
+{
+    if (!m_keymapMapper)
+    {
+        return;
+    }
+    KeymapProfile profile;
+    if (m_window)
+    {
+        const QString key = m_taskbarAppPackage.isEmpty()
+            ? KeymapProfile::desktopTarget()
+            : m_taskbarAppPackage;
+        profile = KeymapProfile::loadForTarget(key);
+    }
+    m_keymapMapper->setProfile(profile);
+    syncHardwareTouchscreen();
+}
+
+int MirrorSession::forwardedMouseButtonMask() const
+{
+    Qt::MouseButtons held = Qt::NoButton;
+    for (int button : m_forwardedMouseButtons)
+    {
+        held |= static_cast<Qt::MouseButton>(button);
+    }
+    int mask = 0;
+    if (held & Qt::LeftButton) mask |= ScrcpyProtocol::kMotionButtonPrimary;
+    if (held & Qt::RightButton) mask |= ScrcpyProtocol::kMotionButtonSecondary;
+    if (held & Qt::MiddleButton) mask |= ScrcpyProtocol::kMotionButtonTertiary;
+    if (held & Qt::BackButton) mask |= ScrcpyProtocol::kMotionButtonBack;
+    if (held & Qt::ForwardButton) mask |= ScrcpyProtocol::kMotionButtonForward;
+    return mask;
+}
+
 void MirrorSession::onMouseInput(int action, int actionButton, int buttons,
-                                 const QPoint& position, const QSize& frameSize)
+                                 const QPoint& position, const QSize& frameSize,
+                                 Qt::MouseButton qtButton, Qt::KeyboardModifiers modifiers)
 {
     if (m_stopping || !m_conn || frameSize.isEmpty())
     {
         return;
     }
-    const bool down = action == 0 || action == 2 || buttons != 0;
+    const bool isDown = action == ScrcpyProtocol::kMotionActionDown;
+    const bool isUp = action == ScrcpyProtocol::kMotionActionUp;
+    const bool isMove = action == ScrcpyProtocol::kMotionActionMove;
+    const bool isHover = action == ScrcpyProtocol::kMotionActionHoverMove;
+    if (isDown || isUp)
+    {
+        // 对齐 WSA-Next 的 Through/mouseTaken：
+        // 1. 松开时总是先让映射器抬起它自己的触点（即使对应按下其实透传给了 Android）；
+        // 2. 用 passedDown（这里按物理鼠标键记录）决定松开归谁：按下曾透传给 Android 的键，
+        //    无论映射此刻是否认领，都必须把松开交还给 Android，避免 Android 侧按键卡住；
+        // 3. 按下被映射消费或从未透传的键，松开不会发给 Android。
+        const bool taken = m_keymapMapper
+            && m_keymapMapper->handleMouseButton(isDown, qtButton, modifiers, frameSize);
+        const int buttonKey = static_cast<int>(qtButton);
+        if (isDown)
+        {
+            if (taken)
+            {
+                return;
+            }
+            if (qtButton != Qt::NoButton)
+            {
+                if (m_forwardedMouseButtons.contains(buttonKey))
+                {
+                    return;
+                }
+                m_forwardedMouseButtons.insert(buttonKey);
+            }
+        }
+        else
+        {
+            const bool passedDown = qtButton != Qt::NoButton
+                && m_forwardedMouseButtons.remove(buttonKey);
+            if (!passedDown)
+            {
+                return;
+            }
+        }
+        buttons = forwardedMouseButtonMask();
+    }
+    else if (isMove || isHover)
+    {
+        if (m_keymapMapper
+            && m_keymapMapper->handleMouseMove(QPointF(position), frameSize))
+        {
+            return;
+        }
+        const int mask = forwardedMouseButtonMask();
+        if (isMove && mask == 0)
+        {
+            // 只有被映射消费的鼠标按键处于按下状态：不要把它泄漏成普通拖动。
+            return;
+        }
+        buttons = isMove ? mask : 0;
+    }
+    const bool down = isDown || isMove || buttons != 0;
     InputRouter::Event e;
     e.action = action; e.id = ScrcpyProtocol::kPointerIdMouse; e.position = position; e.size = frameSize;
     e.pressure = down ? 0xffff : 0; e.actionButton = actionButton; e.buttons = buttons;
@@ -1074,12 +1236,25 @@ void MirrorSession::syncLocalIme()
     {
         return;
     }
-    const bool enabled = AppConfig::forwardLocalIme;
-    m_window->setLocalImeEnabled(enabled);
+    const bool localIme = AppConfig::forwardLocalIme;
+    m_window->setLocalImeEnabled(localIme);
     m_imeEditable = false;
+    if (!localIme)
+    {
+        m_localImeComposing = false;
+    }
     m_window->setImeFocusRect(QRect());
     m_lastImeQuery.invalidate();
-    if (enabled)
+    syncKeymapPause();
+}
+
+void MirrorSession::syncKeymapPause()
+{
+    if (m_stopping || !m_window)
+    {
+        return;
+    }
+    if (AppConfig::forwardLocalIme || AppConfig::keymapPauseOnEditing)
     {
         m_imePollTimer->start();
         if (m_window->isActiveWindow())
@@ -1090,13 +1265,29 @@ void MirrorSession::syncLocalIme()
     else
     {
         m_imePollTimer->stop();
+        m_imeEditable = false;
+        m_window->setImeFocusRect(QRect());
     }
+    updateKeymapPause();
+}
+
+void MirrorSession::updateKeymapPause()
+{
+    if (!m_keymapMapper)
+    {
+        return;
+    }
+    const bool paused = AppConfig::keymapPauseOnEditing
+        && (m_imeEditable || m_localImeComposing);
+    m_keymapMapper->setPaused(paused);
 }
 
 void MirrorSession::requestImeFocus()
 {
     ScrcpyConnection* conn = imeConnection();
-    if (m_stopping || !AppConfig::forwardLocalIme || !conn || !conn->hasControlChannel())
+    if (m_stopping
+        || (!AppConfig::forwardLocalIme && !AppConfig::keymapPauseOnEditing)
+        || !conn || !conn->hasControlChannel())
     {
         return;
     }
@@ -1125,7 +1316,7 @@ void MirrorSession::onFocusInfo(int displayId, bool focused, bool editable,
                                 const QRect& bounds, const QString& text)
 {
     Q_UNUSED(text);
-    if (m_stopping || !AppConfig::forwardLocalIme)
+    if (m_stopping)
     {
         return;
     }
@@ -1137,20 +1328,22 @@ void MirrorSession::onFocusInfo(int displayId, bool focused, bool editable,
         {
             m_window->setImeFocusRect(QRect());
         }
+        updateKeymapPause();
         return;
     }
     const bool wasEditable = m_imeEditable;
     m_imeEditable = focused && editable;
     if (m_window)
     {
-        m_window->setImeFocusRect(m_imeEditable ? bounds : QRect());
+        m_window->setImeFocusRect(AppConfig::forwardLocalIme && m_imeEditable ? bounds : QRect());
     }
-    if (m_imeEditable && !wasEditable && AppConfig::imeDebugLog)
+    if (AppConfig::forwardLocalIme && m_imeEditable && !wasEditable && AppConfig::imeDebugLog)
     {
         emit logMessage(QCoreApplication::translate("rs4a", "[D_IME] 电脑输入法：已浮出输入框 %1x%2 @ %3,%4（display %5）")
                             .arg(bounds.width()).arg(bounds.height())
                             .arg(bounds.x()).arg(bounds.y()).arg(displayId));
     }
+    updateKeymapPause();
 }
 
 void MirrorSession::onImeCommit(const QString& text)
@@ -1164,9 +1357,19 @@ void MirrorSession::onImeCommit(const QString& text)
 }
 
 void MirrorSession::onScrollInput(const QPoint& position, const QSize& frameSize,
-                                  float hScroll, float vScroll, int buttons)
+                                  float hScroll, float vScroll, int buttons,
+                                  Qt::KeyboardModifiers modifiers)
 {
-    if (m_stopping || !m_conn || frameSize.isEmpty() || !m_inputRouter.canScroll())
+    if (m_stopping || !m_conn || frameSize.isEmpty())
+    {
+        return;
+    }
+    if (m_keymapMapper
+        && m_keymapMapper->handleMouseWheel(hScroll, vScroll, modifiers, frameSize))
+    {
+        return;
+    }
+    if (!m_inputRouter.canScroll())
     {
         return;
     }
@@ -1182,17 +1385,50 @@ void MirrorSession::onKeyInput(bool down, int qtKey,
     {
         return;
     }
+    // WSA-Next Through 的 passedDown 语义：先让映射器处理松开以抬起触点，
+    // 再按“按下时是否透传给 Android”决定松开去向；转给 Android 的按下一定收到对应松开。
+    const QSize frameSize = m_window ? m_window->inputFrameSize() : QSize();
+    const bool taken = m_keymapMapper
+        && m_keymapMapper->handleKey(down, qtKey, modifiers, frameSize);
+    if (down)
+    {
+        if (taken)
+        {
+            return;
+        }
+        m_forwardedKeys.insert(qtKey);
+    }
+    else if (!m_forwardedKeys.remove(qtKey))
+    {
+        return;
+    }
+    const quint8 usage = qtKeyToHidUsage(qtKey);
+    const auto modifierBit = [](quint8 hidUsage) -> quint8 {
+        switch (hidUsage)
+        {
+        case 0xE0: case 0xE4: return 0x01; // Ctrl
+        case 0xE1: case 0xE5: return 0x02; // Shift
+        case 0xE2: case 0xE6: return 0x04; // Alt
+        case 0xE3: case 0xE7: return 0x08; // Win/Meta
+        default: return 0;
+        }
+    };
+    const quint8 bit = modifierBit(usage);
     if (AppConfig::preventSoftKeyboard && m_hardwareKeyboardAllowed)
     {
         ensureHardwareKeyboard();
-        m_hardwareModifiers = 0;
-        if (modifiers & Qt::ControlModifier) m_hardwareModifiers |= 0x01;
-        if (modifiers & Qt::ShiftModifier) m_hardwareModifiers |= 0x02;
-        if (modifiers & Qt::AltModifier) m_hardwareModifiers |= 0x04;
-        if (modifiers & Qt::MetaModifier) m_hardwareModifiers |= 0x08;
-
-        const quint8 usage = qtKeyToHidUsage(qtKey);
-        if (usage >= 0x04 && usage <= 0x65)
+        if (bit)
+        {
+            if (down)
+            {
+                m_hardwareModifiers |= bit;
+            }
+            else
+            {
+                m_hardwareModifiers &= ~bit;
+            }
+        }
+        else if (usage >= 0x04 && usage <= 0x65)
         {
             if (down)
             {
@@ -1283,6 +1519,168 @@ void MirrorSession::sendHardwareKeyboardReport()
     m_conn->sendHardwareKeyboardReport(report);
 }
 
+void MirrorSession::syncHardwareTouchscreen()
+{
+    if (!m_conn)
+    {
+        return;
+    }
+    const bool mainDisplay = m_params.newDisplay.isEmpty();
+    const bool displayReady = mainDisplay || m_conn->virtualDisplayId() > 0;
+    const bool wanted = m_keymapMapper && m_keymapMapper->isActive()
+        && m_conn->hasControlChannel() && displayReady;
+    if (mainDisplay && !m_touchscreenRotationTimer)
+    {
+        m_touchscreenRotationTimer = new QTimer(this);
+        m_touchscreenRotationTimer->setInterval(1000);
+        connect(m_touchscreenRotationTimer, &QTimer::timeout,
+                this, &MirrorSession::refreshDisplayRotation);
+    }
+    if (!wanted)
+    {
+        if (m_touchscreenRotationTimer)
+        {
+            m_touchscreenRotationTimer->stop();
+        }
+        if (m_hardwareTouchscreenCreated)
+        {
+            closeHardwareTouchscreen();
+        }
+        return;
+    }
+    if (mainDisplay)
+    {
+        m_touchscreenRotationTimer->start();
+        if (m_uhidDisplayRotation < 0)
+        {
+            // 还不知道主屏旋转时先不注册 UHID，映射触摸会走 SDK 注入（与当前画面方向一致）。
+            refreshDisplayRotation();
+            return;
+        }
+        applyDisplayRotation(m_uhidDisplayRotation);
+    }
+    else
+    {
+        if (m_touchscreenRotationTimer)
+        {
+            m_touchscreenRotationTimer->stop();
+        }
+        applyDisplayRotation(0);
+    }
+    if (!m_hardwareTouchscreenCreated)
+    {
+        m_uhidTouchscreen.releaseAll();
+        if (m_conn->openHardwareTouchscreen())
+        {
+            m_hardwareTouchscreenCreated = true;
+            emit logMessage(QCoreApplication::translate("rs4a", "已注册 UHID 触摸屏（按键映射）"));
+        }
+        else
+        {
+            emit logMessage(QCoreApplication::translate("rs4a", "注册 UHID 触摸屏失败，映射触摸改用 scrcpy 注入"));
+        }
+    }
+}
+
+void MirrorSession::refreshDisplayRotation()
+{
+    if (m_stopping || !m_conn || !m_params.newDisplay.isEmpty())
+    {
+        return;
+    }
+    if (!m_touchscreenRotationCommand)
+    {
+        m_touchscreenRotationCommand = new AdbCommand(this);
+        connect(m_touchscreenRotationCommand, &AdbCommand::finished, this,
+                &MirrorSession::onDisplayRotationProbeFinished);
+    }
+    if (m_touchscreenRotationCommand->isRunning())
+    {
+        return;
+    }
+    m_touchscreenRotationCommand->start(
+        {QStringLiteral("-s"), m_conn->serial(), QStringLiteral("shell"),
+         QStringLiteral("dumpsys window displays")},
+        2500);
+}
+
+void MirrorSession::onDisplayRotationProbeFinished(bool ok, const QString& output,
+                                                   const QString& error)
+{
+    Q_UNUSED(error);
+    if (m_stopping || !m_conn || !m_params.newDisplay.isEmpty() || !ok)
+    {
+        return;
+    }
+    const int rotation = parseDisplayRotation(output);
+    if (rotation < 0)
+    {
+        return;
+    }
+    applyDisplayRotation(rotation);
+    syncHardwareTouchscreen();
+}
+
+void MirrorSession::applyDisplayRotation(int rotation)
+{
+    rotation = qBound(0, rotation, 3);
+    if (m_uhidDisplayRotation == rotation)
+    {
+        m_uhidTouchscreen.setDisplayRotation(rotation);
+        return;
+    }
+    if (m_hardwareTouchscreenCreated && m_conn && m_uhidTouchscreen.hasActiveContacts())
+    {
+        const QByteArray report = m_uhidTouchscreen.releaseAll();
+        if (!report.isEmpty())
+        {
+            m_conn->sendHardwareTouchscreenReport(report);
+        }
+    }
+    m_uhidDisplayRotation = rotation;
+    m_uhidTouchscreen.setDisplayRotation(rotation);
+}
+
+void MirrorSession::closeHardwareTouchscreen()
+{
+    const QByteArray report = m_uhidTouchscreen.releaseAll();
+    if (m_conn && m_hardwareTouchscreenCreated)
+    {
+        if (!report.isEmpty())
+        {
+            m_conn->sendHardwareTouchscreenReport(report);
+        }
+        m_conn->closeHardwareTouchscreen();
+    }
+    m_hardwareTouchscreenCreated = false;
+}
+
+void MirrorSession::sendKeymapTouch(quint8 action, quint64 pointerId, const QPoint& position,
+                                    const QSize& frameSize, quint16 pressure)
+{
+    if (!m_conn || frameSize.isEmpty())
+    {
+        return;
+    }
+    if (m_hardwareTouchscreenCreated)
+    {
+        const QByteArray report = m_uhidTouchscreen.update(action, pointerId, position, frameSize);
+        if (!report.isEmpty())
+        {
+            if (m_conn->sendHardwareTouchscreenReport(report))
+            {
+                return;
+            }
+            m_hardwareTouchscreenCreated = false;
+            m_uhidTouchscreen.releaseAll();
+        }
+    }
+    m_conn->injectTouch(action, pointerId, quint32(qMax(0, position.x())),
+                        quint32(qMax(0, position.y())),
+                        quint16(frameSize.width()), quint16(frameSize.height()),
+                        pressure, 0, 0);
+}
+
 void MirrorSession::onWindowResized(const QSize& size)
 {
     if (m_stopping || m_params.newDisplay.isEmpty() || !m_conn)
@@ -1340,6 +1738,10 @@ void MirrorSession::teardown()
     }
     if (m_window) m_window->releaseTouches();
     m_inputRouter.releaseAll();
+    if (m_keymapMapper)
+    {
+        m_keymapMapper->releaseAll();
+    }
     m_stopping = true;
 
     if (m_audioWindowOpened)
@@ -1352,6 +1754,15 @@ void MirrorSession::teardown()
     {
         m_imePollTimer->stop();
     }
+    if (m_touchscreenRotationTimer)
+    {
+        m_touchscreenRotationTimer->stop();
+    }
+    if (m_touchscreenRotationCommand)
+    {
+        m_touchscreenRotationCommand->cancel();
+    }
+    m_uhidDisplayRotation = -1;
     if (m_rotateTimer)
     {
         m_rotateTimer->stop();
@@ -1362,6 +1773,7 @@ void MirrorSession::teardown()
     // （窗口析构会触发 closed()，那里靠 m_stopping 挡住重入）。
     if (m_conn)
     {
+        closeHardwareTouchscreen();
         closeHardwareKeyboard();
         if (m_ownsConnection)
         {
@@ -1437,6 +1849,8 @@ void MirrorSession::setBackgroundTransition(bool pending, bool minimize)
     if (pending) {
         if (m_window) m_window->releaseTouches();
         m_inputRouter.releaseAll();
+        m_forwardedKeys.clear();
+        m_forwardedMouseButtons.clear();
         m_hardwareKeys.clear();
         m_hardwareModifiers = 0;
         sendHardwareKeyboardReport();

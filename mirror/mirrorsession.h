@@ -4,6 +4,7 @@
 #ifndef MIRRORSESSION_H
 #define MIRRORSESSION_H
 #include "inputrouter.h"
+#include "uhidtouchscreen.h"
 
 #include <QObject>
 #include <QIcon>
@@ -17,7 +18,9 @@
 #include "scrcpy/sessioninfo.h"
 #include "scrcpy/videodecoder.h"
 
+class AdbCommand;
 class MirrorWindow;
+class KeymapMapper;
 class ScrcpyConnection;
 class VideoDecodeWorker;
 class QTimer;
@@ -58,6 +61,9 @@ public:
 
     /// 虚拟屏尚未建立或投主屏时返回 -1。
     int virtualDisplayId() const;
+
+    /// 当前希望虚拟屏达到的像素尺寸（窗口物理内容区/最近一次 resize 目标）。
+    QSize displaySizeTarget() const;
 
     MirrorWindow* mirrorWindow() const;
 
@@ -107,12 +113,16 @@ private:
     void onDecodeFailed(const QString& reason);
     void onConnectionFinished(const QString& reason);
     void onWindowClosed();
+    int forwardedMouseButtonMask() const;
     void onMouseInput(int action, int actionButton, int buttons,
-                      const QPoint& position, const QSize& frameSize);
+                      const QPoint& position, const QSize& frameSize,
+                      Qt::MouseButton qtButton, Qt::KeyboardModifiers modifiers);
     void onScrollInput(const QPoint& position, const QSize& frameSize,
-                       float hScroll, float vScroll, int buttons);
+                       float hScroll, float vScroll, int buttons,
+                       Qt::KeyboardModifiers modifiers);
     void onKeyInput(bool down, int qtKey,
                     Qt::KeyboardModifiers modifiers, const QString& text);
+    void reloadKeymapProfile();
 
     /// PC 输入法桥：设备端焦点输入框信息（GET_FOCUS_INFO 回包）。
     void onFocusInfo(int displayId, bool focused, bool editable,
@@ -122,6 +132,8 @@ private:
     /// 用户点击镜像窗口后，向设备端查询一次焦点输入框（带节流）。
     void requestImeFocus();
     void syncLocalIme();
+    void syncKeymapPause();
+    void updateKeymapPause();
     /// PC 输入法桥使用的连接：优先常驻连接（它独占设备上的 UiAutomation）。
     ScrcpyConnection* imeConnection() const;
 
@@ -130,6 +142,13 @@ private:
     void ensureHardwareKeyboard();
     void closeHardwareKeyboard();
     void sendHardwareKeyboardReport();
+    void syncHardwareTouchscreen();
+    void closeHardwareTouchscreen();
+    void refreshDisplayRotation();
+    void onDisplayRotationProbeFinished(bool ok, const QString& output, const QString& error);
+    void applyDisplayRotation(int rotation);
+    void sendKeymapTouch(quint8 action, quint64 pointerId, const QPoint& position,
+                         const QSize& frameSize, quint16 pressure);
 
     /// power_on=false 不会关闭已点亮的屏幕，起流后还需发送 SetDisplayPower(false)。
     void applyKeepScreenOff();
@@ -154,6 +173,7 @@ private:
     int inputDisplayId() const;
 
     ScrcpyConnection* m_conn = nullptr;
+    KeymapMapper* m_keymapMapper = nullptr;
 
     /// 借用的常驻连接仍供屏幕控制使用，收尾时只能断开信号。
     bool m_ownsConnection = true;
@@ -202,10 +222,19 @@ private:
     /// 因此不能覆盖 SQLite 中的用户窗口记忆。
     bool m_ignoreNextInitialResizeSave = false;
     bool m_hardwareKeyboardCreated = false;
+    bool m_hardwareTouchscreenCreated = false;
+    UhidTouchscreen m_uhidTouchscreen;
+    /// 主屏 UHID 触摸屏当前使用的显示旋转（0..3），-1 表示尚未查到。
+    int m_uhidDisplayRotation = -1;
+    QTimer* m_touchscreenRotationTimer = nullptr;
+    AdbCommand* m_touchscreenRotationCommand = nullptr;
     /// 仅桌面投屏注册 UHID 键盘；否则整机级键盘会压住虚拟屏的输入法。
     bool m_hardwareKeyboardAllowed = false;
     quint8 m_hardwareModifiers = 0;
     QSet<quint8> m_hardwareKeys;
+    /// 已转发给 Android 的按下键；松开只在对应按下也转发过时才放行，保证 down/up 成对。
+    QSet<int> m_forwardedKeys;
+    QSet<int> m_forwardedMouseButtons;
 
     quint64 m_framesDecoded = 0;
     bool m_firstFrameLogged = false;
@@ -218,6 +247,8 @@ private:
 
     /// PC 输入法桥：设备端最后一个焦点输入框是否可编辑（不可编辑时不转发提交）。
     bool m_imeEditable = false;
+    /// 本机输入法是否正在组字（preedit 非空）。
+    bool m_localImeComposing = false;
     /// 输入框查询节流（点击很频繁，别每条都发）。
     QElapsedTimer m_lastImeQuery;
     /// 焦点轮询：窗口激活时定时查一次设备焦点，保证"点没点中输入框"都能浮出本地输入框。

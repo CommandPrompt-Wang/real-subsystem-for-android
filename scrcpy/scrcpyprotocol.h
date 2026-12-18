@@ -8,6 +8,7 @@
 #include <QString>
 #include <QtGlobal>
 #include <cstring>
+#include <initializer_list>
 
 /**
  * scrcpy 4.1 线格式常量。
@@ -380,6 +381,7 @@ inline constexpr quint8 kControlMsgTypeUhidCreate = 12;
 inline constexpr quint8 kControlMsgTypeUhidInput = 13;
 inline constexpr quint8 kControlMsgTypeUhidDestroy = 14;
 inline constexpr quint16 kHidKeyboardId = 1;
+inline constexpr quint16 kHidTouchscreenId = 0x0100;
 
 inline const QByteArray& hidKeyboardReportDescriptor()
 {
@@ -406,6 +408,106 @@ inline const QByteArray& hidKeyboardReportDescriptor()
         return result;
     }();
     return descriptor;
+}
+
+inline QByteArray uhidCreateMessage(quint16 id, quint16 vendorId, quint16 productId,
+                                    const QByteArray& name, const QByteArray& descriptor)
+{
+    const QByteArray shortName = name.left(127);
+    QByteArray msg;
+    msg.reserve(10 + shortName.size() + descriptor.size());
+    msg.append(char(kControlMsgTypeUhidCreate));
+    msg.append(char((id >> 8) & 0xff));
+    msg.append(char(id & 0xff));
+    msg.append(char((vendorId >> 8) & 0xff));
+    msg.append(char(vendorId & 0xff));
+    msg.append(char((productId >> 8) & 0xff));
+    msg.append(char(productId & 0xff));
+    msg.append(char(shortName.size()));
+    msg.append(shortName);
+    msg.append(char((descriptor.size() >> 8) & 0xff));
+    msg.append(char(descriptor.size() & 0xff));
+    msg.append(descriptor);
+    return msg;
+}
+
+inline QByteArray uhidInputMessage(quint16 id, const QByteArray& report)
+{
+    QByteArray msg;
+    msg.reserve(5 + report.size());
+    msg.append(char(kControlMsgTypeUhidInput));
+    msg.append(char((id >> 8) & 0xff));
+    msg.append(char(id & 0xff));
+    msg.append(char((report.size() >> 8) & 0xff));
+    msg.append(char(report.size() & 0xff));
+    msg.append(report);
+    return msg;
+}
+
+inline QByteArray uhidDestroyMessage(quint16 id)
+{
+    QByteArray msg(3, Qt::Uninitialized);
+    msg[0] = char(kControlMsgTypeUhidDestroy);
+    msg[1] = char((id >> 8) & 0xff);
+    msg[2] = char(id & 0xff);
+    return msg;
+}
+
+/// 10 点触摸屏（Win8 并行/混合模式）：报告开头是 Contact Count(8 bit)，
+/// 随后固定 10 个 Finger 逻辑集合，每个触点依次为 Tip Switch(1 bit + 7 bit 填充)、
+/// Contact Identifier(8 bit)、X/Y(16 bit 小端)。触点 ID 固定为槽位 0..9。
+inline const QByteArray& hidTouchscreenReportDescriptor()
+{
+    static const QByteArray descriptor = [] {
+        QByteArray d;
+        const auto put = [&d](std::initializer_list<quint8> bytes) {
+            for (quint8 byte : bytes)
+            {
+                d.append(char(byte));
+            }
+        };
+        put({0x05, 0x0D, 0x09, 0x04, 0xA1, 0x01}); // Digitizers / Touch Screen / Application
+        put({
+            0x05, 0x0D, 0x09, 0x54, 0x15, 0x00, 0x25, 0x0A, // Contact Count, 0..10
+            0x75, 0x08, 0x95, 0x01, 0x81, 0x02
+        });
+        for (int i = 0; i < 10; ++i)
+        {
+            put({
+                0x05, 0x0D, 0x09, 0x22, 0xA1, 0x02, // Digitizers / Finger / Logical
+                0x09, 0x42, 0x15, 0x00, 0x25, 0x01, // Tip Switch, 0..1
+                0x75, 0x01, 0x95, 0x01, 0x81, 0x02, // 1 bit Input
+                0x95, 0x07, 0x81, 0x03,             // 7 bits padding
+                0x75, 0x08, 0x09, 0x51,             // Contact Identifier, 8 bit
+                0x15, 0x00, 0x25, 0x09, 0x95, 0x01, 0x81, 0x02,
+                0x05, 0x01, 0x15, 0x00, 0x26, 0xFF, 0x7F, // Generic Desktop, 0..32767
+                0x75, 0x10, 0x95, 0x01,             // 16 bit
+                0x09, 0x30, 0x81, 0x02,             // X
+                0x09, 0x31, 0x81, 0x02,             // Y
+                0xC0
+            });
+        }
+        put({0xC0});
+        return d;
+    }();
+    return descriptor;
+}
+
+inline QByteArray uhidCreateTouchscreenMessage()
+{
+    return uhidCreateMessage(kHidTouchscreenId, 0, 0,
+                             QByteArrayLiteral("RSA Virtual Touchscreen"),
+                             hidTouchscreenReportDescriptor());
+}
+
+inline QByteArray uhidTouchscreenInputMessage(const QByteArray& report)
+{
+    return uhidInputMessage(kHidTouchscreenId, report);
+}
+
+inline QByteArray uhidDestroyTouchscreenMessage()
+{
+    return uhidDestroyMessage(kHidTouchscreenId);
 }
 
 inline QByteArray uhidCreateKeyboardMessage()
@@ -472,6 +574,8 @@ inline constexpr quint8 kMotionActionHoverExit = 10;
 inline constexpr qint32 kMotionButtonPrimary = 1;
 inline constexpr qint32 kMotionButtonSecondary = 2;
 inline constexpr qint32 kMotionButtonTertiary = 4;
+inline constexpr qint32 kMotionButtonBack = 8;
+inline constexpr qint32 kMotionButtonForward = 16;
 
 inline QByteArray injectTextMessage(const QString& text)
 {

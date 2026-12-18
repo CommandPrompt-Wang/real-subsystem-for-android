@@ -85,6 +85,11 @@ struct ServerParams
     /// 启用后窗口 resize 会通过 RESIZE_DISPLAY 控制消息同步 Android 屏幕。
     bool flexDisplay = false;
 
+    /// 新任务启动窗口模式 —— `launch_windowing_mode=`，0 表示不指定。
+    /// 命中设备小窗适配目标时传 5（WINDOWING_MODE_FREEFORM），让 START_APP 和
+    /// LaunchIntent 都以自由小窗方式启动，而不是启动后再迁移窗口模式。
+    int launchWindowingMode = 0;
+
     /// 是否在这条 server 上启用 PC 输入法桥（`ime_bridge=`）。
     ///
     /// 设备上同一时刻只能注册一个 UiAutomation，所以只有常驻的桌面连接置 true；

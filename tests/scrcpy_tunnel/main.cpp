@@ -12,7 +12,9 @@
 #include "scrcpy/scrcpyconnection.h"
 #include "scrcpy/scrcpyprotocol.h"
 #include "mirror/inputrouter.h"
+#include "mirror/uhidtouchscreen.h"
 
+#include <memory>
 #include <QCoreApplication>
 #include <QProcess>
 #include <QRegularExpression>
@@ -33,8 +35,9 @@ int main(int argc, char** argv)
     const bool mainTouch = app.arguments().contains("--touch-main");
     const bool mixedTouch = app.arguments().contains("--mixed-touch-main");
     const bool mainPen = app.arguments().contains("--pen-main");
-    if (argc != 3 && !(argc == 4 && (penTest || mainTouch || mainPen || mixedTouch || routingTest || audioTest || shortcutTest))) {
-        qCritical() << "Usage: scrcpy_tunnel_test <adb.exe> <serial> [--audio|--pen|--routing|--touch-main|--pen-main|--mixed-touch-main|--shortcut|--shortcut-adm|--app-layout|--background]";
+    const bool uhidTouchTest = app.arguments().contains("--uhid-touch");
+    if (argc != 3 && !(argc == 4 && (penTest || mainTouch || mainPen || mixedTouch || routingTest || audioTest || shortcutTest || uhidTouchTest))) {
+        qCritical() << "Usage: scrcpy_tunnel_test <adb.exe> <serial> [--audio|--pen|--uhid-touch|--routing|--touch-main|--pen-main|--mixed-touch-main|--shortcut|--shortcut-adm|--app-layout|--background]";
         return 1;
     }
     AppConfig::adbPath = app.arguments().at(1);
@@ -302,6 +305,73 @@ int main(int argc, char** argv)
                 });
             }
             QTimer::singleShot(1600, &conn, &ScrcpyConnection::stop);
+        } else if (uhidTouchTest) {
+            if (!conn.openHardwareTouchscreen()) {
+                penFailed = true;
+                QTimer::singleShot(0, &conn, &ScrcpyConnection::stop);
+                return;
+            }
+            auto touch = std::make_shared<UhidTouchscreen>();
+            QTimer::singleShot(400, &conn, [&, touch] {
+                QByteArray names;
+                adb({"shell", "for f in /sys/class/input/event*/device/name; do echo \"$f=$(cat $f)\"; done"}, &names);
+                const QString listing = QString::fromUtf8(names);
+                qInfo().noquote() << listing;
+                if (!listing.contains(QStringLiteral("RSA Virtual Touchscreen"))) penFailed = true;
+                QByteArray details;
+                adb({"shell", "getevent -pl 2>&1 | grep -A 40 'RSA Virtual Touchscreen'"}, &details);
+                const QString detailText = QString::fromUtf8(details);
+                qInfo().noquote() << detailText;
+                if (!detailText.contains(QStringLiteral("ABS_MT_POSITION_X"))
+                    || !detailText.contains(QStringLiteral("ABS_MT_POSITION_Y"))
+                    || !detailText.contains(QStringLiteral("ABS_MT_TRACKING_ID")))
+                {
+                    penFailed = true;
+                }
+                const QRegularExpression eventPathPattern(
+                    QStringLiteral("/sys/class/input/(event\\d+)/device/name=RSA Virtual Touchscreen"));
+                const auto eventPathMatch = eventPathPattern.match(listing);
+                if (!eventPathMatch.hasMatch())
+                {
+                    penFailed = true;
+                    QTimer::singleShot(0, &conn, &ScrcpyConnection::stop);
+                    return;
+                }
+                auto* capture = new QProcess(&conn);
+                capture->start(AppConfig::adbPath,
+                               QStringList{"-s", serial, "shell", "timeout", "2", "getevent", "-lt",
+                                           QStringLiteral("/dev/input/") + eventPathMatch.captured(1)});
+                const QSize size = frame.isValid() ? frame : QSize(800, 600);
+                QTimer::singleShot(350, &conn, [&, touch, size, capture] {
+                    conn.sendHardwareTouchscreenReport(
+                        touch->update(0, 1, QPoint(size.width() / 2, size.height() / 2), size));
+                    QTimer::singleShot(100, &conn, [&, touch, size, capture] {
+                        conn.sendHardwareTouchscreenReport(
+                            touch->update(0, 2, QPoint(size.width() / 3, size.height() / 3), size));
+                        QTimer::singleShot(100, &conn, [&, touch, size, capture] {
+                            conn.sendHardwareTouchscreenReport(
+                                touch->update(2, 1, QPoint(size.width() / 2, size.height() / 3), size));
+                            QTimer::singleShot(100, &conn, [&, touch, capture] {
+                                conn.sendHardwareTouchscreenReport(touch->releaseAll());
+                                QTimer::singleShot(1500, &conn, [&, capture] {
+                                    capture->waitForFinished(800);
+                                    const QString events = QString::fromUtf8(capture->readAllStandardOutput());
+                                    qInfo().noquote() << events;
+                                    if (!events.contains(QStringLiteral("ABS_MT_TRACKING_ID"))
+                                        || !events.contains(QStringLiteral("ABS_MT_POSITION_X"))
+                                        || !events.contains(QStringLiteral("ABS_MT_POSITION_Y")))
+                                    {
+                                        penFailed = true;
+                                    }
+                                    capture->deleteLater();
+                                    conn.closeHardwareTouchscreen();
+                                    QTimer::singleShot(200, &conn, &ScrcpyConnection::stop);
+                                });
+                            });
+                        });
+                    });
+                });
+            });
         } else if (penTest) {
             int delay = 0;
             for (quint8 tool : {ScrcpyProtocol::kToolStylus, ScrcpyProtocol::kToolEraser}) {
@@ -337,11 +407,11 @@ int main(int argc, char** argv)
     });
     QTimer::singleShot(0, &conn, [&] {
         Scrcpy::ServerParams params;
-        params.audio = audioTest || !(penTest || mainTouch || mainPen || mixedTouch || routingTest);
+        params.audio = audioTest || !(penTest || mainTouch || mainPen || mixedTouch || routingTest || uhidTouchTest);
         if (audioTest) params.audioSource = "playback";
         if (mainTouch || mainPen || mixedTouch) params.maxSize = 1280;
         if (shortcutTest) params.audio = false;
-        if (penTest || routingTest || audioTest || shortcutTest) params.newDisplay = "800x600";
+        if (penTest || routingTest || audioTest || shortcutTest || uhidTouchTest) params.newDisplay = "800x600";
         if (shortcutTest) params.flexDisplay = true;
         conn.start(serial, params);
     });

@@ -39,6 +39,16 @@ inline bool syncWindowCreation = true;
 /// 使用 UHID 硬件键盘，阻止 Android 弹出软键盘。
 inline bool preventSoftKeyboard = true;
 inline bool forwardLocalIme = true;
+/// 按键映射遇到 Android 可编辑文本框或本机输入法组字时暂停，退出编辑并释放仍按住的映射键后再恢复。
+inline bool keymapPauseOnEditing = true;
+/// Windows 键透传到投屏目标的时机：关闭 / 仅全屏 / 始终。
+enum class WindowsKeyPassthrough
+{
+    Disabled,
+    FullscreenOnly,
+    Always
+};
+inline WindowsKeyPassthrough windowsKeyPassthrough = WindowsKeyPassthrough::Disabled;
 inline bool rootShortcutLaunch = false;
 // Mouse, pen, touch. -1 disables that source.
 inline std::array<int, 3> inputTargets{0, 1, 2};

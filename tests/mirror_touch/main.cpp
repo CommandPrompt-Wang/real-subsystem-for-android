@@ -3,6 +3,7 @@
 
 #include <QToolButton>
 #include "ui/mirrorwindow.h"
+#include "app/appconfig.h"
 #include "scrcpy/scrcpyprotocol.h"
 #include "ElaApplication.h"
 #include <QApplication>
@@ -198,6 +199,32 @@ int main(int argc, char** argv)
     window.resize(640, 440);
     window.show();
     app.processEvents();
+    {
+        const auto oldMode = AppConfig::windowsKeyPassthrough;
+        int keyEvents = 0;
+        int lastKey = 0;
+        bool sawMetaDown = false;
+        bool sawMetaUp = false;
+        const QMetaObject::Connection conn = QObject::connect(
+            &window, &MirrorWindow::keyInput, &window,
+            [&](bool down, int key, Qt::KeyboardModifiers modifiers, const QString&) {
+                ++keyEvents;
+                lastKey = key;
+                if (down && key == Qt::Key_Meta && (modifiers & Qt::MetaModifier)) sawMetaDown = true;
+                if (!down && key == Qt::Key_Meta && !(modifiers & Qt::MetaModifier)) sawMetaUp = true;
+            });
+        AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::Disabled;
+        CHECK(!window.windowsKeyPassthroughActive());
+        AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::Always;
+        CHECK(window.windowsKeyPassthroughActive());
+        window.deliverHookedWindowsKey(true);
+        window.deliverHookedWindowsKey(false);
+        CHECK(keyEvents == 2 && lastKey == Qt::Key_Meta && sawMetaDown && sawMetaUp);
+        AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::FullscreenOnly;
+        CHECK(window.windowsKeyPassthroughActive() == window.isFullScreen());
+        AppConfig::windowsKeyPassthrough = oldMode;
+        QObject::disconnect(conn);
+    }
     struct Contact { int action; quint64 id; quint16 pressure; QPoint pos; };
     QList<Contact> events;
     int mouse = 0;
@@ -259,6 +286,66 @@ int main(int argc, char** argv)
     syntheticMouse(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
     syntheticMouse(QEvent::MouseButtonRelease, Qt::LeftButton, {});
     CHECK(mouse == 4);
+
+    // 鼠标左右侧键映射为 Android BACK/FORWARD 按键位，滚轮累计满一格才转发。
+    {
+        struct MouseEvent { int action; int actionButton; int buttons; Qt::MouseButton qtButton; };
+        QList<MouseEvent> mouseEvents;
+        const QMetaObject::Connection mouseConn = QObject::connect(
+            &window, &MirrorWindow::mouseInput, &window,
+            [&](int action, int actionButton, int buttons, const QPoint&, const QSize&,
+                Qt::MouseButton qtButton, Qt::KeyboardModifiers) {
+                mouseEvents.append({action, actionButton, buttons, qtButton});
+            });
+        QMouseEvent backPress(QEvent::MouseButtonPress, p, window.mapToGlobal(p),
+                              Qt::BackButton, Qt::BackButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &backPress);
+        CHECK(mouseEvents.size() == 1 && mouseEvents.last().action == 0
+              && mouseEvents.last().actionButton == ScrcpyProtocol::kMotionButtonBack
+              && mouseEvents.last().qtButton == Qt::BackButton);
+        QMouseEvent backRelease(QEvent::MouseButtonRelease, p, window.mapToGlobal(p),
+                                Qt::BackButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &backRelease);
+        CHECK(mouseEvents.size() == 2 && mouseEvents.last().action == 1
+              && mouseEvents.last().actionButton == ScrcpyProtocol::kMotionButtonBack
+              && mouseEvents.last().buttons == 0);
+        QMouseEvent forwardPress(QEvent::MouseButtonPress, p, window.mapToGlobal(p),
+                                 Qt::ForwardButton, Qt::ForwardButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &forwardPress);
+        QMouseEvent forwardRelease(QEvent::MouseButtonRelease, p, window.mapToGlobal(p),
+                                   Qt::ForwardButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &forwardRelease);
+        CHECK(mouseEvents.size() == 4
+              && mouseEvents[2].actionButton == ScrcpyProtocol::kMotionButtonForward
+              && mouseEvents[3].action == 1
+              && mouseEvents[3].actionButton == ScrcpyProtocol::kMotionButtonForward);
+        QObject::disconnect(mouseConn);
+
+        QList<QPair<float, float>> scrolls;
+        const QMetaObject::Connection scrollConn = QObject::connect(
+            &window, &MirrorWindow::scrollInput, &window,
+            [&](const QPoint&, const QSize&, float h, float v, int, Qt::KeyboardModifiers) {
+                scrolls.append({h, v});
+            });
+        const auto sendWheel = [&](int dx, int dy) {
+            QWheelEvent wheel(p, window.mapToGlobal(p), QPoint(), QPoint(dx, dy),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&window, &wheel);
+        };
+        sendWheel(0, 60);
+        CHECK(scrolls.isEmpty());
+        sendWheel(0, 60);
+        CHECK(scrolls.size() == 1 && scrolls.last().first == 0.0f
+              && scrolls.last().second == 1.0f);
+        sendWheel(120, -240);
+        CHECK(scrolls.size() == 2 && scrolls.last().first == 1.0f
+              && scrolls.last().second == -2.0f);
+        sendWheel(0, 60);
+        window.releaseTouches();
+        sendWheel(0, 60);
+        CHECK(scrolls.size() == 2);
+        QObject::disconnect(scrollConn);
+    }
     QList<Contact> pen;
     qint16 lastXTilt = 0, lastYTilt = 0;
     qint32 lastButtons = 0;

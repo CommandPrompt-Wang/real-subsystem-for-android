@@ -46,7 +46,7 @@ public:
                 e.pressure = 0;
                 if (target == Mouse) {
                     int buttons = e.buttons;
-                    for (int bit : {1, 2, 4}) {
+                    for (int bit : {1, 2, 4, 8, 16}) {
                         if (!(buttons & bit)) continue;
                         buttons &= ~bit;
                         e.actionButton = bit;
