@@ -79,6 +79,7 @@ signals:
     void keyCaptureChanged(bool active);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -133,6 +134,7 @@ private:
     void drawSelectionFrame(QPainter& painter, int index, bool withHandles) const;
     void drawOverlayHint(QPainter& painter) const;
     void drawLabel(QPainter& painter, const QPointF& center, const QString& text) const;
+    bool handleCaptureWheel(QWheelEvent* event);
     void acceptCapturedKey(const QString& name);
     void finishKeyCapture(bool applied);
     void nudgeSelected(double dx, double dy);
@@ -171,6 +173,7 @@ private:
 
     bool m_capturing = false;
     bool m_captureUnlock = false;
+    bool m_wheelCaptureFilter = false;
     bool m_escapePending = false;
     QTimer* m_escapeCancelTimer = nullptr;
     QList<int> m_captureIndices;

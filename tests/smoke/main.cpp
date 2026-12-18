@@ -881,9 +881,11 @@ int main(int argc, char **argv)
         QApplication::processEvents();
         if (!canvas->isCapturingKey()) return 355;
         {
-            QWheelEvent wheel(from, canvas->mapToGlobal(from), QPoint(), QPoint(0, -120),
+            // 真实场景：点完“绑定...”后光标还停在按钮上；滚轮事件目标不是画布，也必须被录制。
+            QWheelEvent wheel(from, propBindButton->mapToGlobal(QPointF(propBindButton->rect().center())),
+                              QPoint(), QPoint(0, -120),
                               Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
-            QApplication::sendEvent(canvas, &wheel);
+            QApplication::sendEvent(propBindButton, &wheel);
         }
         if (canvas->profile().controls[0].key != QStringLiteral("Shift+WheelDown")) return 356;
         if (canvas->isCapturingKey()) return 357;

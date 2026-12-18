@@ -178,11 +178,54 @@ KeymapCanvas::KeymapCanvas(QWidget* parent)
 
 KeymapCanvas::~KeymapCanvas()
 {
+    if (m_wheelCaptureFilter && qApp)
+    {
+        qApp->removeEventFilter(this);
+    }
     if (m_capturing)
     {
         releaseKeyboard();
         releaseMouse();
     }
+}
+
+bool KeymapCanvas::eventFilter(QObject* watched, QEvent* event)
+{
+    // grabMouse 不接管滚轮；捕获期间从整个应用转发滚轮，鼠标停在“绑定...”按钮上时也能录制。
+    if (m_capturing && watched != this && event->type() == QEvent::Wheel)
+    {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        if (handleCaptureWheel(wheel))
+        {
+            wheel->accept();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+bool KeymapCanvas::handleCaptureWheel(QWheelEvent* event)
+{
+    if (!m_capturing || !event)
+    {
+        return false;
+    }
+    if (m_captureUnlock)
+    {
+        emit statusMessage(QCoreApplication::translate("rs4a", "解除鼠标锁定不支持绑定滚轮，请按键盘按键或鼠标按键"));
+        return true;
+    }
+    const QPoint delta = event->angleDelta();
+    const QString name = KeymapKeys::wheelName(delta.x(), delta.y());
+    if (name.isEmpty())
+    {
+        return false;
+    }
+    m_captureModifierKey = -1;
+    m_captureModifierDirty = false;
+    m_captureModifierMulti = false;
+    acceptCapturedKey(KeymapKeys::withModifiers(name, event->modifiers()));
+    return true;
 }
 
 void KeymapCanvas::setSnapshot(const QImage& snapshot)
@@ -1372,25 +1415,10 @@ void KeymapCanvas::mouseDoubleClickEvent(QMouseEvent* event)
 
 void KeymapCanvas::wheelEvent(QWheelEvent* event)
 {
-    if (m_capturing)
+    if (m_capturing && handleCaptureWheel(event))
     {
-        if (m_captureUnlock)
-        {
-            emit statusMessage(QCoreApplication::translate("rs4a", "解除鼠标锁定不支持绑定滚轮，请按键盘按键或鼠标按键"));
-            event->accept();
-            return;
-        }
-        const QPoint delta = event->angleDelta();
-        const QString name = KeymapKeys::wheelName(delta.x(), delta.y());
-        if (!name.isEmpty())
-        {
-            m_captureModifierKey = -1;
-            m_captureModifierDirty = false;
-            m_captureModifierMulti = false;
-            acceptCapturedKey(KeymapKeys::withModifiers(name, event->modifiers()));
-            event->accept();
-            return;
-        }
+        event->accept();
+        return;
     }
     QWidget::wheelEvent(event);
 }
@@ -1443,6 +1471,11 @@ void KeymapCanvas::beginKeyCapture(const QList<int>& indices)
     setFocus(Qt::OtherFocusReason);
     grabKeyboard();
     grabMouse();
+    if (qApp && !m_wheelCaptureFilter)
+    {
+        qApp->installEventFilter(this);
+        m_wheelCaptureFilter = true;
+    }
     emit keyCaptureChanged(true);
 
     bool allJoystick = true;
@@ -1495,6 +1528,11 @@ void KeymapCanvas::beginUnlockMouseCapture()
     setFocus(Qt::OtherFocusReason);
     grabKeyboard();
     grabMouse();
+    if (qApp && !m_wheelCaptureFilter)
+    {
+        qApp->installEventFilter(this);
+        m_wheelCaptureFilter = true;
+    }
     emit keyCaptureChanged(true);
     emit statusMessage(QCoreApplication::translate(
         "rs4a", "解除鼠标锁定：按下键盘/鼠标按键或组合键（如 RButton、Ctrl+LButton），短按 Esc 绑定 Escape，长按 Esc 取消"));
@@ -1521,6 +1559,11 @@ void KeymapCanvas::cancelKeyCapture()
     m_captureModifierMulti = false;
     releaseKeyboard();
     releaseMouse();
+    if (m_wheelCaptureFilter && qApp)
+    {
+        qApp->removeEventFilter(this);
+        m_wheelCaptureFilter = false;
+    }
     emit keyCaptureChanged(false);
     emit statusMessage(QCoreApplication::translate("rs4a", "已取消绑定"));
     update();
@@ -1543,6 +1586,11 @@ void KeymapCanvas::finishKeyCapture(bool applied)
     m_captureModifierMulti = false;
     releaseKeyboard();
     releaseMouse();
+    if (m_wheelCaptureFilter && qApp)
+    {
+        qApp->removeEventFilter(this);
+        m_wheelCaptureFilter = false;
+    }
     emit keyCaptureChanged(false);
     update();
 }
