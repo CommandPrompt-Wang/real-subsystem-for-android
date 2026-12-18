@@ -10,6 +10,7 @@
 #include <QStringList>
 
 class ScrcpyConnection;
+class ImeSuppressor;
 
 /**
  * 全局“已连接”会话总线。
@@ -95,6 +96,10 @@ public:
     ///   关 → 清掉该标志，面板恢复跟随逻辑态一起亮灭。
     bool keepPhysScreenOff() const { return m_keepPhysScreenOff; }
     void setKeepPhysScreenOff(bool on);
+
+    /// “使用更强的阻止策略”：有活动连接时禁用全部 Android 输入法，断开后恢复。
+    void setDisableImeOnConnect(bool on);
+    void setPreventSoftKeyboard(bool on);
 
     /// 最近一次 `adb devices -l` 扫到的设备序列号（由 HomePage 刷新时发布）。
     ///
@@ -188,6 +193,7 @@ private:
     void applyKeepScreenOffIfNeeded();
 
     ScrcpyConnection* m_connection = nullptr;
+    ImeSuppressor* m_imeSuppressor = nullptr;
     bool m_keepPhysScreenOff = false;
 
     /// 见 adbSerials()。只在 HomePage 刷新设备时更新。

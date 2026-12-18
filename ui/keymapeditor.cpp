@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHash>
@@ -2024,6 +2025,10 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
                               : KeymapProfile::desktopTarget()))
 {
     setWindowTitle(QCoreApplication::translate("rs4a", "按键映射 - %1").arg(m_profileKey));
+    if (qApp)
+    {
+        qApp->installEventFilter(this);
+    }
     setAppBarHeight(kEditorAppBarHeight);
     setWindowButtonFlags(ElaAppBarType::MinimizeButtonHint
                          | ElaAppBarType::MaximizeButtonHint
@@ -2111,6 +2116,20 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_unlockMouseModeCombo->setToolTip(QCoreApplication::translate(
         "rs4a", "按住：按住该键时解除锁定，松开后重新锁定；切换：按一下解除锁定，再按一下重新锁定"));
     mouseLockBar->addWidget(m_unlockMouseModeCombo);
+    mouseLockBar->addSpacing(8);
+    auto* mouseLockSeparator = new QFrame(this);
+    mouseLockSeparator->setObjectName(QStringLiteral("MouseLockSeparator"));
+    mouseLockSeparator->setFrameShape(QFrame::VLine);
+    mouseLockSeparator->setFrameShadow(QFrame::Plain);
+    mouseLockSeparator->setFixedHeight(22);
+    mouseLockBar->addWidget(mouseLockSeparator);
+    mouseLockBar->addSpacing(8);
+    m_disableImeOnMouseLockCheck =
+        new ElaCheckBox(QCoreApplication::translate("rs4a", "鼠标被捕获时禁用输入法"), this);
+    m_disableImeOnMouseLockCheck->setObjectName(QStringLiteral("DisableImeOnMouseLockCheck"));
+    m_disableImeOnMouseLockCheck->setToolTip(QCoreApplication::translate(
+        "rs4a", "勾选后，鼠标视角锁定（捕获）期间关闭本机输入法；解除锁定后恢复"));
+    mouseLockBar->addWidget(m_disableImeOnMouseLockCheck);
     mouseLockBar->addStretch(1);
     layout->addLayout(mouseLockBar);
 
@@ -2259,11 +2278,11 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_fireKeyCheck->setToolTip(QCoreApplication::translate(
         "rs4a", "当鼠标未被捕获时不捕获，这独立于解除鼠标锁定"));
     m_unlockMouseCheck = new ElaCheckBox(
-        QCoreApplication::translate("rs4a", "点击后解除（切换式）"), propertyPanel);
+        QCoreApplication::translate("rs4a", "点击后解除"), propertyPanel);
     m_unlockMouseCheck->setObjectName(QStringLiteral("PropUnlockMouseCheck"));
     m_unlockMouseCheck->setTristate(true);
     m_unlockMouseCheck->setToolTip(QCoreApplication::translate(
-        "rs4a", "点击后解除鼠标锁定（切换式）：锁定状态下点击释放光标，再点击重新锁定"));
+        "rs4a", "点击后解除鼠标锁定并释放光标；按键自身的映射点击仍会正常执行"));
     m_sensitivitySpin = new ElaDoubleSpinBox(propertyPanel);
     m_sensitivitySpin->setObjectName(QStringLiteral("PropSensitivitySpin"));
     m_sensitivitySpin->setRange(0.05, 20.0);
@@ -2310,8 +2329,9 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_bindKeyButton = new ElaPushButton(QCoreApplication::translate("rs4a", "绑定..."), propertyPanel);
     m_bindKeyButton->setObjectName(QStringLiteral("PropBindKeyButton"));
     m_bindKeyButton->setToolTip(QCoreApplication::translate("rs4a", "捕获按键并绑定到当前控件（短按 Esc 绑定 Escape，长按 Esc 取消）"));
-    auto* keyRow = new QWidget(propertyPanel);
-    auto* keyLayout = new QHBoxLayout(keyRow);
+    m_keyRow = new QWidget(propertyPanel);
+    m_keyRow->setObjectName(QStringLiteral("PropKeyRow"));
+    auto* keyLayout = new QHBoxLayout(m_keyRow);
     keyLayout->setContentsMargins(0, 0, 0, 0);
     keyLayout->setSpacing(6);
     keyLayout->addWidget(m_keyEdit, 1);
@@ -2344,7 +2364,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "灵敏度"), 12, propertyPanel), m_sensitivitySpin);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "持续时间"), 12, propertyPanel), m_durationSpin);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "透明度"), 12, propertyPanel), m_opacitySpin);
-    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "按键"), 12, propertyPanel), keyRow);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "按键"), 12, propertyPanel), m_keyRow);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "叠加层"), 12, propertyPanel), m_showHintCheck);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "开火键"), 12, propertyPanel), m_fireKeyCheck);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "解除鼠标锁定"), 12, propertyPanel),
@@ -2556,6 +2576,20 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
                 m_canvas->setProfile(profile);
                 setDirty(true);
             });
+    connect(m_disableImeOnMouseLockCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (m_updatingMouseLockControls || !m_canvas)
+        {
+            return;
+        }
+        KeymapProfile profile = m_canvas->profile();
+        if (profile.disableImeOnMouseLock == checked)
+        {
+            return;
+        }
+        profile.disableImeOnMouseLock = checked;
+        m_canvas->setProfile(profile);
+        setDirty(true);
+    });
     connect(m_profileCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
         if (m_updatingProfileBar || index < 0)
         {
@@ -2710,6 +2744,32 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     syncPropertyPanel();
     refreshProfileBar();
     syncMouseLockControls();
+}
+
+KeymapEditorWindow::~KeymapEditorWindow()
+{
+    if (qApp)
+    {
+        qApp->removeEventFilter(this);
+    }
+}
+
+bool KeymapEditorWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::KeyPress && isVisible() && m_canvas
+        && !m_canvas->isCapturingKey() && !QApplication::activeModalWidget())
+    {
+        auto* keyEvent = static_cast<QKeyEvent*>(event);
+        auto* target = qobject_cast<QWidget*>(watched);
+        if (keyEvent->key() == Qt::Key_Escape && !keyEvent->isAutoRepeat()
+            && target && (target == this || isAncestorOf(target)))
+        {
+            close();
+            keyEvent->accept();
+            return true;
+        }
+    }
+    return ElaWidget::eventFilter(watched, event);
 }
 
 void KeymapEditorWindow::setDirty(bool dirty)
@@ -2985,6 +3045,7 @@ void KeymapEditorWindow::syncPropertyPanel()
         m_propertyForm->setRowVisible(m_showHintCheck, false);
         m_propertyForm->setRowVisible(m_pinchDirectionCombo, false);
         m_propertyForm->setRowVisible(m_lookWheelCombo, false);
+        m_propertyForm->setRowVisible(m_keyRow, false);
         m_propertyForm->setRowVisible(m_fireKeyCheck, false);
         m_propertyForm->setRowVisible(m_unlockMouseCheck, false);
         return;
@@ -3090,6 +3151,9 @@ void KeymapEditorWindow::syncPropertyPanel()
         ? m_pinchDirectionCombo->findData(pinchDirection)
         : -1);
 
+    m_propertyForm->setRowVisible(m_keyRow, !allLook);
+    m_keyEdit->setEnabled(!allLook);
+    m_bindKeyButton->setEnabled(!allLook);
     m_propertyForm->setRowVisible(m_lookWheelCombo, allLook);
     m_lookWheelCombo->setEnabled(allLook);
     if (allLook)
@@ -3411,6 +3475,10 @@ void KeymapEditorWindow::syncMouseLockControls()
     if (modeIndex >= 0)
     {
         m_unlockMouseModeCombo->setCurrentIndex(modeIndex);
+    }
+    if (m_disableImeOnMouseLockCheck)
+    {
+        m_disableImeOnMouseLockCheck->setChecked(profile.disableImeOnMouseLock);
     }
 }
 

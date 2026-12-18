@@ -42,7 +42,7 @@ constexpr int kTabWidth = 4;
 
 /// 配置文件的版本号。加新键时 +1 —— 老文件没有这个键（读到 0）会被补写一次，
 /// 让新加的项出现在文件里，用户才看得到、改得到。
-constexpr int kSchemaVersion = 8;
+constexpr int kSchemaVersion = 9;
 
 /// 找 key 与 value 之间的冒号：引号外、而且是**第一个**。
 /// 键里允许出现冒号（用引号包起来即可），所以不能简单用 indexOf。
@@ -660,6 +660,8 @@ QString serializeSettings()
     out << QStringLiteral("keyboard:");
     out << QStringLiteral("  # 把键盘输入标记为 UHID 硬件键盘，Android 不再弹软键盘");
     out << QStringLiteral("  preventSoftKeyboard: ") + boolText(AppConfig::preventSoftKeyboard);
+    out << QStringLiteral("  # 更强的阻止策略：有连接时直接禁用 Android 输入法，断开后恢复");
+    out << QStringLiteral("  disableImeOnConnect: ") + boolText(AppConfig::disableImeOnConnect);
     out << QStringLiteral("  rootShortcutLaunch: ") + boolText(AppConfig::rootShortcutLaunch);
     out << QStringLiteral("  forwardLocalIme: ") + boolText(AppConfig::forwardLocalIme);
     out << QStringLiteral("  # Android 文本框编辑或本机输入法组字时暂停按键映射");
@@ -735,6 +737,7 @@ void applyDefaults()
     AppConfig::keepPhysScreenOff = false;
     AppConfig::syncWindowCreation = true;
     AppConfig::preventSoftKeyboard = true;
+    AppConfig::disableImeOnConnect = false;
     AppConfig::forwardLocalIme = true;
     AppConfig::keymapPauseOnEditing = true;
     AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::Disabled;
@@ -801,6 +804,8 @@ void applyValues(const QHash<QString, QString>& values)
         boolValue(values, QStringLiteral("screen/syncWindowCreation"), true);
     AppConfig::preventSoftKeyboard =
         boolValue(values, QStringLiteral("keyboard/preventSoftKeyboard"), true);
+    AppConfig::disableImeOnConnect =
+        boolValue(values, QStringLiteral("keyboard/disableImeOnConnect"), false);
     AppConfig::rootShortcutLaunch = boolValue(values, QStringLiteral("keyboard/rootShortcutLaunch"), false);
     AppConfig::forwardLocalIme = boolValue(values, QStringLiteral("keyboard/forwardLocalIme"), true);
     AppConfig::keymapPauseOnEditing =

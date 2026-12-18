@@ -65,6 +65,7 @@ void resetGlobals()
     AppConfig::maxSize = 1;
     AppConfig::keepPhysScreenOff = true;
     AppConfig::preventSoftKeyboard = false;
+    AppConfig::disableImeOnConnect = true;
     AppConfig::forwardLocalIme = false;
     AppConfig::framePerformanceLog = true;
     AppConfig::activityEventLog = true;
@@ -112,6 +113,7 @@ void testDefaults()
     AppConfig::load();
 
     CHECK(AppConfig::preventSoftKeyboard);
+    CHECK(!AppConfig::disableImeOnConnect);
     CHECK(AppConfig::forwardLocalIme);
     CHECK(AppConfig::gpuRendering);
     CHECK(AppConfig::preserveDisplayOnEncoderLimit);
@@ -174,6 +176,7 @@ void testRoundTrip()
     AppConfig::keepPhysScreenOff = true;
     AppConfig::syncWindowCreation = false;
     AppConfig::preventSoftKeyboard = false;
+    AppConfig::disableImeOnConnect = true;
     AppConfig::forwardLocalIme = false;
     AppConfig::framePerformanceLog = true;
     AppConfig::activityEventLog = false;
@@ -210,6 +213,7 @@ void testRoundTrip()
     AppConfig::audioRoutes = {1, 2, 1};
     AppConfig::syncSystemVolume = true;
     AppConfig::forwardLocalIme = true;
+    AppConfig::disableImeOnConnect = false;
     AppConfig::mountFilesystem = true;
     AppConfig::filesystemAutoMount = true;
     AppConfig::pcStorageNodes = {};
@@ -229,6 +233,7 @@ void testRoundTrip()
     CHECK(AppConfig::keepPhysScreenOff == true);
     CHECK(AppConfig::syncWindowCreation == false);
     CHECK(AppConfig::preventSoftKeyboard == false);
+    CHECK(AppConfig::disableImeOnConnect == true);
     CHECK(!AppConfig::forwardLocalIme);
     CHECK(AppConfig::framePerformanceLog == true);
     CHECK(AppConfig::activityEventLog == false);

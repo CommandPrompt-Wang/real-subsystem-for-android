@@ -86,6 +86,7 @@ QByteArray UhidTouchscreen::buildReport() const
         const int offset = 1 + slot * 6;
         const Contact& contact = m_contacts[slot];
         report[offset] = char(contact.active ? 0x01 : 0x00);
+        // 抬起时也必须保留原 Contact Identifier，hid-multitouch 才能按同一个 ID 释放对应槽位。
         report[offset + 1] = char(slot);
         report[offset + 2] = char(contact.x & 0xff);
         report[offset + 3] = char((contact.x >> 8) & 0xff);

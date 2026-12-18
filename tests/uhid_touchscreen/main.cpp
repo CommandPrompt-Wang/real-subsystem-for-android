@@ -77,7 +77,7 @@ int main(int argc, char** argv)
               == ScrcpyProtocol::kHidTouchscreenId);
     }
 
-    // 触点编码：固定 10 槽、Count=10、ID=槽位、16 位小端坐标、未按下 tip=0。
+    // 触点编码：固定 10 槽、Count=10、16 位小端坐标、未按下 tip=0；Contact Identifier 始终等于槽位。
     {
         UhidTouchscreen touch;
         CHECK(!touch.hasActiveContacts());
@@ -104,6 +104,8 @@ int main(int argc, char** argv)
 
         const QByteArray released = touch.update(1, 1000, QPoint(), frame);
         CHECK(quint8(released[1]) == 0 && quint8(released[1 + 6]) == 1);
+        // 抬起报告必须继续携带该槽位的 Contact Identifier，否则内核无法释放对应触点。
+        CHECK(quint8(released[2]) == 0 && quint8(released[2 + 6]) == 1);
         CHECK(touch.update(1, 1000, QPoint(), frame).isEmpty());
         const QByteArray all = touch.releaseAll();
         CHECK(all.size() == UhidTouchscreen::kReportSize);
@@ -112,6 +114,9 @@ int main(int argc, char** argv)
         CHECK(touch.releaseAll().isEmpty());
         const QByteArray empty = touch.update(2, 9999, QPoint(10, 10), frame);
         CHECK(empty.isEmpty());
+        // 槽位复用时仍使用同一个固定 Contact Identifier；内核会为新一次按下分配新的 tracking ID。
+        const QByteArray again = touch.update(0, 1000, QPoint(100, 50), frame);
+        CHECK(quint8(again[1]) == 1 && quint8(again[2]) == 0);
     }
 
     // 显示旋转：报告里写设备自然方向的原始坐标，由 Android 按 viewport 旋转映射回逻辑画面。
@@ -173,6 +178,12 @@ int main(int argc, char** argv)
                                                   "  mDisplayRotation=ROTATION_180\n")) == 2);
         CHECK(parseDisplayRotation(QStringLiteral("  Display: mDisplayId=22\n"
                                                   "    mRotation=0\n")) == -1);
+        // WSA 的 dumpsys 会把 display 0 的标题接在其他字段后面，不能要求行首匹配。
+        CHECK(parseDisplayRotation(QStringLiteral(
+                  "  Display: mDisplayId=266\n"
+                  "    mRotation=0\n"
+                  "  mInputMethodWindow=null  Display: mDisplayId=0 (organized)\n"
+                  "    overrideConfig={1.0 winConfig={ mDisplayRotation=ROTATION_270 }}\n")) == 3);
         CHECK(parseDisplayRotation(QString()) == -1);
     }
 

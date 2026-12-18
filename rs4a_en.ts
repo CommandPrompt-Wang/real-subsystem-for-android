@@ -3194,14 +3194,26 @@ The keyboard is unregistered when the window loses focus (e.g. switching to an a
 Off: keep using SDK key injection, and the soft keyboard pops up as usual.</translation>
     </message>
     <message>
+        <source>使用更强的阻止策略</source>
+        <translation>Use stronger blocking strategy</translation>
+    </message>
+    <message>
+        <source>有连接时直接禁用输入法。</source>
+        <translation>Disable input methods directly while connected.</translation>
+    </message>
+    <message>
+        <source>开启：设备有活动连接时临时禁用全部 Android 输入法，断开或关闭后恢复原来的输入法配置。</source>
+        <translation>On: temporarily disable all Android input methods while a device connection is active; restore the original IME configuration when disconnected or turned off.</translation>
+    </message>
+    <message>
         <location line="+7" />
         <source>传递本机输入法</source>
         <translation>Forward host IME</translation>
     </message>
     <message>
         <location line="+1" />
-        <source>关闭后只能打英文</source>
-        <translation>When off, only English input is possible</translation>
+        <source>关闭后在虚拟屏中只能打英文</source>
+        <translation>When off, only English input is possible in virtual displays</translation>
     </message>
     <message>
         <location line="+12" />
@@ -4817,6 +4829,38 @@ Android only allows the app itself to launch such screens — even adb shell lac
         <translation>Failed to register UHID hardware keyboard; soft keyboard may still appear</translation>
     </message>
     <message>
+        <source>读取 Android 输入法列表失败：%1</source>
+        <translation>Failed to read the Android input method list: %1</translation>
+    </message>
+    <message>
+        <source>读取 Android 默认输入法失败：%1</source>
+        <translation>Failed to read the default Android input method: %1</translation>
+    </message>
+    <message>
+        <source>部分 Android 输入法禁用失败，更强的阻止策略可能不完整</source>
+        <translation>Some Android input methods could not be disabled; the stronger blocking strategy may be incomplete</translation>
+    </message>
+    <message>
+        <source>已禁用全部 Android 输入法（更强的阻止策略）</source>
+        <translation>All Android input methods disabled (stronger blocking strategy)</translation>
+    </message>
+    <message>
+        <source>禁用输入法失败（%1）：%2</source>
+        <translation>Failed to disable input method (%1): %2</translation>
+    </message>
+    <message>
+        <source>恢复输入法失败（%1）：%2</source>
+        <translation>Failed to restore input method (%1): %2</translation>
+    </message>
+    <message>
+        <source>恢复默认输入法失败：%1</source>
+        <translation>Failed to restore the default input method: %1</translation>
+    </message>
+    <message>
+        <source>已恢复 Android 输入法配置</source>
+        <translation>Android input method configuration restored</translation>
+    </message>
+    <message>
         <location line="+178" />
         <source>投屏失败：%1</source>
         <translation>Mirroring failed: %1</translation>
@@ -6137,12 +6181,20 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
         <translation>Fire button</translation>
     </message>
     <message>
-        <source>点击后解除（切换式）</source>
-        <translation>Click to release (toggle)</translation>
+        <source>点击后解除</source>
+        <translation>Release on click</translation>
     </message>
     <message>
-        <source>点击后解除鼠标锁定（切换式）：锁定状态下点击释放光标，再点击重新锁定</source>
-        <translation>Release mouse lock when clicked (toggle): while locked, click to free the cursor; click again to relock</translation>
+        <source>点击后解除鼠标锁定并释放光标；按键自身的映射点击仍会正常执行</source>
+        <translation>Click to release mouse lock and free the cursor; the control's own mapped click still executes normally</translation>
+    </message>
+    <message>
+        <source>鼠标被捕获时禁用输入法</source>
+        <translation>Disable IME while mouse is captured</translation>
+    </message>
+    <message>
+        <source>勾选后，鼠标视角锁定（捕获）期间关闭本机输入法；解除锁定后恢复</source>
+        <translation>When checked, turns off the local input method while mouse-look is locked (captured) and restores it when the lock is released</translation>
     </message>
 </context>
 </TS>

@@ -166,6 +166,7 @@ MirrorSession::MirrorSession(QObject* parent)
                 if (m_window)
                 {
                     m_window->setKeymapMouseLock(locked, center, radius, frameSize);
+                    syncLocalImeForMouseLock();
                 }
             });
 
@@ -1244,13 +1245,23 @@ void MirrorSession::onMouseInput(int action, int actionButton, int buttons,
     }
 }
 
+bool MirrorSession::localImeAllowed() const
+{
+    if (!AppConfig::forwardLocalIme)
+    {
+        return false;
+    }
+    return !(m_keymapMapper && m_keymapMapper->isMouseLocked()
+             && m_keymapMapper->profile().disableImeOnMouseLock);
+}
+
 void MirrorSession::syncLocalIme()
 {
     if (m_stopping || !m_window)
     {
         return;
     }
-    const bool localIme = AppConfig::forwardLocalIme;
+    const bool localIme = localImeAllowed();
     m_window->setLocalImeEnabled(localIme);
     m_imeEditable = false;
     if (!localIme)
@@ -1262,13 +1273,30 @@ void MirrorSession::syncLocalIme()
     syncKeymapPause();
 }
 
+void MirrorSession::syncLocalImeForMouseLock()
+{
+    if (m_stopping || !m_window || !m_keymapMapper
+        || !m_keymapMapper->profile().disableImeOnMouseLock)
+    {
+        return;
+    }
+    const bool localIme = localImeAllowed();
+    m_window->setLocalImeEnabled(localIme);
+    if (!localIme)
+    {
+        m_window->setImeFocusRect(QRect());
+    }
+    m_lastImeQuery.invalidate();
+    syncKeymapPause();
+}
+
 void MirrorSession::syncKeymapPause()
 {
     if (m_stopping || !m_window)
     {
         return;
     }
-    if (AppConfig::forwardLocalIme || AppConfig::keymapPauseOnEditing)
+    if (localImeAllowed() || AppConfig::keymapPauseOnEditing)
     {
         m_imePollTimer->start();
         if (m_window->isActiveWindow())
@@ -1300,7 +1328,7 @@ void MirrorSession::requestImeFocus()
 {
     ScrcpyConnection* conn = imeConnection();
     if (m_stopping
-        || (!AppConfig::forwardLocalIme && !AppConfig::keymapPauseOnEditing)
+        || (!localImeAllowed() && !AppConfig::keymapPauseOnEditing)
         || !conn || !conn->hasControlChannel())
     {
         return;
@@ -1346,12 +1374,13 @@ void MirrorSession::onFocusInfo(int displayId, bool focused, bool editable,
         return;
     }
     const bool wasEditable = m_imeEditable;
+    const bool localIme = localImeAllowed();
     m_imeEditable = focused && editable;
     if (m_window)
     {
-        m_window->setImeFocusRect(AppConfig::forwardLocalIme && m_imeEditable ? bounds : QRect());
+        m_window->setImeFocusRect(localIme && m_imeEditable ? bounds : QRect());
     }
-    if (AppConfig::forwardLocalIme && m_imeEditable && !wasEditable && AppConfig::imeDebugLog)
+    if (localIme && m_imeEditable && !wasEditable && AppConfig::imeDebugLog)
     {
         emit logMessage(QCoreApplication::translate("rs4a", "[D_IME] 电脑输入法：已浮出输入框 %1x%2 @ %3,%4（display %5）")
                             .arg(bounds.width()).arg(bounds.height())
@@ -1363,7 +1392,7 @@ void MirrorSession::onFocusInfo(int displayId, bool focused, bool editable,
 void MirrorSession::onImeCommit(const QString& text)
 {
     ScrcpyConnection* conn = imeConnection();
-    if (m_stopping || !AppConfig::forwardLocalIme || !conn || !m_imeEditable || text.isEmpty())
+    if (m_stopping || !localImeAllowed() || !conn || !m_imeEditable || text.isEmpty())
     {
         return;
     }

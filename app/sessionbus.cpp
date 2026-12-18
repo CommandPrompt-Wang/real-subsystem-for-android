@@ -7,6 +7,7 @@
 #include "scrcpy/scrcpyconnection.h"
 #include "scrcpy/scrcpyprotocol.h"
 #include "appconfig.h"
+#include "imesuppressor.h"
 #include "logbus.h"
 
 #include <QDateTime>
@@ -36,6 +37,16 @@ SessionBus::SessionBus(QObject* parent)
     : QObject(parent)
 {
     m_keepPhysScreenOff = AppConfig::keepPhysScreenOff;
+    m_imeSuppressor = new ImeSuppressor(this);
+    connect(this, &SessionBus::deviceConnectedChanged, this, [this](bool connected) {
+        m_imeSuppressor->setConnectedSerial(connected && m_connection ? m_connection->serial() : QString());
+    });
+    if (QCoreApplication::instance())
+    {
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
+                [this]() { m_imeSuppressor->restoreNowBlocking(); });
+    }
+    m_imeSuppressor->setEnabled(AppConfig::preventSoftKeyboard && AppConfig::disableImeOnConnect);
 }
 
 void SessionBus::attach(ScrcpyConnection* connection)
@@ -260,6 +271,10 @@ void SessionBus::requestConnect()
 
 void SessionBus::requestShutdown()
 {
+    if (m_imeSuppressor)
+    {
+        m_imeSuppressor->restoreNowBlocking();
+    }
     emit shutdownRequested();
 }
 
@@ -281,6 +296,26 @@ void SessionBus::notifyKeymapPauseChanged()
 void SessionBus::notifySmallWindowCompatChanged()
 {
     emit smallWindowCompatChanged();
+}
+
+void SessionBus::setPreventSoftKeyboard(bool on)
+{
+    AppConfig::preventSoftKeyboard = on;
+    AppConfig::save();
+    if (m_imeSuppressor)
+    {
+        m_imeSuppressor->setEnabled(on && AppConfig::disableImeOnConnect);
+    }
+}
+
+void SessionBus::setDisableImeOnConnect(bool on)
+{
+    AppConfig::disableImeOnConnect = on;
+    AppConfig::save();
+    if (m_imeSuppressor)
+    {
+        m_imeSuppressor->setEnabled(AppConfig::preventSoftKeyboard && on);
+    }
 }
 
 void SessionBus::setKeepPhysScreenOff(bool on)

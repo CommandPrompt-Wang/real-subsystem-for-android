@@ -1532,8 +1532,21 @@ SettingsPage::SettingsPage(QWidget* parent)
         row.layout->addWidget(m_swPreventSoftKeyboard);
     }
     {
+        const auto row = addDrawerRow(compatInput, QCoreApplication::translate("rs4a", "使用更强的阻止策略"),
+                                      QCoreApplication::translate("rs4a", "有连接时直接禁用输入法。"));
+        // 它是“阻止软键盘弹出”的子功能：整体缩进标题和说明，右侧控件位置不变。
+        row.layout->insertSpacing(0, 20);
+        m_swDisableImeOnConnect = new ElaToggleSwitch(row.widget);
+        m_swDisableImeOnConnect->setObjectName(QStringLiteral("DisableImeOnConnectSwitch"));
+        m_swDisableImeOnConnect->setIsToggled(AppConfig::disableImeOnConnect);
+        m_swDisableImeOnConnect->setEnabled(AppConfig::preventSoftKeyboard);
+        m_swDisableImeOnConnect->setToolTip(
+            QCoreApplication::translate("rs4a", "开启：设备有活动连接时临时禁用全部 Android 输入法，断开或关闭后恢复原来的输入法配置。"));
+        row.layout->addWidget(m_swDisableImeOnConnect);
+    }
+    {
         const auto row = addDrawerRow(compatInput, QCoreApplication::translate("rs4a", "传递本机输入法"),
-                                      QCoreApplication::translate("rs4a", "关闭后只能打英文"));
+                                      QCoreApplication::translate("rs4a", "关闭后在虚拟屏中只能打英文"));
         auto* forwardLocalIme = new ElaToggleSwitch(row.widget);
         forwardLocalIme->setIsToggled(AppConfig::forwardLocalIme);
         row.layout->addWidget(forwardLocalIme);
@@ -1935,9 +1948,15 @@ SettingsPage::SettingsPage(QWidget* parent)
         AppConfig::gpuRendering = !checked;
         AppConfig::save();
     });
-    connect(m_swPreventSoftKeyboard, &ElaToggleSwitch::toggled, this, [](bool checked) {
-        AppConfig::preventSoftKeyboard = checked;
-        AppConfig::save();
+    connect(m_swPreventSoftKeyboard, &ElaToggleSwitch::toggled, this, [this](bool checked) {
+        SessionBus::instance()->setPreventSoftKeyboard(checked);
+        if (m_swDisableImeOnConnect)
+        {
+            m_swDisableImeOnConnect->setEnabled(checked);
+        }
+    });
+    connect(m_swDisableImeOnConnect, &ElaToggleSwitch::toggled, this, [](bool checked) {
+        SessionBus::instance()->setDisableImeOnConnect(checked);
     });
     connect(m_swKeymapPause, &ElaToggleSwitch::toggled, this, [](bool checked) {
         AppConfig::keymapPauseOnEditing = checked;

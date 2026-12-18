@@ -65,6 +65,7 @@ qt_add_executable(rs4a
     ui/widgets/bandwidthchart.h ui/widgets/bandwidthchart.cpp
     app/applauncher.h
     app/sessionbus.h app/sessionbus.cpp
+    app/imesuppressor.h app/imesuppressor.cpp
     app/pcsmbcredentials.h app/pcsmbcredentials.cpp
     app/linkedconnections.h app/linkedconnections.cpp
     app/pcdisksession.h app/pcdisksession.cpp

@@ -53,6 +53,7 @@ private:
     ElaToggleSwitch* m_swGpuRendering{nullptr};
     ElaToggleSwitch* m_swPreserveDisplayOnEncoderLimit{nullptr};
     ElaToggleSwitch* m_swPreventSoftKeyboard{nullptr};
+    ElaToggleSwitch* m_swDisableImeOnConnect{nullptr};
     ElaToggleSwitch* m_swKeymapPause{nullptr};
     ElaToggleSwitch* m_swSyncWindowCreation{nullptr};
     ElaDrawerArea* m_drawerDebug{nullptr};

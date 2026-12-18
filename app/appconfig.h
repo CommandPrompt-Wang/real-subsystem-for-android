@@ -38,6 +38,8 @@ inline bool syncWindowCreation = true;
 
 /// 使用 UHID 硬件键盘，阻止 Android 弹出软键盘。
 inline bool preventSoftKeyboard = true;
+/// 更强的阻止策略：设备有活动连接时直接禁用所有 Android 输入法，断开后恢复。
+inline bool disableImeOnConnect = false;
 inline bool forwardLocalIme = true;
 /// 按键映射遇到 Android 可编辑文本框或本机输入法组字时暂停，退出编辑并释放仍按住的映射键后再恢复。
 inline bool keymapPauseOnEditing = true;

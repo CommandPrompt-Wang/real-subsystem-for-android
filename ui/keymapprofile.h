@@ -105,7 +105,7 @@ struct KeymapControl
     LookWheelMode lookWheelMode = LookWheelMode::None;
     /// RSA 私有“开火键”：鼠标未被捕获时不捕获该控件的触发键。
     bool fireKey = false;
-    /// RSA 私有“解除鼠标锁定”：触发时切换式释放/恢复鼠标锁定，并照常执行控件自身动作。
+    /// RSA 私有“解除鼠标锁定”：触发时进入解除锁定状态并释放光标，同时照常执行控件自身动作。
     bool unlockMouse = false;
     /// 叠加提示与该控件自身的透明度，0.01..1.0。
     double opacity = 1.0;
@@ -156,6 +156,8 @@ struct KeymapProfile
     /// 解除鼠标锁定：默认不绑定；可用键盘、鼠标按键或组合键。
     QString freeCursor;
     FreeCursorMode freeCursorMode = FreeCursorMode::Hold;
+    /// RSA 私有扩展：鼠标视角锁定（捕获）期间禁用本机输入法。
+    bool disableImeOnMouseLock = false;
     /// 运行时由窗口绑定解析出的生效状态，不写入配置内容；默认关闭。
     bool enabled = false;
     bool hints = true;

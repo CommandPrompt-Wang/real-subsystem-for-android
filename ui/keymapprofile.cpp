@@ -792,6 +792,10 @@ QJsonObject KeymapProfile::toJson() const
     obj.insert(QStringLiteral("freeCursorMode"),
                freeCursorMode == FreeCursorMode::Toggle ? QStringLiteral("toggle")
                                                         : QStringLiteral("hold"));
+    if (disableImeOnMouseLock)
+    {
+        obj.insert(QStringLiteral("rs4aDisableImeOnMouseLock"), true);
+    }
     obj.insert(QStringLiteral("hints"), hints);
 
     QJsonArray array;
@@ -818,6 +822,8 @@ KeymapProfile KeymapProfile::fromJson(const QJsonObject& input)
             QLatin1String("toggle"), Qt::CaseInsensitive) == 0
             ? FreeCursorMode::Toggle
             : FreeCursorMode::Hold;
+    profile.disableImeOnMouseLock =
+        input.value(QStringLiteral("rs4aDisableImeOnMouseLock")).toBool(false);
     // enabled 属于窗口绑定，不进入配置内容。
     profile.hints = input.value(QStringLiteral("hints")).toBool(true);
 
@@ -844,6 +850,7 @@ KeymapProfile KeymapProfile::fromJson(const QJsonObject& input)
     removeKnown(profile.extraFields, "toggle");
     removeKnown(profile.extraFields, "freeCursor");
     removeKnown(profile.extraFields, "freeCursorMode");
+    removeKnown(profile.extraFields, "rs4aDisableImeOnMouseLock");
     removeKnown(profile.extraFields, "enabled");
     removeKnown(profile.extraFields, "hints");
     removeKnown(profile.extraFields, "controls");

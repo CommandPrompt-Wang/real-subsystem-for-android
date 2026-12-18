@@ -129,9 +129,12 @@ private:
                      const QRect& bounds, const QString& text);
     /// PC 输入法桥：组字提交，写进设备端焦点输入框。
     void onImeCommit(const QString& text);
+    /// 当前配置是否允许本机输入法工作（全局开关开启，且未因鼠标捕获被禁用）。
+    bool localImeAllowed() const;
     /// 用户点击镜像窗口后，向设备端查询一次焦点输入框（带节流）。
     void requestImeFocus();
     void syncLocalIme();
+    void syncLocalImeForMouseLock();
     void syncKeymapPause();
     void updateKeymapPause();
     /// PC 输入法桥使用的连接：优先常驻连接（它独占设备上的 UiAutomation）。

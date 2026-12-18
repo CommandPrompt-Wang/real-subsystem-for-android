@@ -49,8 +49,8 @@ Click or scroll down for more languages:
 
 ### 键盘与鼠标输入
 
-- **抑制手机软键盘**：在镜像窗口中操作时，通过 UHID 注册虚拟硬件键盘，避免手机端弹出软键盘遮挡画面；窗口失去焦点时立即注销，手机输入法随之恢复。
-- **支持本地输入法**：可在镜像窗口内使用 Windows 输入法输入文本。
+- **抑制手机软键盘**：在镜像窗口中操作时，通过 UHID 注册虚拟硬件键盘，尽量让 Android 不再弹出软键盘；窗口失去焦点时立即注销。部分输入法（例如部分 MIUI 搜狗版本）仍会强行弹出并争抢输入，此时可开启“使用更强的阻止策略”：设备有活动连接时临时禁用全部 Android 输入法，断开连接、关闭开关或退出程序时恢复原来的启用列表与默认输入法。
+- **支持本地输入法**：可在镜像窗口内使用 Windows 输入法输入文本；关闭“传递本机输入法”后，在虚拟屏中只能输入英文。
 - **指针输入映射**：在“设置 → 投屏与设备 → 指针输入映射”中，为鼠标、笔和触摸选择输出类型。每个输入最多连接一个输出，允许多个输入汇到同一输出；断开连线可禁用该输入。修改全局保存并立即生效，切换时释放旧输出，正在进行的手势需抬起后重新按下。多个输入共用鼠标或笔时，由先按下的输入持有指针；触摸输出保留独立触点，最多 10 指。黄色连线可悬停或轻点查看能力缺失说明。
 - **触摸屏输入**：整机投屏和应用虚拟屏窗口可传递最多 10 个触点，支持多指操作并传递设备报告的压力。失焦、隐藏窗口或取消触摸时释放未抬起的触点。远程桌面软件须支持原生多点触摸转发。
 
@@ -60,7 +60,7 @@ Click or scroll down for more languages:
 
 本机真实笔输入与压感已由用户验证；笔点击导致菜单重复触发的问题已修复并复测。当前测试笔不支持倾斜和侧键，相关字段及橡皮擦只有自动化或通道验证，仍需相应硬件实测。
 
-- **键鼠-触摸映射（实验性）**：按应用或桌面将键盘、鼠标和滚轮映射为点按、滑动、摇杆或鼠标视角，双击 F12 切换当前窗口映射。编辑器中“解除鼠标锁定”是独立的按键配置，默认不绑定，支持 LButton、RButton 等鼠标按键；可选择“按住”（按住期间释放光标，松开恢复）或“切换”（按一下释放，再按一下重新锁定）。鼠标视角生效时，光标被锁定在视角区域内并以相对位移继续转动视角。编辑器还提供“+ 双指”预设：生成两个同键的普通滑动，在属性“方向”中选择内滑或外滑；另以可选的 `rs4aGesture` 元数据标明二者属于同一组合，WSA-Next 会忽略该字段。视角控件的“鼠标滚轮”属性可选择“视角上/下”或“放大/缩小”（私有 `rs4aWheel` 元数据）：前者沿用单指视角触点，后者触发双指缩放并把鼠标移动偏移叠加到双指触点上。点按和滑动控件提供私有“开火键”属性（`rs4aFire`），勾选后仅在鼠标被捕获时触发，独立于解除鼠标锁定；配置里有视角控件但鼠标未被捕获时，鼠标按键默认交给普通光标。点按和滑动控件还可勾选私有“解除鼠标锁定”属性（`rs4aUnlockMouse`），点击时切换式释放/恢复鼠标锁定，同时仍正常执行控件自身的点按或滑动。按键提示以稍小字体显示在控件的右下角。摇杆方向键从中心小圈上沿方向起笔，避免中心未对齐造成起步抖动。
+- **键鼠-触摸映射（实验性）**：按应用或桌面将键盘、鼠标和滚轮映射为点按、滑动、摇杆或鼠标视角，双击 F12 切换当前窗口映射。编辑器中“解除鼠标锁定”是独立的按键配置，默认不绑定，支持 LButton、RButton 等鼠标按键；可选择“按住”（按住期间释放光标，松开恢复）或“切换”（按一下释放，再按一下重新锁定）。顶部还可勾选“鼠标被捕获时禁用输入法”（私有 `rs4aDisableImeOnMouseLock`）：鼠标视角锁定期间关闭本机输入法，解除锁定后恢复。鼠标视角生效时，光标被锁定在视角区域内并以相对位移继续转动视角。编辑器还提供“+ 双指”预设：生成两个同键的普通滑动，在属性“方向”中选择内滑或外滑；另以可选的 `rs4aGesture` 元数据标明二者属于同一组合，WSA-Next 会忽略该字段。视角控件的“鼠标滚轮”属性可选择“视角上/下”或“放大/缩小”（私有 `rs4aWheel` 元数据）：前者沿用单指视角触点，后者触发双指缩放并把鼠标移动偏移叠加到双指触点上。点按和滑动控件提供私有“开火键”属性（`rs4aFire`），勾选后仅在鼠标被捕获时触发，独立于解除鼠标锁定；配置里有视角控件但鼠标未被捕获时，鼠标按键默认交给普通光标。点按和滑动控件还可勾选私有“解除鼠标锁定”属性（`rs4aUnlockMouse`），点击时进入解除鼠标锁定状态并释放光标，同时仍正常执行控件自身的点按或滑动；再次点击同一控件不会恢复锁定。按键提示以稍小字体显示在控件的右下角。摇杆方向键从中心小圈上沿方向起笔，避免中心未对齐造成起步抖动。
 
 <div class="media-card">
   <img
@@ -209,7 +209,7 @@ Android 原生存储组件随包构建 `arm64-v8a`、`armeabi-v7a`、`x86`、`x8
 
 ## 使用提示
 
-- **软键盘**：镜像窗口获得焦点时手机软键盘不弹出；切出窗口或最小化后，手机输入法恢复正常，无需手动切换。
+- **软键盘**：默认通过 UHID 硬件键盘抑制软键盘，但个别 Android 输入法可能忽略该状态。若输入法仍弹出并丢字，可在“设置 → 兼容性 → 输入与键盘”开启“使用更强的阻止策略”，连接期间直接禁用 Android 输入法，断开后自动恢复。
 - **声音**：
   - Android 11 及以上直接使用系统原生 PCM 流。
   - Android 10 首次使用时会自动安装音频辅助服务（[sndcpy](third_party/sndcpy-payload/LICENSE)），请在手机端允许“开始录制或投射”。
@@ -446,7 +446,7 @@ Touch input has been verified with ten-finger reception, all-points-up zeroing, 
 
 Real pen input and pressure have been verified on the host by the user; the duplicate menu trigger caused by pen clicks was fixed and retested. The current test pen does not support tilt or side buttons, so those fields and the eraser have only automated or control-channel verification and still need hardware testing.
 
-- **Keyboard/mouse-to-touch mapping (experimental)**: Maps keyboard, mouse, and wheel input per app or desktop to tap, swipe, joystick, or mouse-look controls; double-press F12 toggles mapping for the current window. In the editor, "Release mouse lock" is an independent key binding, unbound by default, and accepts mouse buttons such as LButton and RButton. It can be set to Hold (release the cursor while held and relock on release) or Toggle (press once to release and again to relock). While mouse-look is active, the cursor is locked inside the look area and relative movement continues turning the camera. The editor also provides a "+ Two-finger" preset that creates two ordinary swipes on the same key; choose pinch-in or pinch-out under "Direction" in the properties panel. Optional `rs4aGesture` metadata marks them as one group, which WSA-Next ignores. A look control's "Mouse wheel" property can be set to "Look up/down" or "Zoom in/out" (private `rs4aWheel` metadata): the former uses the single-finger look contact, while the latter triggers a two-finger zoom and applies mouse movement offsets to the two zoom contacts. Tap and swipe controls provide a private "Fire button" flag (`rs4aFire`) so they trigger only while the mouse is captured, independent of releasing mouse lock; when a profile has a look control but the mouse is not captured, mouse buttons go to the ordinary cursor. Tap and swipe controls also provide a private "Release mouse lock" flag (`rs4aUnlockMouse`): clicking the bound key toggles between releasing and restoring mouse lock while still performing the control's own tap or swipe. Key hints are shown in a slightly smaller font at the control's lower-right corner. Joystick direction keys start on the small centre circle in the pressed direction to avoid startup jitter from centre misalignment.
+- **Keyboard/mouse-to-touch mapping (experimental)**: Maps keyboard, mouse, and wheel input per app or desktop to tap, swipe, joystick, or mouse-look controls; double-press F12 toggles mapping for the current window. In the editor, "Release mouse lock" is an independent key binding, unbound by default, and accepts mouse buttons such as LButton and RButton. It can be set to Hold (release the cursor while held and relock on release) or Toggle (press once to release and again to relock). The top bar also has "Disable IME while mouse is captured" (private `rs4aDisableImeOnMouseLock`), which turns off the local input method while mouse-look is locked and restores it when the lock is released. While mouse-look is active, the cursor is locked inside the look area and relative movement continues turning the camera. The editor also provides a "+ Two-finger" preset that creates two ordinary swipes on the same key; choose pinch-in or pinch-out under "Direction" in the properties panel. Optional `rs4aGesture` metadata marks them as one group, which WSA-Next ignores. A look control's "Mouse wheel" property can be set to "Look up/down" or "Zoom in/out" (private `rs4aWheel` metadata): the former uses the single-finger look contact, while the latter triggers a two-finger zoom and applies mouse movement offsets to the two zoom contacts. Tap and swipe controls provide a private "Fire button" flag (`rs4aFire`) so they trigger only while the mouse is captured, independent of releasing mouse lock; when a profile has a look control but the mouse is not captured, mouse buttons go to the ordinary cursor. Tap and swipe controls also provide a private "Release mouse lock" flag (`rs4aUnlockMouse`): clicking the bound key enters the mouse-lock-released state and frees the cursor while still performing the control's own tap or swipe; clicking the same control again does not restore the lock. Key hints are shown in a slightly smaller font at the control's lower-right corner. Joystick direction keys start on the small centre circle in the pressed direction to avoid startup jitter from centre misalignment.
 
 <div class="media-card">
   <img

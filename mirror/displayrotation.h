@@ -12,7 +12,7 @@
 inline int parseDisplayRotation(const QString& output)
 {
     static const QRegularExpression displayHeader(
-        QStringLiteral("^\\s*Display:\\s*mDisplayId=(\\d+)"));
+        QStringLiteral("(?:^|\\s)Display:\\s*mDisplayId=(\\d+)"));
     const QStringList lines = output.split(QLatin1Char('\n'));
 
     int blockStart = -1;

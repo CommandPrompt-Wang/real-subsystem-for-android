@@ -107,7 +107,6 @@ private:
     bool isUnlockBinding(const QString& pressed) const;
     bool beginUnlockKeyPress(const QString& pressed);
     int unlockMouseControlFor(const QString& pressed) const;
-    void toggleMouseUnlockFromControl();
     bool handleUnlockMouseControlPress(const QString& pressed);
     void setMouseLocked(bool locked, int controlIndex, const QSize& frameSize);
     void moveLookBy(const KeymapControl& control, int controlIndex,
@@ -120,6 +119,7 @@ private:
     void tryResumeLookLock();
     void stopLook();
     void startLook(int controlIndex, const QSize& frameSize);
+    quint64 allocateLookPointerId();
     bool joystickKeyHeld(const KeymapControl& control, int direction) const;
     bool hasBoundKey(const QString& pressed) const;
     bool handleButtonLike(bool down, const QString& pressed, unsigned heldModifiers,
@@ -145,6 +145,10 @@ private:
     int m_lookControl = -1;
     QPointF m_lookOffset;
     QPointF m_lookPending;
+    bool m_lookNeedsRelift = false;
+    bool m_lookPaced = false;
+    quint64 m_lookPointerId = 0;
+    quint32 m_lookPointerSerial = 0;
     QPointF m_lastMousePosition;
     QSize m_lookFrameSize;
     QSize m_lastFrameSize;

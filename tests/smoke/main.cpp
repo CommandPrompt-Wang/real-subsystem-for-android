@@ -2089,10 +2089,14 @@ int main(int argc, char **argv)
         auto* wheelCombo = editor.findChild<ElaComboBox*>(QStringLiteral("PropLookWheelCombo"));
         auto* fireCheck = editor.findChild<ElaCheckBox*>(QStringLiteral("PropFireKeyCheck"));
         auto* unlockCheck = editor.findChild<ElaCheckBox*>(QStringLiteral("PropUnlockMouseCheck"));
-        if (!canvas || !addLook || !addTap || !wheelCombo || !fireCheck || !unlockCheck) return 3;
+        auto* propKeyEdit = editor.findChild<QLineEdit*>(QStringLiteral("PropKeyEdit"));
+        auto* propBindButton =
+            editor.findChild<ElaPushButton*>(QStringLiteral("PropBindKeyButton"));
+        if (!canvas || !addLook || !addTap || !wheelCombo || !fireCheck || !unlockCheck
+            || !propKeyEdit || !propBindButton) return 3;
         if (fireCheck->toolTip() != QStringLiteral("当鼠标未被捕获时不捕获，这独立于解除鼠标锁定")) return 4;
         if (unlockCheck->toolTip() != QStringLiteral(
-                "点击后解除鼠标锁定（切换式）：锁定状态下点击释放光标，再点击重新锁定"))
+                "点击后解除鼠标锁定并释放光标；按键自身的映射点击仍会正常执行"))
             return 25;
         if (wheelCombo->count() != 3 || wheelCombo->itemText(0) != QStringLiteral("无")
             || wheelCombo->itemText(1) != QStringLiteral("视角上/下")
@@ -2107,6 +2111,8 @@ int main(int argc, char **argv)
             || !wheelCombo->isEnabled() || wheelCombo->currentText() != QStringLiteral("无")
             || fireCheck->isVisible() || unlockCheck->isVisible())
             return 7;
+        // 视角控件不需要按键绑定：属性面板隐藏“按键 / 绑定...”整行。
+        if (propKeyEdit->isVisible() || propBindButton->isVisible()) return 500;
         const int zoomIndex = wheelCombo->findText(QStringLiteral("放大/缩小"));
         const int lookIndex = wheelCombo->findText(QStringLiteral("视角上/下"));
         const int noneIndex = wheelCombo->findText(QStringLiteral("无"));
@@ -2154,6 +2160,7 @@ int main(int argc, char **argv)
         if (!savedControls.at(1).toObject().value(QStringLiteral("rs4aFire")).toBool()
             || !savedControls.at(1).toObject().value(QStringLiteral("rs4aUnlockMouse")).toBool())
             return 17;
+        if (!propKeyEdit->isVisible() || !propBindButton->isVisible()) return 501;
 
         fireCheck->setCheckState(Qt::Unchecked);
         unlockCheck->setCheckState(Qt::Unchecked);
@@ -2166,7 +2173,8 @@ int main(int argc, char **argv)
         canvas->setSelectedIndex(0);
         QApplication::processEvents();
         if (!wheelCombo->isVisible() || wheelCombo->currentText() != QStringLiteral("放大/缩小")
-            || fireCheck->isVisible() || unlockCheck->isVisible())
+            || fireCheck->isVisible() || unlockCheck->isVisible()
+            || propKeyEdit->isVisible() || propBindButton->isVisible())
             return 19;
         wheelCombo->setCurrentIndex(lookIndex);
         QMetaObject::invokeMethod(wheelCombo, "activated", Q_ARG(int, lookIndex));
@@ -2188,6 +2196,25 @@ int main(int argc, char **argv)
         if (!savedTapJson.value(QStringLiteral("rs4aFire")).isUndefined()
             || !savedTapJson.value(QStringLiteral("rs4aUnlockMouse")).isUndefined())
             return 24;
+
+        // Esc 在按键捕获期间留给绑定流程；非捕获状态关闭编辑器窗口。
+        canvas->beginKeyCapture(1);
+        QApplication::processEvents();
+        if (!canvas->isCapturingKey()) return 502;
+        {
+            QKeyEvent escapePress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &escapePress);
+        }
+        QApplication::processEvents();
+        if (!editor.isVisible() || !canvas->isCapturingKey()) return 503;
+        canvas->cancelKeyCapture();
+        QApplication::processEvents();
+        {
+            QKeyEvent escapePress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(wheelCombo, &escapePress);
+        }
+        QApplication::processEvents();
+        if (editor.isVisible()) return 504;
 
         editor.close();
         QApplication::processEvents();
@@ -2292,7 +2319,11 @@ int main(int argc, char **argv)
             editor.findChild<ElaPushButton*>(QStringLiteral("ClearUnlockMouseButton"));
         auto* modeCombo =
             editor.findChild<ElaComboBox*>(QStringLiteral("UnlockMouseModeCombo"));
-        if (!canvas || !unlockButton || !clearButton || !modeCombo) return 3;
+        auto* disableImeCheck =
+            editor.findChild<QCheckBox*>(QStringLiteral("DisableImeOnMouseLockCheck"));
+        if (!canvas || !unlockButton || !clearButton || !modeCombo || !disableImeCheck) return 3;
+        if (disableImeCheck->text() != QStringLiteral("鼠标被捕获时禁用输入法")) return 400;
+        if (disableImeCheck->isChecked() || canvas->profile().disableImeOnMouseLock) return 401;
         const auto modeData = [modeCombo] {
             return static_cast<FreeCursorMode>(modeCombo->currentData().toInt());
         };
@@ -2325,13 +2356,18 @@ int main(int argc, char **argv)
         QMetaObject::invokeMethod(modeCombo, "activated", Q_ARG(int, toggleIndex));
         QApplication::processEvents();
         if (canvas->profile().freeCursorMode != FreeCursorMode::Toggle) return 9;
+        disableImeCheck->setChecked(true);
+        QApplication::processEvents();
+        if (!canvas->profile().disableImeOnMouseLock) return 402;
         if (!editor.save()) return 10;
         KeymapProfile saved = KeymapProfile::load(key);
         if (saved.freeCursor != QStringLiteral("RButton")
-            || saved.freeCursorMode != FreeCursorMode::Toggle) return 11;
+            || saved.freeCursorMode != FreeCursorMode::Toggle
+            || !saved.disableImeOnMouseLock) return 11;
 
-        // 清除后回到空绑定，但方式选择仍会保存。
+        // 清除后回到空绑定，但方式选择仍会保存；禁用输入法可独立取消。
         clearButton->click();
+        disableImeCheck->setChecked(false);
         QApplication::processEvents();
         if (!canvas->profile().freeCursor.isEmpty()
             || unlockButton->text() != QStringLiteral("未设置") || clearButton->isEnabled()
@@ -2339,7 +2375,8 @@ int main(int argc, char **argv)
             return 12;
         if (!editor.save()) return 13;
         saved = KeymapProfile::load(key);
-        if (!saved.freeCursor.isEmpty() || saved.freeCursorMode != FreeCursorMode::Toggle) return 14;
+        if (!saved.freeCursor.isEmpty() || saved.freeCursorMode != FreeCursorMode::Toggle
+            || saved.disableImeOnMouseLock) return 14;
         editor.close();
         QApplication::processEvents();
 

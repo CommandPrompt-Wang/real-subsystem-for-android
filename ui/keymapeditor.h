@@ -199,7 +199,7 @@ public:
     explicit KeymapEditorWindow(const QString& profileKey, const QImage& snapshot,
                                 const QString& targetKey = QString(),
                                 QWidget* parent = nullptr);
-    ~KeymapEditorWindow() override = default;
+    ~KeymapEditorWindow() override;
 
     /// 同一投屏目标只保留一个编辑器窗口；已打开时激活并复用。
     static KeymapEditorWindow* openForProfile(const QString& targetKey, const QImage& snapshot);
@@ -217,6 +217,7 @@ signals:
     void profileActivated(const QString& targetKey, const QString& profileKey);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -248,6 +249,7 @@ private:
     ElaPushButton* m_unlockMouseButton = nullptr;
     ElaPushButton* m_clearUnlockMouseButton = nullptr;
     ElaComboBox* m_unlockMouseModeCombo = nullptr;
+    ElaCheckBox* m_disableImeOnMouseLockCheck = nullptr;
     ElaPushButton* m_deleteButton = nullptr;
     ElaText* m_statusLabel = nullptr;
     bool m_dirty = false;
@@ -276,6 +278,7 @@ private:
     QWidget* m_toXField = nullptr;
     QWidget* m_toYField = nullptr;
     QWidget* m_radiusField = nullptr;
+    QWidget* m_keyRow = nullptr;
     ElaLineEdit* m_keyEdit = nullptr;
     ElaCheckBox* m_showHintCheck = nullptr;
     ElaPushButton* m_bindKeyButton = nullptr;
