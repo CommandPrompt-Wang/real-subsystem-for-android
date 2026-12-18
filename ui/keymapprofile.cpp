@@ -657,6 +657,10 @@ QJsonObject KeymapControl::toJson() const
     {
         obj.insert(QStringLiteral("rs4aFire"), true);
     }
+    if (unlockMouse)
+    {
+        obj.insert(QStringLiteral("rs4aUnlockMouse"), true);
+    }
     return obj;
 }
 
@@ -751,6 +755,7 @@ bool KeymapControl::fromJson(const QJsonObject& input, KeymapControl* out)
         }
     }
     control.fireKey = input.value(QStringLiteral("rs4aFire")).toBool(false);
+    control.unlockMouse = input.value(QStringLiteral("rs4aUnlockMouse")).toBool(false);
 
     control.extraFields = input;
     removeKnown(control.extraFields, "type");
@@ -769,6 +774,7 @@ bool KeymapControl::fromJson(const QJsonObject& input, KeymapControl* out)
     removeKnown(control.extraFields, "rs4aGesture");
     removeKnown(control.extraFields, "rs4aWheel");
     removeKnown(control.extraFields, "rs4aFire");
+    removeKnown(control.extraFields, "rs4aUnlockMouse");
 
     *out = control;
     return true;

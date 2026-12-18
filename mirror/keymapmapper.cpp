@@ -445,6 +445,70 @@ bool KeymapMapper::beginUnlockKeyPress(const QString& pressed)
     return true;
 }
 
+int KeymapMapper::unlockMouseControlFor(const QString& pressed) const
+{
+    if (pressed.isEmpty())
+    {
+        return -1;
+    }
+    for (int i = 0; i < m_profile.controls.size(); ++i)
+    {
+        const KeymapControl& control = m_profile.controls.at(i);
+        if (control.unlockMouse && !control.key.isEmpty()
+            && KeymapKeys::matches(control.key, pressed))
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void KeymapMapper::toggleMouseUnlockFromControl()
+{
+    if (!m_unlockFree)
+    {
+        m_unlockFree = true;
+        m_unlockHoldActive = false;
+        if (m_lookControl >= 0)
+        {
+            stopLook();
+        }
+        return;
+    }
+    if (!m_unlockHoldActive)
+    {
+        m_unlockFree = false;
+        tryResumeLookLock();
+    }
+}
+
+bool KeymapMapper::handleUnlockMouseControlPress(const QString& pressed)
+{
+    if (unlockMouseControlFor(pressed) < 0)
+    {
+        return false;
+    }
+    if (m_unlockFree && m_unlockHoldActive)
+    {
+        m_consumedKeys.insert(pressed);
+        return true;
+    }
+    if (m_mouseLocked || m_unlockFree)
+    {
+        m_consumedKeys.insert(pressed);
+        toggleMouseUnlockFromControl();
+        return true;
+    }
+    if (isMouseButtonName(pressed) && hasLookControl())
+    {
+        // 鼠标未被捕获时，这个鼠标键属于普通光标，由通用透传逻辑交给 Android。
+        return false;
+    }
+    // 专用解锁控件在无需解除锁定时也不执行自身的点按/滑动。
+    m_consumedKeys.insert(pressed);
+    return true;
+}
+
 void KeymapMapper::setMouseLocked(bool locked, int controlIndex, const QSize& frameSize)
 {
     if (locked)
@@ -711,7 +775,7 @@ bool KeymapMapper::hasBoundKey(const QString& pressed) const
     }
     for (const KeymapControl& control : m_profile.controls)
     {
-        if (control.fireKey && !m_mouseLocked)
+        if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
         {
             continue;
         }
@@ -795,6 +859,10 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
         {
             return true;
         }
+        if (handleUnlockMouseControlPress(pressed))
+        {
+            return true;
+        }
         const ParsedChord eventChord = parseChord(pressed);
         const unsigned availableModifiers = chorded ? heldModifiers : 0;
         if (isMouseButtonName(pressed) && hasLookControl() && !m_mouseLocked)
@@ -826,6 +894,10 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
         {
             for (const KeymapControl& control : m_profile.controls)
             {
+                if (control.unlockMouse)
+                {
+                    continue;
+                }
                 if (control.fireKey && !m_mouseLocked)
                 {
                     continue;
@@ -850,7 +922,7 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
         for (int i = 0; i < m_profile.controls.size(); ++i)
         {
             const KeymapControl& control = m_profile.controls.at(i);
-            if (control.fireKey && !m_mouseLocked)
+            if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
             {
                 continue;
             }
@@ -1091,6 +1163,22 @@ bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
             return true;
         }
     }
+    {
+        const QString pressedWheel = KeymapKeys::withModifiers(wheelBase, modifiers);
+        if (unlockMouseControlFor(pressedWheel) >= 0)
+        {
+            if (m_unlockFree && m_unlockHoldActive)
+            {
+                return true;
+            }
+            if (m_mouseLocked || m_unlockFree)
+            {
+                toggleMouseUnlockFromControl();
+                return true;
+            }
+            return !(hasLookControl() && !m_mouseLocked);
+        }
+    }
     if (vScroll != 0.0f && m_mouseLocked && m_lookControl >= 0
         && m_lookControl < m_profile.controls.size())
     {
@@ -1117,7 +1205,7 @@ bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
     int bestSpecificity = -1;
     for (const KeymapControl& control : m_profile.controls)
     {
-        if (control.fireKey && !m_mouseLocked)
+        if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
         {
             continue;
         }
@@ -1142,7 +1230,7 @@ bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
     for (int i = 0; i < m_profile.controls.size(); ++i)
     {
         const KeymapControl& control = m_profile.controls.at(i);
-        if (control.fireKey && !m_mouseLocked)
+        if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
         {
             continue;
         }

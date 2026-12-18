@@ -2088,20 +2088,24 @@ int main(int argc, char **argv)
         auto* addTap = editor.findChild<ElaPushButton*>(QStringLiteral("AddTapButton"));
         auto* wheelCombo = editor.findChild<ElaComboBox*>(QStringLiteral("PropLookWheelCombo"));
         auto* fireCheck = editor.findChild<ElaCheckBox*>(QStringLiteral("PropFireKeyCheck"));
-        if (!canvas || !addLook || !addTap || !wheelCombo || !fireCheck) return 3;
+        auto* unlockCheck = editor.findChild<ElaCheckBox*>(QStringLiteral("PropUnlockMouseCheck"));
+        if (!canvas || !addLook || !addTap || !wheelCombo || !fireCheck || !unlockCheck) return 3;
         if (fireCheck->toolTip() != QStringLiteral("当鼠标未被捕获时不捕获，这独立于解除鼠标锁定")) return 4;
+        if (unlockCheck->toolTip() != QStringLiteral(
+                "点击后解除鼠标锁定（切换式）：锁定状态下点击释放光标，再点击重新锁定"))
+            return 25;
         if (wheelCombo->count() != 3 || wheelCombo->itemText(0) != QStringLiteral("无")
             || wheelCombo->itemText(1) != QStringLiteral("视角上/下")
             || wheelCombo->itemText(2) != QStringLiteral("放大/缩小"))
             return 5;
-        if (wheelCombo->isVisible() || fireCheck->isVisible()) return 6;
+        if (wheelCombo->isVisible() || fireCheck->isVisible() || unlockCheck->isVisible()) return 6;
 
         // 视角控件：滚轮属性可选无 / 视角上/下 / 放大/缩小；开火键对视角控件隐藏。
         addLook->click();
         QApplication::processEvents();
         if (canvas->profile().controls.size() != 1 || !wheelCombo->isVisible()
             || !wheelCombo->isEnabled() || wheelCombo->currentText() != QStringLiteral("无")
-            || fireCheck->isVisible())
+            || fireCheck->isVisible() || unlockCheck->isVisible())
             return 7;
         const int zoomIndex = wheelCombo->findText(QStringLiteral("放大/缩小"));
         const int lookIndex = wheelCombo->findText(QStringLiteral("视角上/下"));
@@ -2127,30 +2131,42 @@ int main(int argc, char **argv)
         QApplication::processEvents();
         if (canvas->profile().controls.size() != 2 || wheelCombo->isVisible()
             || !fireCheck->isVisible() || !fireCheck->isEnabled()
-            || fireCheck->checkState() != Qt::Unchecked)
+            || fireCheck->checkState() != Qt::Unchecked
+            || !unlockCheck->isVisible() || !unlockCheck->isEnabled()
+            || unlockCheck->checkState() != Qt::Unchecked)
             return 13;
         fireCheck->setCheckState(Qt::Checked);
+        unlockCheck->setCheckState(Qt::Checked);
         QApplication::processEvents();
-        if (!canvas->profile().controls.at(1).fireKey) return 14;
+        if (!canvas->profile().controls.at(1).fireKey
+            || !canvas->profile().controls.at(1).unlockMouse)
+            return 14;
         if (!editor.save()) return 15;
         saved = KeymapProfile::load(key);
         if (saved.controls.size() != 2 || !saved.controls.at(1).fireKey
+            || !saved.controls.at(1).unlockMouse
             || saved.controls.at(1).extraFields.contains(QStringLiteral("rs4aFire"))
+            || saved.controls.at(1).extraFields.contains(QStringLiteral("rs4aUnlockMouse"))
             || saved.controls.at(0).lookWheelMode != LookWheelMode::Zoom)
             return 16;
         const QJsonArray savedControls =
             saved.toJson().value(QStringLiteral("controls")).toArray();
-        if (!savedControls.at(1).toObject().value(QStringLiteral("rs4aFire")).toBool()) return 17;
+        if (!savedControls.at(1).toObject().value(QStringLiteral("rs4aFire")).toBool()
+            || !savedControls.at(1).toObject().value(QStringLiteral("rs4aUnlockMouse")).toBool())
+            return 17;
 
         fireCheck->setCheckState(Qt::Unchecked);
+        unlockCheck->setCheckState(Qt::Unchecked);
         QApplication::processEvents();
-        if (canvas->profile().controls.at(1).fireKey) return 18;
+        if (canvas->profile().controls.at(1).fireKey
+            || canvas->profile().controls.at(1).unlockMouse)
+            return 18;
 
         // 改回视角控件可将滚轮切换为视角上/下；保存后私有字段保留，标准 look 字段不变。
         canvas->setSelectedIndex(0);
         QApplication::processEvents();
         if (!wheelCombo->isVisible() || wheelCombo->currentText() != QStringLiteral("放大/缩小")
-            || fireCheck->isVisible())
+            || fireCheck->isVisible() || unlockCheck->isVisible())
             return 19;
         wheelCombo->setCurrentIndex(lookIndex);
         QMetaObject::invokeMethod(wheelCombo, "activated", Q_ARG(int, lookIndex));
@@ -2161,14 +2177,16 @@ int main(int argc, char **argv)
         saved = KeymapProfile::load(key);
         if (saved.controls.at(0).lookWheelMode != LookWheelMode::LookUpDown
             || saved.controls.at(0).extraFields.contains(QStringLiteral("rs4aWheel"))
-            || saved.controls.at(1).fireKey)
+            || saved.controls.at(1).fireKey || saved.controls.at(1).unlockMouse)
             return 22;
         lookJson = saved.toJson().value(QStringLiteral("controls")).toArray().at(0).toObject();
         if (lookJson.value(QStringLiteral("rs4aWheel")).toString() != QStringLiteral("look")
             || lookJson.contains(QStringLiteral("rs4aFire")))
             return 23;
-        if (!saved.toJson().value(QStringLiteral("controls")).toArray()
-                 .at(1).toObject().value(QStringLiteral("rs4aFire")).isUndefined())
+        const QJsonObject savedTapJson =
+            saved.toJson().value(QStringLiteral("controls")).toArray().at(1).toObject();
+        if (!savedTapJson.value(QStringLiteral("rs4aFire")).isUndefined()
+            || !savedTapJson.value(QStringLiteral("rs4aUnlockMouse")).isUndefined())
             return 24;
 
         editor.close();

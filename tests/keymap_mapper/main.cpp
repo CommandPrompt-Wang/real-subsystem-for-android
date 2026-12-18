@@ -921,6 +921,7 @@ int main(int argc, char** argv)
         fireTap.x = 0.2;
         fireTap.y = 0.2;
         fireTap.fireKey = true;
+        fireTap.unlockMouse = true;
         profile.controls = {look, fireTap};
         QJsonObject json = profile.toJson();
         QJsonArray controls = json.value(QStringLiteral("controls")).toArray();
@@ -928,15 +929,18 @@ int main(int argc, char** argv)
         CHECK(controls.at(0).toObject().value(QStringLiteral("type")).toString() == QStringLiteral("look"));
         CHECK(controls.at(0).toObject().value(QStringLiteral("rs4aWheel")).toString() == QStringLiteral("zoom"));
         CHECK(!controls.at(0).toObject().contains(QStringLiteral("rs4aFire")));
+        CHECK(!controls.at(0).toObject().contains(QStringLiteral("rs4aUnlockMouse")));
         CHECK(controls.at(1).toObject().value(QStringLiteral("rs4aFire")).toBool());
+        CHECK(controls.at(1).toObject().value(QStringLiteral("rs4aUnlockMouse")).toBool());
         CHECK(!controls.at(1).toObject().contains(QStringLiteral("rs4aWheel")));
         KeymapProfile restored = KeymapProfile::fromJson(json);
         CHECK(restored.controls.at(0).lookWheelMode == LookWheelMode::Zoom);
-        CHECK(!restored.controls.at(0).fireKey);
+        CHECK(!restored.controls.at(0).fireKey && !restored.controls.at(0).unlockMouse);
         CHECK(restored.controls.at(0).extraFields.isEmpty());
-        CHECK(restored.controls.at(1).fireKey);
+        CHECK(restored.controls.at(1).fireKey && restored.controls.at(1).unlockMouse);
         CHECK(restored.controls.at(1).lookWheelMode == LookWheelMode::None);
         CHECK(!restored.controls.at(1).extraFields.contains(QStringLiteral("rs4aFire")));
+        CHECK(!restored.controls.at(1).extraFields.contains(QStringLiteral("rs4aUnlockMouse")));
 
         profile.controls[0].lookWheelMode = LookWheelMode::LookUpDown;
         json = profile.toJson();
@@ -1211,6 +1215,90 @@ int main(int argc, char** argv)
             CHECK(events.last().action == 0 && events.last().id == lookId
                   && events.last().pos == QPoint(210, 95));
         }
+    }
+
+    // 按键的私有“解除鼠标锁定”属性：点击后切换式释放/重新锁定，不执行该控件自身的点按。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.25;
+        KeymapControl keyUnlock;
+        keyUnlock.type = KeymapControl::Type::Tap;
+        keyUnlock.key = QStringLiteral("Q");
+        keyUnlock.x = 0.8;
+        keyUnlock.y = 0.2;
+        keyUnlock.unlockMouse = true;
+        KeymapControl mouseUnlock;
+        mouseUnlock.type = KeymapControl::Type::Tap;
+        mouseUnlock.key = QStringLiteral("LButton");
+        mouseUnlock.x = 0.2;
+        mouseUnlock.y = 0.8;
+        mouseUnlock.unlockMouse = true;
+        profile.controls = {look, keyUnlock, mouseUnlock};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        const quint64 lookId = KeymapMapper::pointerIdForControl(0);
+        const quint64 keyTapId = KeymapMapper::pointerIdForControl(1);
+        const quint64 mouseTapId = KeymapMapper::pointerIdForControl(2);
+        // 没有锁定时，专用解锁键不触发自身点按。
+        CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(events.isEmpty());
+
+        CHECK(mapper.handleMouseMove(QPointF(200, 100), frame));
+        CHECK(mapper.isMouseLocked());
+        events.clear();
+        // 键盘解锁键：第一次按释放光标并仅抬起视角触点。
+        CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(mapper.isMouseFree() && !mapper.isMouseLocked());
+        CHECK(events.size() == 1 && events.last().action == 1 && events.last().id == lookId);
+        CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(events.size() == 1);
+        // 再按一次在同一按键上：恢复锁定，不触发该点按控件。
+        CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseFree() && mapper.isMouseLocked());
+        CHECK(events.size() == 2 && events.last().action == 0 && events.last().id == lookId
+              && events.last().pos == QPoint(200, 100));
+        CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
+
+        // 鼠标左键标记为解锁控件：锁定时点击切换为自由光标，不触发 LButton 自身的点按。
+        events.clear();
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(mapper.isMouseFree() && !mapper.isMouseLocked());
+        CHECK(events.size() == 1 && events.last().action == 1 && events.last().id == lookId);
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.size() == 1);
+        // 光标仍在视角区域内时再点一次：重新锁定。
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseFree() && mapper.isMouseLocked());
+        CHECK(events.size() == 2 && events.last().action == 0 && events.last().id == lookId
+              && events.last().pos == QPoint(200, 100));
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        for (const TouchEvent& event : events)
+        {
+            CHECK(event.id != keyTapId && event.id != mouseTapId);
+        }
+        // 解锁后移出视角区域自动结束解除；此时左键作为普通光标点击透传，不触发解锁控件或点按。
+        events.clear();
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(mapper.isMouseFree());
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        events.clear();
+        CHECK(!mapper.handleMouseMove(QPointF(20, 20), frame));
+        CHECK(!mapper.isMouseFree() && !mapper.isMouseLocked());
+        CHECK(!mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(!mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.isEmpty());
+        mapper.releaseAll();
     }
 
     return 0;

@@ -6136,5 +6136,13 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
         <source>开火键</source>
         <translation>Fire button</translation>
     </message>
+    <message>
+        <source>点击后解除（切换式）</source>
+        <translation>Click to release (toggle)</translation>
+    </message>
+    <message>
+        <source>点击后解除鼠标锁定（切换式）：锁定状态下点击释放光标，再点击重新锁定</source>
+        <translation>Release mouse lock when clicked (toggle): while locked, click to free the cursor; click again to relock</translation>
+    </message>
 </context>
 </TS>

@@ -272,6 +272,7 @@ private:
     ElaComboBox* m_pinchDirectionCombo = nullptr;
     ElaComboBox* m_lookWheelCombo = nullptr;
     ElaCheckBox* m_fireKeyCheck = nullptr;
+    ElaCheckBox* m_unlockMouseCheck = nullptr;
     QWidget* m_toXField = nullptr;
     QWidget* m_toYField = nullptr;
     QWidget* m_radiusField = nullptr;

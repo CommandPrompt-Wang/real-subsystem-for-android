@@ -106,6 +106,9 @@ private:
     bool isUnboundLookUnderCursor(const QPointF& framePosition, const QSize& frameSize) const;
     bool isUnlockBinding(const QString& pressed) const;
     bool beginUnlockKeyPress(const QString& pressed);
+    int unlockMouseControlFor(const QString& pressed) const;
+    void toggleMouseUnlockFromControl();
+    bool handleUnlockMouseControlPress(const QString& pressed);
     void setMouseLocked(bool locked, int controlIndex, const QSize& frameSize);
     void moveLookBy(const KeymapControl& control, int controlIndex,
                     const QPointF& delta, const QSize& frameSize);

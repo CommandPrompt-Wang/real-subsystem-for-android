@@ -36,15 +36,15 @@ void drawBadge(QPainter& painter, const QPointF& center, const QString& text)
     }
     QFont font = painter.font();
     font.setBold(true);
-    font.setPixelSize(12);
+    font.setPixelSize(10);
     painter.save();
     painter.setFont(font);
     const QFontMetricsF metrics(font);
-    QRectF box = metrics.boundingRect(text).adjusted(-7.0, -3.0, 7.0, 3.0);
+    QRectF box = metrics.boundingRect(text).adjusted(-5.0, -2.0, 5.0, 2.0);
     box.moveCenter(center);
     painter.setPen(QPen(QColor(255, 255, 255, 70), 1.0));
     painter.setBrush(QColor(0, 0, 0, 185));
-    painter.drawRoundedRect(box, 5.0, 5.0);
+    painter.drawRoundedRect(box, 4.0, 4.0);
     painter.setPen(QColor(255, 255, 255, 240));
     painter.drawText(box, Qt::AlignCenter, text);
     painter.restore();
@@ -125,6 +125,7 @@ void KeymapOverlay::paintEvent(QPaintEvent* event)
         const double radius = visualRadius(control, frameHeight);
         QPen border(accent, 2.0);
         border.setJoinStyle(Qt::RoundJoin);
+        QPointF hintCenter(center.x() + radius, center.y() + radius);
 
         switch (control.type)
         {
@@ -132,7 +133,6 @@ void KeymapOverlay::paintEvent(QPaintEvent* event)
             painter.setPen(border);
             painter.setBrush(fill);
             painter.drawEllipse(center, radius, radius);
-            drawBadge(painter, center, control.keySummary());
             break;
         case KeymapControl::Type::Swipe:
         {
@@ -151,10 +151,10 @@ void KeymapOverlay::paintEvent(QPaintEvent* event)
             painter.setPen(border);
             painter.setBrush(fill);
             painter.drawEllipse(center, radius, radius);
-            painter.drawEllipse(end, qMax(5.0, radius * 0.38), qMax(5.0, radius * 0.38));
-            const QPointF mid((center.x() + end.x()) / 2.0,
-                              (center.y() + end.y()) / 2.0 - radius - 12.0);
-            drawBadge(painter, mid, control.keySummary());
+            const double endRadius = qMax(5.0, radius * 0.38);
+            painter.drawEllipse(end, endRadius, endRadius);
+            hintCenter = QPointF(qMax(center.x() + radius, end.x() + endRadius),
+                                 qMax(center.y() + radius, end.y() + endRadius));
             break;
         }
         case KeymapControl::Type::Joystick:
@@ -166,7 +166,6 @@ void KeymapOverlay::paintEvent(QPaintEvent* event)
             painter.setBrush(fill);
             const double startRadius = qMax(3.0, radius * kJoystickStartFraction);
             painter.drawEllipse(center, startRadius, startRadius);
-            drawBadge(painter, QPointF(center.x(), center.y() + radius + 13.0), control.keySummary());
             break;
         }
         case KeymapControl::Type::Look:
@@ -178,9 +177,9 @@ void KeymapOverlay::paintEvent(QPaintEvent* event)
                              QPointF(center.x() + radius * 0.55, center.y()));
             painter.drawLine(QPointF(center.x(), center.y() - radius * 0.55),
                              QPointF(center.x(), center.y() + radius * 0.55));
-            drawBadge(painter, center, control.keySummary());
             break;
         }
+        drawBadge(painter, hintCenter, control.keySummary());
         painter.restore();
     }
 }

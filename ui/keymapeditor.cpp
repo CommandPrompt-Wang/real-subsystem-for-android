@@ -832,15 +832,15 @@ void KeymapCanvas::drawLabel(QPainter& painter, const QPointF& center, const QSt
     }
     QFont font = painter.font();
     font.setBold(true);
-    font.setPixelSize(12);
+    font.setPixelSize(10);
     painter.save();
     painter.setFont(font);
     const QFontMetricsF metrics(font);
-    QRectF box = metrics.boundingRect(text).adjusted(-7.0, -3.0, 7.0, 3.0);
+    QRectF box = metrics.boundingRect(text).adjusted(-5.0, -2.0, 5.0, 2.0);
     box.moveCenter(center);
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(0, 0, 0, 190));
-    painter.drawRoundedRect(box, 5.0, 5.0);
+    painter.drawRoundedRect(box, 4.0, 4.0);
     painter.setPen(Qt::white);
     painter.drawText(box, Qt::AlignCenter, text);
     painter.restore();
@@ -870,7 +870,7 @@ void KeymapCanvas::drawControl(QPainter& painter, const QRectF& frame, const Key
         painter.drawEllipse(center, qMax(3.0, radius * 0.16), qMax(3.0, radius * 0.16));
         if (control.showHint)
         {
-            drawLabel(painter, QPointF(center.x(), center.y() + radius + 13.0), control.keySummary());
+            drawLabel(painter, QPointF(center.x() + radius, center.y() + radius), control.keySummary());
         }
         break;
     case KeymapControl::Type::Swipe:
@@ -892,10 +892,13 @@ void KeymapCanvas::drawControl(QPainter& painter, const QRectF& frame, const Key
         painter.drawEllipse(center, radius, radius);
         painter.setBrush(QColor(0, 0, 0, 140));
         painter.setPen(border);
-        painter.drawEllipse(end, qMax(7.0, radius * 0.38), qMax(7.0, radius * 0.38));
+        const double endRadius = qMax(7.0, radius * 0.38);
+        painter.drawEllipse(end, endRadius, endRadius);
         if (control.showHint)
         {
-            drawLabel(painter, QPointF(center.x(), center.y() + radius + 13.0), control.keySummary());
+            drawLabel(painter, QPointF(qMax(center.x() + radius, end.x() + endRadius),
+                                       qMax(center.y() + radius, end.y() + endRadius)),
+                      control.keySummary());
         }
         break;
     }
@@ -920,7 +923,7 @@ void KeymapCanvas::drawControl(QPainter& painter, const QRectF& frame, const Key
                          QPointF(center.x() + radius * 0.78, center.y()));
         if (control.showHint)
         {
-            drawLabel(painter, QPointF(center.x(), center.y() + radius + 13.0), control.keySummary());
+            drawLabel(painter, QPointF(center.x() + radius, center.y() + radius), control.keySummary());
         }
         break;
     }
@@ -935,7 +938,7 @@ void KeymapCanvas::drawControl(QPainter& painter, const QRectF& frame, const Key
                          QPointF(center.x(), center.y() + radius * 0.55));
         if (control.showHint)
         {
-            drawLabel(painter, center, control.keySummary());
+            drawLabel(painter, QPointF(center.x() + radius, center.y() + radius), control.keySummary());
         }
         break;
     }
@@ -2255,6 +2258,12 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_fireKeyCheck->setTristate(true);
     m_fireKeyCheck->setToolTip(QCoreApplication::translate(
         "rs4a", "当鼠标未被捕获时不捕获，这独立于解除鼠标锁定"));
+    m_unlockMouseCheck = new ElaCheckBox(
+        QCoreApplication::translate("rs4a", "点击后解除（切换式）"), propertyPanel);
+    m_unlockMouseCheck->setObjectName(QStringLiteral("PropUnlockMouseCheck"));
+    m_unlockMouseCheck->setTristate(true);
+    m_unlockMouseCheck->setToolTip(QCoreApplication::translate(
+        "rs4a", "点击后解除鼠标锁定（切换式）：锁定状态下点击释放光标，再点击重新锁定"));
     m_sensitivitySpin = new ElaDoubleSpinBox(propertyPanel);
     m_sensitivitySpin->setObjectName(QStringLiteral("PropSensitivitySpin"));
     m_sensitivitySpin->setRange(0.05, 20.0);
@@ -2338,6 +2347,8 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "按键"), 12, propertyPanel), keyRow);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "叠加层"), 12, propertyPanel), m_showHintCheck);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "开火键"), 12, propertyPanel), m_fireKeyCheck);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "解除鼠标锁定"), 12, propertyPanel),
+                           m_unlockMouseCheck);
     panelLayout->addLayout(m_propertyForm);
 
     auto* propertyHint =
@@ -2656,6 +2667,37 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
             applyControlFromPanel();
         }
     });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    connect(m_unlockMouseCheck, &QCheckBox::checkStateChanged, this, [this](Qt::CheckState state) {
+        if (m_updatingProperties || state == Qt::PartiallyChecked)
+        {
+            return;
+        }
+        applyControlFromPanel();
+    });
+#else
+    connect(m_unlockMouseCheck, &QCheckBox::stateChanged, this, [this](int state) {
+        if (m_updatingProperties || state == Qt::PartiallyChecked)
+        {
+            return;
+        }
+        applyControlFromPanel();
+    });
+#endif
+    connect(m_unlockMouseCheck, &QCheckBox::clicked, this, [this](bool) {
+        if (m_updatingProperties)
+        {
+            return;
+        }
+        if (m_unlockMouseCheck->checkState() == Qt::PartiallyChecked)
+        {
+            {
+                const QScopedValueRollback<bool> guard(m_updatingProperties, true);
+                m_unlockMouseCheck->setCheckState(Qt::Checked);
+            }
+            applyControlFromPanel();
+        }
+    });
     connect(m_keyEdit, &QLineEdit::editingFinished, this, &KeymapEditorWindow::applyKeyFromPanel);
     connect(m_bindKeyButton, &QPushButton::clicked, this, [this] {
         if (m_canvas && !m_canvas->selectedIndices().isEmpty())
@@ -2921,6 +2963,8 @@ void KeymapEditorWindow::syncPropertyPanel()
         m_lookWheelCombo->setCurrentIndex(-1);
         m_fireKeyCheck->setEnabled(false);
         m_fireKeyCheck->setCheckState(Qt::Unchecked);
+        m_unlockMouseCheck->setEnabled(false);
+        m_unlockMouseCheck->setCheckState(Qt::Unchecked);
         m_propertyType->setText(QCoreApplication::translate("rs4a", "未选择控件"));
         m_xSpin->setValue(0.0);
         m_ySpin->setValue(0.0);
@@ -2942,6 +2986,7 @@ void KeymapEditorWindow::syncPropertyPanel()
         m_propertyForm->setRowVisible(m_pinchDirectionCombo, false);
         m_propertyForm->setRowVisible(m_lookWheelCombo, false);
         m_propertyForm->setRowVisible(m_fireKeyCheck, false);
+        m_propertyForm->setRowVisible(m_unlockMouseCheck, false);
         return;
     }
 
@@ -3087,6 +3132,28 @@ void KeymapEditorWindow::syncPropertyPanel()
     else
     {
         m_fireKeyCheck->setCheckState(Qt::Unchecked);
+    }
+
+    m_propertyForm->setRowVisible(m_unlockMouseCheck, allAction);
+    m_unlockMouseCheck->setEnabled(allAction);
+    if (allAction)
+    {
+        const bool firstUnlock = sel.first()->unlockMouse;
+        bool mixedUnlock = false;
+        for (const KeymapControl* control : sel)
+        {
+            if (control->unlockMouse != firstUnlock)
+            {
+                mixedUnlock = true;
+                break;
+            }
+        }
+        m_unlockMouseCheck->setCheckState(mixedUnlock ? Qt::PartiallyChecked
+                                                      : (firstUnlock ? Qt::Checked : Qt::Unchecked));
+    }
+    else
+    {
+        m_unlockMouseCheck->setCheckState(Qt::Unchecked);
     }
 
     const auto mixedDouble = [&sel](auto getter, double* common) -> bool {
@@ -3392,6 +3459,8 @@ void KeymapEditorWindow::applyControlFromPanel()
     const bool applyInvert = invertState != Qt::PartiallyChecked;
     const Qt::CheckState fireState = m_fireKeyCheck->checkState();
     const bool applyFire = allAction && fireState != Qt::PartiallyChecked;
+    const Qt::CheckState unlockState = m_unlockMouseCheck->checkState();
+    const bool applyUnlock = allAction && unlockState != Qt::PartiallyChecked;
     const QString mixedText = QCoreApplication::translate("rs4a", "[多个值...]");
     const auto spinIsMixed = [&mixedText](QAbstractSpinBox* spin) {
         const QLineEdit* edit = spin ? spin->findChild<QLineEdit*>() : nullptr;
@@ -3453,6 +3522,10 @@ void KeymapEditorWindow::applyControlFromPanel()
         if (applyFire)
         {
             control.fireKey = fireState == Qt::Checked;
+        }
+        if (applyUnlock)
+        {
+            control.unlockMouse = unlockState == Qt::Checked;
         }
         if (allSwipe)
         {
