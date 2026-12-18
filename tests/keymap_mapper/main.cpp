@@ -199,10 +199,18 @@ int main(int argc, char** argv)
         // 半径 50 px，起点在中心外 12% = 6 px 的小圈上。
         CHECK(events.size() == 2 && events[0].action == 0 && events[0].pos == QPoint(200, 94));
         CHECK(events[1].action == 2 && events[1].pos == QPoint(200, 50));
+        // 摇杆到达目标后保持按住：不重复回中起笔，按键自动重复也不产生新事件。
+        pump(120);
+        CHECK(events.size() == 2 && events.last().action == 2
+              && events.last().pos == QPoint(200, 50));
+        CHECK(mapper.handleKey(true, Qt::Key_W, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
         CHECK(mapper.handleKey(true, Qt::Key_D, Qt::NoModifier, frame));
         CHECK(events.size() == 3 && events[2].action == 2);
         CHECK(qAbs(events[2].pos.x() - (200 + 35.36)) <= 1);
         CHECK(qAbs(events[2].pos.y() - (100 - 35.36)) <= 1);
+        pump(80);
+        CHECK(events.size() == 3 && events.last().pos == events[2].pos);
         CHECK(mapper.handleKey(false, Qt::Key_W, Qt::NoModifier, frame));
         CHECK(events.size() == 4 && events[3].action == 2 && events[3].pos == QPoint(250, 100));
         CHECK(mapper.handleKey(false, Qt::Key_D, Qt::NoModifier, frame));
