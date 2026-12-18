@@ -1217,7 +1217,76 @@ int main(int argc, char** argv)
         }
     }
 
-    // 按键的私有“解除鼠标锁定”属性：点击后切换式释放/重新锁定，不执行该控件自身的点按。
+    // 快速拉动视角：大位移分帧向前推进，触点不越过区域、不在同一帧内反复抬落，也不向后跳回；空闲后仍能继续响应。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.25; // 400x200 -> 中心 (200,100)，半径 50，回中阈值 37.5
+        look.sensitivity = 1.0;
+        profile.controls = {look};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleMouseMove(QPointF(200, 100), frame));
+        CHECK(mapper.isMouseLocked());
+        events.clear();
+        // 单次大位移：只做一次回中，剩余位移由定时器分帧推进。
+        CHECK(mapper.handleLockedMouseMove(QPointF(90, 0), frame));
+        CHECK(events.size() == 4);
+        CHECK(events[0].action == 2 && events[0].pos == QPoint(250, 100)); // 向前拖到圆边
+        CHECK(events[1].action == 1 && events[1].pos == QPoint(250, 100)); // 抬起
+        CHECK(events[2].action == 0 && events[2].pos == QPoint(200, 100)); // 回中落笔
+        CHECK(events[3].action == 2 && events[3].pos == QPoint(219, 100)); // 剩余位移只落半程
+        // 余量未落完时继续到来的快速位移先累积，不在同一帧立刻再抬落。
+        CHECK(mapper.handleLockedMouseMove(QPointF(60, 0), frame));
+        CHECK(events.size() == 4);
+        pump(220);
+        int upCount = 0;
+        bool down = true;
+        int lastX = 200;
+        for (const TouchEvent& event : events)
+        {
+            CHECK(event.id == KeymapMapper::pointerIdForControl(0));
+            CHECK(event.pos.y() == 100);
+            CHECK(event.pos.x() >= 200 && event.pos.x() <= 250);
+            if (event.action == 0)
+            {
+                down = true;
+                lastX = event.pos.x();
+            }
+            else if (event.action == 2)
+            {
+                CHECK(down && event.pos.x() >= lastX);
+                lastX = event.pos.x();
+            }
+            else if (event.action == 1)
+            {
+                CHECK(down);
+                ++upCount;
+                down = false;
+            }
+        }
+        // 初始快速位移 + 后续累积位移被拆成多段连续向前的拖拽。
+        CHECK(upCount >= 3);
+        const int settledCount = events.size();
+        pump(60);
+        CHECK(events.size() == settledCount);
+        // 余量排空后线程停在中心；下一次普通移动照常立即响应，不会卡住。
+        CHECK(mapper.handleLockedMouseMove(QPointF(5, 0), frame));
+        CHECK(events.size() == settledCount + 1 && events.last().action == 2
+              && events.last().pos == QPoint(205, 100));
+        mapper.releaseAll();
+    }
+
+    // 按键的私有“解除鼠标锁定”属性：点击同时切换锁定状态并正常执行控件自身的点按，两者不冲突。
     {
         KeymapMapper mapper;
         KeymapProfile profile = enabledProfile();
@@ -1237,6 +1306,7 @@ int main(int argc, char** argv)
         mouseUnlock.key = QStringLiteral("LButton");
         mouseUnlock.x = 0.2;
         mouseUnlock.y = 0.8;
+        mouseUnlock.fireKey = true;
         mouseUnlock.unlockMouse = true;
         profile.controls = {look, keyUnlock, mouseUnlock};
         mapper.setProfile(profile);
@@ -1249,48 +1319,59 @@ int main(int argc, char** argv)
         const quint64 lookId = KeymapMapper::pointerIdForControl(0);
         const quint64 keyTapId = KeymapMapper::pointerIdForControl(1);
         const quint64 mouseTapId = KeymapMapper::pointerIdForControl(2);
-        // 没有锁定时，专用解锁键不触发自身点按。
+        // 没有锁定时，带解锁属性的控件仍照常执行自己的点按。
         CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events.last().action == 0 && events.last().id == keyTapId
+              && events.last().pos == QPoint(320, 40));
         CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
-        CHECK(events.isEmpty());
+        CHECK(events.size() == 2 && events.last().action == 1 && events.last().id == keyTapId);
+        events.clear();
 
         CHECK(mapper.handleMouseMove(QPointF(200, 100), frame));
         CHECK(mapper.isMouseLocked());
         events.clear();
-        // 键盘解锁键：第一次按释放光标并仅抬起视角触点。
+        // 锁定状态下按 Q：抬起视角触点的同时，Q 自己的点按照常落下。
         CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::NoModifier, frame));
         CHECK(mapper.isMouseFree() && !mapper.isMouseLocked());
-        CHECK(events.size() == 1 && events.last().action == 1 && events.last().id == lookId);
+        CHECK(events.size() == 2);
+        CHECK(events[0].action == 1 && events[0].id == lookId && events[0].pos == QPoint(200, 100));
+        CHECK(events[1].action == 0 && events[1].id == keyTapId && events[1].pos == QPoint(320, 40));
         CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
-        CHECK(events.size() == 1);
-        // 再按一次在同一按键上：恢复锁定，不触发该点按控件。
+        CHECK(events.size() == 3 && events.last().action == 1 && events.last().id == keyTapId);
+        // 再按一次 Q：恢复锁定，同时仍执行点按。
+        events.clear();
         CHECK(mapper.handleKey(true, Qt::Key_Q, Qt::NoModifier, frame));
         CHECK(!mapper.isMouseFree() && mapper.isMouseLocked());
-        CHECK(events.size() == 2 && events.last().action == 0 && events.last().id == lookId
-              && events.last().pos == QPoint(200, 100));
+        CHECK(events.size() == 2);
+        CHECK(events[0].action == 0 && events[0].id == lookId && events[0].pos == QPoint(200, 100));
+        CHECK(events[1].action == 0 && events[1].id == keyTapId && events[1].pos == QPoint(320, 40));
         CHECK(mapper.handleKey(false, Qt::Key_Q, Qt::NoModifier, frame));
+        CHECK(events.size() == 3 && events.last().action == 1 && events.last().id == keyTapId);
 
-        // 鼠标左键标记为解锁控件：锁定时点击切换为自由光标，不触发 LButton 自身的点按。
+        // 鼠标左键同时标记为开火键和解锁属性：锁定状态下点击既释放光标，也正常触发 LButton 点按。
         events.clear();
         CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
         CHECK(mapper.isMouseFree() && !mapper.isMouseLocked());
-        CHECK(events.size() == 1 && events.last().action == 1 && events.last().id == lookId);
+        CHECK(events.size() == 2);
+        CHECK(events[0].action == 1 && events[0].id == lookId && events[0].pos == QPoint(200, 100));
+        CHECK(events[1].action == 0 && events[1].id == mouseTapId && events[1].pos == QPoint(80, 160));
         CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
-        CHECK(events.size() == 1);
-        // 光标仍在视角区域内时再点一次：重新锁定。
+        CHECK(events.size() == 3 && events.last().action == 1 && events.last().id == mouseTapId
+              && events.last().pos == QPoint(80, 160));
+        // 光标仍在视角区域内时再点一次：恢复锁定的同时仍触发点按。
+        events.clear();
         CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
         CHECK(!mapper.isMouseFree() && mapper.isMouseLocked());
-        CHECK(events.size() == 2 && events.last().action == 0 && events.last().id == lookId
-              && events.last().pos == QPoint(200, 100));
+        CHECK(events.size() == 2);
+        CHECK(events[0].action == 0 && events[0].id == lookId && events[0].pos == QPoint(200, 100));
+        CHECK(events[1].action == 0 && events[1].id == mouseTapId && events[1].pos == QPoint(80, 160));
         CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
-        for (const TouchEvent& event : events)
-        {
-            CHECK(event.id != keyTapId && event.id != mouseTapId);
-        }
-        // 解锁后移出视角区域自动结束解除；此时左键作为普通光标点击透传，不触发解锁控件或点按。
+        CHECK(events.size() == 3 && events.last().action == 1 && events.last().id == mouseTapId);
+        // 解锁后移出视角区域自动结束解除；此时左键作为普通光标点击透传，不触发控件。
         events.clear();
         CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
         CHECK(mapper.isMouseFree());
+        CHECK(events.size() == 2 && events[1].id == mouseTapId);
         CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
         events.clear();
         CHECK(!mapper.handleMouseMove(QPointF(20, 20), frame));

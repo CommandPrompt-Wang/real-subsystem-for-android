@@ -105,7 +105,7 @@ struct KeymapControl
     LookWheelMode lookWheelMode = LookWheelMode::None;
     /// RSA 私有“开火键”：鼠标未被捕获时不捕获该控件的触发键。
     bool fireKey = false;
-    /// RSA 私有“解除鼠标锁定”：触发后切换式释放/恢复鼠标锁定，不执行控件自身的触摸。
+    /// RSA 私有“解除鼠标锁定”：触发时切换式释放/恢复鼠标锁定，并照常执行控件自身动作。
     bool unlockMouse = false;
     /// 叠加提示与该控件自身的透明度，0.01..1.0。
     double opacity = 1.0;

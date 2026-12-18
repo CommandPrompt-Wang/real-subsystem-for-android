@@ -490,22 +490,14 @@ bool KeymapMapper::handleUnlockMouseControlPress(const QString& pressed)
     }
     if (m_unlockFree && m_unlockHoldActive)
     {
-        m_consumedKeys.insert(pressed);
-        return true;
-    }
-    if (m_mouseLocked || m_unlockFree)
-    {
-        m_consumedKeys.insert(pressed);
-        toggleMouseUnlockFromControl();
-        return true;
-    }
-    if (isMouseButtonName(pressed) && hasLookControl())
-    {
-        // 鼠标未被捕获时，这个鼠标键属于普通光标，由通用透传逻辑交给 Android。
         return false;
     }
-    // 专用解锁控件在无需解除锁定时也不执行自身的点按/滑动。
-    m_consumedKeys.insert(pressed);
+    if (!m_mouseLocked && !m_unlockFree)
+    {
+        return false;
+    }
+    // 只切换鼠标锁定状态；该控件自身的点按/滑动仍照常执行，两者互不冲突。
+    toggleMouseUnlockFromControl();
     return true;
 }
 
@@ -544,13 +536,13 @@ void KeymapMapper::moveLookBy(const KeymapControl& control, int controlIndex,
     {
         return;
     }
+    Q_UNUSED(controlIndex);
     const double sensitivity = qBound(0.05, control.sensitivity, 20.0);
-    m_lookOffset += delta * sensitivity;
-    const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
     const double radiusPixels = qMax(8.0, control.radius * qMax(1, frameSize.height()));
-    if (m_lookWheelZoom.active && m_lookWheelZoom.controlIndex == controlIndex)
+    if (m_lookWheelZoom.active && m_lookWheelZoom.controlIndex == m_lookControl)
     {
         // 缩放期间视角盘的鼠标偏移加到滚轮双指上，不再保留单独的视角触点。
+        m_lookOffset += delta * sensitivity;
         const double maxOffset = qMax(4.0, radiusPixels * 0.95);
         const double offsetLength = std::sqrt(m_lookOffset.x() * m_lookOffset.x()
                                               + m_lookOffset.y() * m_lookOffset.y());
@@ -565,27 +557,73 @@ void KeymapMapper::moveLookBy(const KeymapControl& control, int controlIndex,
         updateLookWheelZoom(progress);
         return;
     }
+    const bool hadPending = !m_lookPending.isNull();
+    m_lookPending += delta * sensitivity;
+    if (hadPending)
+    {
+        // 上一次快速移动留下的余量还没落完：先累积，由 16ms 定时器逐帧推进，避免同一帧内反复落笔/抬笔。
+        ensureTimer();
+        return;
+    }
+    applyLookPending();
+}
+
+void KeymapMapper::applyLookPending()
+{
+    if (m_lookPending.isNull())
+    {
+        return;
+    }
+    if (m_lookControl < 0 || m_lookControl >= m_profile.controls.size()
+        || m_lookFrameSize.isEmpty())
+    {
+        m_lookPending = QPointF(0.0, 0.0);
+        return;
+    }
+    const KeymapControl& control = m_profile.controls.at(m_lookControl);
+    const QSize frameSize = m_lookFrameSize;
+    const QPointF center = normalizedToPixel(control.x, control.y, frameSize);
+    const double radiusPixels = qMax(8.0, control.radius * qMax(1, frameSize.height()));
     // 在到达区域边缘前重新落笔，给鼠标继续移动留出余量。
     const double recenterPixels = qMax(4.0, radiusPixels * 0.75);
-    const double length = std::sqrt(m_lookOffset.x() * m_lookOffset.x()
-                                    + m_lookOffset.y() * m_lookOffset.y());
-    if (length >= recenterPixels)
+    const QPointF target = m_lookOffset + m_lookPending;
+    const double length = std::sqrt(target.x() * target.x() + target.y() * target.y());
+    if (length < recenterPixels)
     {
-        const QPointF direction = m_lookOffset / length;
-        const QPointF boundary = center + direction * radiusPixels;
-        sendTouch(controlIndex, 2, boundary, frameSize);
-        releaseTouch(controlIndex);
-        const QPointF residual = m_lookOffset - direction * recenterPixels;
-        sendTouch(controlIndex, 0, center, frameSize);
-        m_lookOffset = residual;
-        if (!m_lookOffset.isNull())
-        {
-            sendTouch(controlIndex, 2, center + m_lookOffset, frameSize);
-        }
+        m_lookOffset = target;
+        m_lookPending = QPointF(0.0, 0.0);
+        sendTouch(m_lookControl, 2, center + m_lookOffset, frameSize);
+        return;
+    }
+
+    const QPointF direction = target / length;
+    const QPointF boundary = center + direction * radiusPixels;
+    sendTouch(m_lookControl, 2, boundary, frameSize);
+    releaseTouch(m_lookControl);
+    const double remainingLength = length - recenterPixels;
+    m_lookPending = QPointF(0.0, 0.0);
+    QPointF residual;
+    if (remainingLength < recenterPixels)
+    {
+        residual = direction * remainingLength;
     }
     else
     {
-        sendTouch(controlIndex, 2, center + m_lookOffset, frameSize);
+        // 一次快速拉动可能超过一整段可落笔距离：本次只回中一次并落到半程，
+        // 剩余位移留到后续帧继续向前推进，不能落到圆外再反向跳回。
+        const double appliedLength = recenterPixels * 0.5;
+        residual = direction * appliedLength;
+        m_lookPending = direction * (remainingLength - appliedLength);
+    }
+    sendTouch(m_lookControl, 0, center, frameSize);
+    m_lookOffset = residual;
+    if (!residual.isNull())
+    {
+        sendTouch(m_lookControl, 2, center + residual, frameSize);
+    }
+    if (!m_lookPending.isNull())
+    {
+        ensureTimer();
     }
 }
 
@@ -645,6 +683,7 @@ void KeymapMapper::startLookWheelZoom(int controlIndex, bool zoomIn, const QSize
     {
         finishLookWheelZoom(false);
     }
+    m_lookPending = QPointF(0.0, 0.0);
     if (m_touches.contains(controlIndex))
     {
         releaseTouch(controlIndex);
@@ -752,6 +791,7 @@ void KeymapMapper::startLook(int controlIndex, const QSize& frameSize)
 void KeymapMapper::stopLook()
 {
     finishLookWheelZoom(false);
+    m_lookPending = QPointF(0.0, 0.0);
     const int control = m_lookControl;
     if (control >= 0)
     {
@@ -775,7 +815,7 @@ bool KeymapMapper::hasBoundKey(const QString& pressed) const
     }
     for (const KeymapControl& control : m_profile.controls)
     {
-        if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
+        if (control.fireKey && !m_mouseLocked)
         {
             continue;
         }
@@ -859,13 +899,11 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
         {
             return true;
         }
-        if (handleUnlockMouseControlPress(pressed))
-        {
-            return true;
-        }
+        const bool toggledUnlock = handleUnlockMouseControlPress(pressed);
+        const bool capturedForPress = m_mouseLocked || toggledUnlock;
         const ParsedChord eventChord = parseChord(pressed);
         const unsigned availableModifiers = chorded ? heldModifiers : 0;
-        if (isMouseButtonName(pressed) && hasLookControl() && !m_mouseLocked)
+        if (!toggledUnlock && isMouseButtonName(pressed) && hasLookControl() && !m_mouseLocked)
         {
             // 与 WSA-Next 一致：有视角控件但鼠标未被捕获时，鼠标按键属于普通光标，不触发映射。
             bool activatesLookKey = false;
@@ -894,11 +932,7 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
         {
             for (const KeymapControl& control : m_profile.controls)
             {
-                if (control.unlockMouse)
-                {
-                    continue;
-                }
-                if (control.fireKey && !m_mouseLocked)
+                if (control.fireKey && !capturedForPress)
                 {
                     continue;
                 }
@@ -922,7 +956,7 @@ bool KeymapMapper::handleButtonLike(bool down, const QString& pressed, unsigned 
         for (int i = 0; i < m_profile.controls.size(); ++i)
         {
             const KeymapControl& control = m_profile.controls.at(i);
-            if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
+            if (control.fireKey && !capturedForPress)
             {
                 continue;
             }
@@ -1163,22 +1197,8 @@ bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
             return true;
         }
     }
-    {
-        const QString pressedWheel = KeymapKeys::withModifiers(wheelBase, modifiers);
-        if (unlockMouseControlFor(pressedWheel) >= 0)
-        {
-            if (m_unlockFree && m_unlockHoldActive)
-            {
-                return true;
-            }
-            if (m_mouseLocked || m_unlockFree)
-            {
-                toggleMouseUnlockFromControl();
-                return true;
-            }
-            return !(hasLookControl() && !m_mouseLocked);
-        }
-    }
+    const bool toggledUnlock =
+        handleUnlockMouseControlPress(KeymapKeys::withModifiers(wheelBase, modifiers));
     if (vScroll != 0.0f && m_mouseLocked && m_lookControl >= 0
         && m_lookControl < m_profile.controls.size())
     {
@@ -1202,10 +1222,11 @@ bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
             }
         }
     }
+    const bool capturedForWheel = m_mouseLocked || toggledUnlock;
     int bestSpecificity = -1;
     for (const KeymapControl& control : m_profile.controls)
     {
-        if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
+        if (control.fireKey && !capturedForWheel)
         {
             continue;
         }
@@ -1230,7 +1251,7 @@ bool KeymapMapper::handleMouseWheel(float hScroll, float vScroll,
     for (int i = 0; i < m_profile.controls.size(); ++i)
     {
         const KeymapControl& control = m_profile.controls.at(i);
-        if (control.unlockMouse || (control.fireKey && !m_mouseLocked))
+        if (control.fireKey && !capturedForWheel)
         {
             continue;
         }
@@ -1387,7 +1408,8 @@ bool KeymapMapper::handleLockedMouseMove(const QPointF& frameDelta, const QSize&
 void KeymapMapper::ensureTimer()
 {
     if (m_timer && !m_timer->isActive()
-        && (!m_swipes.isEmpty() || !m_timedTaps.isEmpty() || m_lookWheelZoom.active))
+        && (!m_swipes.isEmpty() || !m_timedTaps.isEmpty() || m_lookWheelZoom.active
+            || !m_lookPending.isNull()))
     {
         m_timer->start();
     }
@@ -1396,6 +1418,10 @@ void KeymapMapper::ensureTimer()
 void KeymapMapper::tick()
 {
     const qint64 now = m_clock.elapsed();
+    if (m_lookControl >= 0 && !m_lookPending.isNull())
+    {
+        applyLookPending();
+    }
     if (m_lookWheelZoom.active)
     {
         const LookWheelZoomState state = m_lookWheelZoom;
@@ -1441,7 +1467,8 @@ void KeymapMapper::tick()
             m_timedTaps.remove(index);
         }
     }
-    if (m_swipes.isEmpty() && m_timedTaps.isEmpty() && !m_lookWheelZoom.active)
+    if (m_swipes.isEmpty() && m_timedTaps.isEmpty() && !m_lookWheelZoom.active
+        && m_lookPending.isNull())
     {
         m_timer->stop();
     }
@@ -1458,6 +1485,7 @@ void KeymapMapper::releaseAllTouches(bool clearKeys)
     m_lookWheelZoom = LookWheelZoomState{};
     m_lookControl = -1;
     m_lookOffset = QPointF(0.0, 0.0);
+    m_lookPending = QPointF(0.0, 0.0);
     m_lookFrameSize = QSize();
     m_lastFrameSize = QSize();
     m_hasLastMouse = false;

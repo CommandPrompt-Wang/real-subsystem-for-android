@@ -112,6 +112,7 @@ private:
     void setMouseLocked(bool locked, int controlIndex, const QSize& frameSize);
     void moveLookBy(const KeymapControl& control, int controlIndex,
                     const QPointF& delta, const QSize& frameSize);
+    void applyLookPending();
     void startLookWheelZoom(int controlIndex, bool zoomIn, const QSize& frameSize);
     QPointF lookWheelZoomFingerPosition(int finger, double progress) const;
     void updateLookWheelZoom(double progress);
@@ -143,6 +144,7 @@ private:
 
     int m_lookControl = -1;
     QPointF m_lookOffset;
+    QPointF m_lookPending;
     QPointF m_lastMousePosition;
     QSize m_lookFrameSize;
     QSize m_lastFrameSize;
