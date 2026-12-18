@@ -1852,11 +1852,14 @@ int main(int argc, char **argv)
         editor.show();
         QApplication::processEvents();
         KeymapCanvas* canvas = editor.canvas();
-        auto* addIn = editor.findChild<ElaPushButton*>(QStringLiteral("AddPinchInButton"));
-        auto* addOut = editor.findChild<ElaPushButton*>(QStringLiteral("AddPinchOutButton"));
+        auto* addPinch = editor.findChild<ElaPushButton*>(QStringLiteral("AddPinchButton"));
+        auto* dirCombo = editor.findChild<ElaComboBox*>(QStringLiteral("PropPinchDirectionCombo"));
         auto* deleteButton = editor.findChild<ElaPushButton*>(QStringLiteral("DeleteControlButton"));
         auto* propType = editor.findChild<ElaText*>(QStringLiteral("PropTypeLabel"));
-        if (!canvas || !addIn || !addOut || !deleteButton || !propType) return 3;
+        if (!canvas || !addPinch || !dirCombo || !deleteButton || !propType) return 3;
+        if (editor.findChild<ElaPushButton*>(QStringLiteral("AddPinchInButton"))
+            || editor.findChild<ElaPushButton*>(QStringLiteral("AddPinchOutButton")))
+            return 3;
 
         const auto pairSpan = [](const KeymapControl& a, const KeymapControl& b, bool end) {
             const QSize frame(320, 200);
@@ -1872,8 +1875,8 @@ int main(int argc, char **argv)
             QApplication::sendEvent(canvas, &event);
         };
 
-        // 内滑预设：一次生成两个普通 Swipe，同键、同组合标识、不同手指序号。
-        addIn->click();
+        // 双指预设：只多一个“+ 双指”按钮，一次生成两个普通 Swipe，默认内滑，同键、同组合标识、不同手指序号。
+        addPinch->click();
         QApplication::processEvents();
         KeymapProfile profile = canvas->profile();
         if (profile.controls.size() != 2) return 4;
@@ -1893,6 +1896,9 @@ int main(int argc, char **argv)
         if (pairSpan(inLeft, inRight, true) >= pairSpan(inLeft, inRight, false) * 0.5) return 11;
         if (canvas->selectedIndices() != QList<int>({0, 1}) || canvas->selectedIndex() != -1) return 12;
         if (!propType->text().contains(QStringLiteral("双指内滑"))) return 13;
+        if (!dirCombo->isVisible() || !dirCombo->isEnabled()
+            || dirCombo->currentText() != QStringLiteral("内滑"))
+            return 35;
 
         // 拖动任一手指的起点/箭身：整组平移，相对位置保持不变。
         const QPointF grab = canvas->frameToWidget((inLeft.x + inLeft.toX) * 0.5,
@@ -1979,35 +1985,191 @@ int main(int argc, char **argv)
                 return 25;
         }
 
-        // 外滑预设：独立的新组合，两指由内向外张开。
-        addOut->click();
+        // 属性里选“外滑”：两指起点终点互换变为由内向外张开，整组共用按键与元数据不变。
+        const int outIndex = dirCombo->findText(QStringLiteral("外滑"));
+        const int inIndex = dirCombo->findText(QStringLiteral("内滑"));
+        if (outIndex < 0 || inIndex < 0) return 26;
+        dirCombo->setCurrentIndex(outIndex);
+        QMetaObject::invokeMethod(dirCombo, "activated", Q_ARG(int, outIndex));
         QApplication::processEvents();
         profile = canvas->profile();
-        if (profile.controls.size() != 4) return 26;
-        const KeymapControl outLeft = profile.controls.at(2);
-        const KeymapControl outRight = profile.controls.at(3);
-        if (!outLeft.gesture.isValid() || !outLeft.gesture.sameGroup(outRight.gesture)
-            || outLeft.gesture.group == saved.controls.at(0).gesture.group
-            || outLeft.gesture.finger != 0 || outRight.gesture.finger != 1)
+        const KeymapControl outLeft = profile.controls.at(0);
+        const KeymapControl outRight = profile.controls.at(1);
+        if (qAbs(outLeft.x - bentLeft.toX) > 1e-6 || qAbs(outLeft.toX - bentLeft.x) > 1e-6
+            || qAbs(outLeft.y - bentLeft.toY) > 1e-6 || qAbs(outLeft.toY - bentLeft.y) > 1e-6
+            || qAbs(outRight.x - bentRight.toX) > 1e-6 || qAbs(outRight.toX - bentRight.x) > 1e-6
+            || qAbs(outRight.y - bentRight.toY) > 1e-6 || qAbs(outRight.toY - bentRight.y) > 1e-6)
             return 27;
         if (outLeft.x <= outLeft.toX || outRight.x >= outRight.toX) return 28;
         if (pairSpan(outLeft, outRight, true) <= pairSpan(outLeft, outRight, false) * 2.0) return 29;
-        if (canvas->selectedIndices() != QList<int>({2, 3})) return 30;
-        if (!propType->text().contains(QStringLiteral("双指外滑"))) return 31;
+        if (!outLeft.gesture.sameGroup(outRight.gesture) || outLeft.key != QStringLiteral("F")
+            || outRight.key != QStringLiteral("F") || dirCombo->currentIndex() != outIndex
+            || !propType->text().contains(QStringLiteral("双指外滑")))
+            return 30;
+        if (!editor.save()) return 31;
+        KeymapProfile outwardSaved = KeymapProfile::load(key);
+        if (outwardSaved.controls.size() != 2
+            || !outwardSaved.controls.at(0).gesture.sameGroup(outwardSaved.controls.at(1).gesture)
+            || qAbs(outwardSaved.controls.at(0).x - outLeft.x) > 1e-6
+            || qAbs(outwardSaved.controls.at(0).toX - outLeft.toX) > 1e-6)
+            return 32;
 
-        // 单独点选组合中的任意一个，整组一起选中；删除选中则两个滑动一起删除。
+        // 再切回内滑，几何恢复；属性下拉框与标题同步。
+        dirCombo->setCurrentIndex(inIndex);
+        QMetaObject::invokeMethod(dirCombo, "activated", Q_ARG(int, inIndex));
+        QApplication::processEvents();
+        profile = canvas->profile();
+        if (qAbs(profile.controls.at(0).x - bentLeft.x) > 1e-6
+            || qAbs(profile.controls.at(0).toX - bentLeft.toX) > 1e-6
+            || qAbs(profile.controls.at(1).x - bentRight.x) > 1e-6
+            || qAbs(profile.controls.at(1).toX - bentRight.toX) > 1e-6
+            || dirCombo->currentIndex() != inIndex
+            || !propType->text().contains(QStringLiteral("双指内滑")))
+            return 33;
+
+        // 再点同一个“+ 双指”：独立的新组合，默认内滑。
+        addPinch->click();
+        QApplication::processEvents();
+        profile = canvas->profile();
+        if (profile.controls.size() != 4) return 34;
+        const KeymapControl newLeft = profile.controls.at(2);
+        const KeymapControl newRight = profile.controls.at(3);
+        if (!newLeft.gesture.isValid() || !newLeft.gesture.sameGroup(newRight.gesture)
+            || newLeft.gesture.group == outwardSaved.controls.at(0).gesture.group
+            || newLeft.gesture.finger != 0 || newRight.gesture.finger != 1)
+            return 35;
+        if (newLeft.x >= newLeft.toX || newRight.x <= newRight.toX) return 36;
+        if (pairSpan(newLeft, newRight, true) >= pairSpan(newLeft, newRight, false) * 0.5) return 37;
+        if (canvas->selectedIndices() != QList<int>({2, 3})) return 38;
+        if (!propType->text().contains(QStringLiteral("双指内滑")) || dirCombo->currentIndex() != inIndex)
+            return 39;
+
+        // 单独点选组合中的任意一个，整组一起选中；删除选中则两个滑动一起删除，第一组不受影响。
         canvas->setSelectedIndex(-1);
         canvas->setSelectedIndex(2);
         QApplication::processEvents();
-        if (canvas->selectedIndices() != QList<int>({2, 3})) return 32;
+        if (canvas->selectedIndices() != QList<int>({2, 3})) return 40;
         deleteButton->click();
         QApplication::processEvents();
         profile = canvas->profile();
         if (profile.controls.size() != 2
-            || profile.controls.at(0).gesture.group != saved.controls.at(0).gesture.group
-            || profile.controls.at(1).gesture.group != saved.controls.at(1).gesture.group)
-            return 33;
-        if (!editor.save()) return 34;
+            || profile.controls.at(0).gesture.group != outwardSaved.controls.at(0).gesture.group
+            || profile.controls.at(1).gesture.group != outwardSaved.controls.at(1).gesture.group)
+            return 41;
+        if (!editor.save()) return 42;
+
+        editor.close();
+        QApplication::processEvents();
+        KeymapProfile::clearAll();
+        QStandardPaths::setTestModeEnabled(false);
+        return 0;
+    }
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-look-props")) {
+        QTemporaryDir temp;
+        if (!temp.isValid()) return 1;
+        QStandardPaths::setTestModeEnabled(true);
+        QFile::remove(KeymapProfile::databasePath());
+        QDir(KeymapProfile::directoryPath()).removeRecursively();
+
+        const QString key = QStringLiteral("com.example.lookprops");
+        KeymapProfile seed;
+        seed.package = key;
+        if (!seed.save(key)) return 2;
+        QImage snapshot(320, 200, QImage::Format_RGB32);
+        snapshot.fill(Qt::black);
+
+        KeymapEditorWindow editor(key, snapshot);
+        editor.resize(1100, 760);
+        editor.show();
+        QApplication::processEvents();
+        KeymapCanvas* canvas = editor.canvas();
+        auto* addLook = editor.findChild<ElaPushButton*>(QStringLiteral("AddLookButton"));
+        auto* addTap = editor.findChild<ElaPushButton*>(QStringLiteral("AddTapButton"));
+        auto* wheelCombo = editor.findChild<ElaComboBox*>(QStringLiteral("PropLookWheelCombo"));
+        auto* fireCheck = editor.findChild<ElaCheckBox*>(QStringLiteral("PropFireKeyCheck"));
+        if (!canvas || !addLook || !addTap || !wheelCombo || !fireCheck) return 3;
+        if (fireCheck->toolTip() != QStringLiteral("当鼠标未被捕获时不捕获，这独立于解除鼠标锁定")) return 4;
+        if (wheelCombo->count() != 3 || wheelCombo->itemText(0) != QStringLiteral("无")
+            || wheelCombo->itemText(1) != QStringLiteral("视角上/下")
+            || wheelCombo->itemText(2) != QStringLiteral("放大/缩小"))
+            return 5;
+        if (wheelCombo->isVisible() || fireCheck->isVisible()) return 6;
+
+        // 视角控件：滚轮属性可选无 / 视角上/下 / 放大/缩小；开火键对视角控件隐藏。
+        addLook->click();
+        QApplication::processEvents();
+        if (canvas->profile().controls.size() != 1 || !wheelCombo->isVisible()
+            || !wheelCombo->isEnabled() || wheelCombo->currentText() != QStringLiteral("无")
+            || fireCheck->isVisible())
+            return 7;
+        const int zoomIndex = wheelCombo->findText(QStringLiteral("放大/缩小"));
+        const int lookIndex = wheelCombo->findText(QStringLiteral("视角上/下"));
+        const int noneIndex = wheelCombo->findText(QStringLiteral("无"));
+        if (zoomIndex < 0 || lookIndex < 0 || noneIndex < 0) return 8;
+        wheelCombo->setCurrentIndex(zoomIndex);
+        QMetaObject::invokeMethod(wheelCombo, "activated", Q_ARG(int, zoomIndex));
+        QApplication::processEvents();
+        if (canvas->profile().controls.at(0).lookWheelMode != LookWheelMode::Zoom) return 9;
+        if (!editor.save()) return 10;
+        KeymapProfile saved = KeymapProfile::load(key);
+        if (saved.controls.size() != 1 || saved.controls.at(0).lookWheelMode != LookWheelMode::Zoom)
+            return 11;
+        QJsonObject lookJson = saved.toJson().value(QStringLiteral("controls")).toArray()
+                                   .at(0).toObject();
+        if (lookJson.value(QStringLiteral("type")).toString() != QStringLiteral("look")
+            || lookJson.value(QStringLiteral("rs4aWheel")).toString() != QStringLiteral("zoom")
+            || lookJson.contains(QStringLiteral("rs4aFire")))
+            return 12;
+
+        // 点按/滑动：显示“开火键”，实时写回 rs4aFire；与解除鼠标锁定配置无关。
+        addTap->click();
+        QApplication::processEvents();
+        if (canvas->profile().controls.size() != 2 || wheelCombo->isVisible()
+            || !fireCheck->isVisible() || !fireCheck->isEnabled()
+            || fireCheck->checkState() != Qt::Unchecked)
+            return 13;
+        fireCheck->setCheckState(Qt::Checked);
+        QApplication::processEvents();
+        if (!canvas->profile().controls.at(1).fireKey) return 14;
+        if (!editor.save()) return 15;
+        saved = KeymapProfile::load(key);
+        if (saved.controls.size() != 2 || !saved.controls.at(1).fireKey
+            || saved.controls.at(1).extraFields.contains(QStringLiteral("rs4aFire"))
+            || saved.controls.at(0).lookWheelMode != LookWheelMode::Zoom)
+            return 16;
+        const QJsonArray savedControls =
+            saved.toJson().value(QStringLiteral("controls")).toArray();
+        if (!savedControls.at(1).toObject().value(QStringLiteral("rs4aFire")).toBool()) return 17;
+
+        fireCheck->setCheckState(Qt::Unchecked);
+        QApplication::processEvents();
+        if (canvas->profile().controls.at(1).fireKey) return 18;
+
+        // 改回视角控件可将滚轮切换为视角上/下；保存后私有字段保留，标准 look 字段不变。
+        canvas->setSelectedIndex(0);
+        QApplication::processEvents();
+        if (!wheelCombo->isVisible() || wheelCombo->currentText() != QStringLiteral("放大/缩小")
+            || fireCheck->isVisible())
+            return 19;
+        wheelCombo->setCurrentIndex(lookIndex);
+        QMetaObject::invokeMethod(wheelCombo, "activated", Q_ARG(int, lookIndex));
+        QApplication::processEvents();
+        if (canvas->profile().controls.at(0).lookWheelMode != LookWheelMode::LookUpDown)
+            return 20;
+        if (!editor.save()) return 21;
+        saved = KeymapProfile::load(key);
+        if (saved.controls.at(0).lookWheelMode != LookWheelMode::LookUpDown
+            || saved.controls.at(0).extraFields.contains(QStringLiteral("rs4aWheel"))
+            || saved.controls.at(1).fireKey)
+            return 22;
+        lookJson = saved.toJson().value(QStringLiteral("controls")).toArray().at(0).toObject();
+        if (lookJson.value(QStringLiteral("rs4aWheel")).toString() != QStringLiteral("look")
+            || lookJson.contains(QStringLiteral("rs4aFire")))
+            return 23;
+        if (!saved.toJson().value(QStringLiteral("controls")).toArray()
+                 .at(1).toObject().value(QStringLiteral("rs4aFire")).isUndefined())
+            return 24;
 
         editor.close();
         QApplication::processEvents();

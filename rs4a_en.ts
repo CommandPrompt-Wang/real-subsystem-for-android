@@ -6061,28 +6061,32 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
         <translation>Failed to register UHID touchscreen; mapped touches fall back to scrcpy injection</translation>
     </message>
     <message>
-        <source>+ 双指内</source>
-        <translation>+ Pinch in</translation>
+        <source>+ 双指</source>
+        <translation>+ Two-finger</translation>
     </message>
     <message>
-        <source>+ 双指外</source>
-        <translation>+ Pinch out</translation>
+        <source>添加双指滑动组合（两个同键滑动），添加后在右侧属性中选择内滑或外滑</source>
+        <translation>Add a two-finger swipe group (two swipes sharing one key), then choose pinch-in or pinch-out in the properties panel</translation>
     </message>
     <message>
-        <source>添加双指内滑预设：两个同键滑动组成一组，由外向内捏合</source>
-        <translation>Add a pinch-in preset: two swipes on the same key in one group, pinching from outside to inside</translation>
+        <source>已添加双指滑动组合：在右侧属性选择内滑或外滑；拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键</source>
+        <translation>Two-finger swipe added: choose pinch-in or pinch-out in the properties panel; drag a start point to move the group, drag an end arrow to adjust either finger's path, or double-click to bind a shared key</translation>
     </message>
     <message>
-        <source>添加双指外滑预设：两个同键滑动组成一组，由内向外张开</source>
-        <translation>Add a pinch-out preset: two swipes on the same key in one group, spreading from inside to outside</translation>
+        <source>双指滑动的方向：内滑为两指捏合，外滑为两指张开</source>
+        <translation>Two-finger swipe direction: pinch-in closes the fingers, pinch-out spreads them</translation>
     </message>
     <message>
-        <source>已添加双指内滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键</source>
-        <translation>Two-finger pinch-in added: drag a start point to move the whole group, drag an end arrow to adjust either finger's path, or double-click to bind a shared key</translation>
+        <source>方向</source>
+        <translation>Direction</translation>
     </message>
     <message>
-        <source>已添加双指外滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键</source>
-        <translation>Two-finger pinch-out added: drag a start point to move the whole group, drag an end arrow to adjust either finger's path, or double-click to bind a shared key</translation>
+        <source>内滑</source>
+        <translation>Pinch in</translation>
+    </message>
+    <message>
+        <source>外滑</source>
+        <translation>Pinch out</translation>
     </message>
     <message>
         <source>双指滑动：按下按键/鼠标按键或滚轮（如 E、Ctrl+Q 或 RButton），两个滑动将共用此按键，短按 Esc 绑定 Escape，长按 Esc 取消</source>
@@ -6099,6 +6103,38 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
     <message>
         <source>双指外滑</source>
         <translation>Two-finger pinch-out</translation>
+    </message>
+    <message>
+        <source>无</source>
+        <translation>None</translation>
+    </message>
+    <message>
+        <source>视角上/下</source>
+        <translation>Look up/down</translation>
+    </message>
+    <message>
+        <source>放大/缩小</source>
+        <translation>Zoom in/out</translation>
+    </message>
+    <message>
+        <source>视角控件激活时鼠标滚轮的作用：无、单指视角上/下，或双指放大/缩小</source>
+        <translation>Action of the mouse wheel while the look control is active: none, one-finger look up/down, or two-finger zoom in/out</translation>
+    </message>
+    <message>
+        <source>仅在鼠标捕获时触发</source>
+        <translation>Trigger only while mouse is captured</translation>
+    </message>
+    <message>
+        <source>当鼠标未被捕获时不捕获，这独立于解除鼠标锁定</source>
+        <translation>Do not capture while the mouse is not captured; this is independent of releasing mouse lock</translation>
+    </message>
+    <message>
+        <source>鼠标滚轮</source>
+        <translation>Mouse wheel</translation>
+    </message>
+    <message>
+        <source>开火键</source>
+        <translation>Fire button</translation>
     </message>
 </context>
 </TS>

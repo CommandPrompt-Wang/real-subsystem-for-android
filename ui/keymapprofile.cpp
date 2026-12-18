@@ -647,6 +647,16 @@ QJsonObject KeymapControl::toJson() const
         meta.insert(QStringLiteral("finger"), gesture.finger);
         obj.insert(QStringLiteral("rs4aGesture"), meta);
     }
+    if (type == Type::Look && lookWheelMode != LookWheelMode::None)
+    {
+        obj.insert(QStringLiteral("rs4aWheel"),
+                   lookWheelMode == LookWheelMode::Zoom ? QStringLiteral("zoom")
+                                                        : QStringLiteral("look"));
+    }
+    if (fireKey)
+    {
+        obj.insert(QStringLiteral("rs4aFire"), true);
+    }
     return obj;
 }
 
@@ -727,6 +737,20 @@ bool KeymapControl::fromJson(const QJsonObject& input, KeymapControl* out)
     {
         control.gesture = KeymapGestureMeta{};
     }
+    control.lookWheelMode = LookWheelMode::None;
+    if (parsedType == Type::Look)
+    {
+        const QString wheel = input.value(QStringLiteral("rs4aWheel")).toString();
+        if (wheel == QLatin1String("zoom") || wheel == QLatin1String("zoomInOut"))
+        {
+            control.lookWheelMode = LookWheelMode::Zoom;
+        }
+        else if (wheel == QLatin1String("look") || wheel == QLatin1String("lookUpDown"))
+        {
+            control.lookWheelMode = LookWheelMode::LookUpDown;
+        }
+    }
+    control.fireKey = input.value(QStringLiteral("rs4aFire")).toBool(false);
 
     control.extraFields = input;
     removeKnown(control.extraFields, "type");
@@ -743,6 +767,8 @@ bool KeymapControl::fromJson(const QJsonObject& input, KeymapControl* out)
     removeKnown(control.extraFields, "showHint");
     removeKnown(control.extraFields, "rs4aUnits");
     removeKnown(control.extraFields, "rs4aGesture");
+    removeKnown(control.extraFields, "rs4aWheel");
+    removeKnown(control.extraFields, "rs4aFire");
 
     *out = control;
     return true;

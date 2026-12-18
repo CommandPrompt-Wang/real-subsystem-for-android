@@ -176,7 +176,7 @@ int main(int argc, char** argv)
         CHECK(events.first().id == events.last().id);
     }
 
-    // 摇杆：按中心落点，方向键生成偏移；对角线归一化；松开一指保持另一方向；全松抬起。
+    // 摇杆：从中心外的小圈沿方向起笔（避开正中心对齐误差），方向键生成偏移；对角线归一化；松开一指保持另一方向；全松抬起。
     {
         KeymapMapper mapper;
         KeymapProfile profile = enabledProfile();
@@ -196,7 +196,8 @@ int main(int argc, char** argv)
                              events.append({action, id, pos, size, pressure});
                          });
         CHECK(mapper.handleKey(true, Qt::Key_W, Qt::NoModifier, frame));
-        CHECK(events.size() == 2 && events[0].action == 0 && events[0].pos == QPoint(200, 100));
+        // 半径 50 px，起点在中心外 12% = 6 px 的小圈上。
+        CHECK(events.size() == 2 && events[0].action == 0 && events[0].pos == QPoint(200, 94));
         CHECK(events[1].action == 2 && events[1].pos == QPoint(200, 50));
         CHECK(mapper.handleKey(true, Qt::Key_D, Qt::NoModifier, frame));
         CHECK(events.size() == 3 && events[2].action == 2);
@@ -232,7 +233,7 @@ int main(int argc, char** argv)
         CHECK(mapper.handleKey(true, Qt::Key_S, Qt::NoModifier, frame));
         CHECK(events.size() == 3 && events[2].action == 1 && events[2].pos == QPoint(200, 50));
         CHECK(mapper.handleKey(false, Qt::Key_S, Qt::NoModifier, frame));
-        CHECK(events.size() == 5 && events[3].action == 0 && events[3].pos == QPoint(200, 100));
+        CHECK(events.size() == 5 && events[3].action == 0 && events[3].pos == QPoint(200, 94));
         CHECK(events[4].action == 2 && events[4].pos == QPoint(200, 50));
         CHECK(mapper.handleKey(false, Qt::Key_W, Qt::NoModifier, frame));
         CHECK(events.last().action == 1 && events.last().pos == QPoint(200, 50));
@@ -895,6 +896,313 @@ int main(int argc, char** argv)
             }
         }
         CHECK(leftUp && rightUp);
+    }
+
+    // RSA 私有属性：开火键与视角滚轮模式随配置保存/加载，不污染 WSA 标准字段。
+    {
+        KeymapProfile profile = enabledProfile();
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.75;
+        look.y = 0.5;
+        look.radius = 0.25;
+        look.lookWheelMode = LookWheelMode::Zoom;
+        KeymapControl fireTap;
+        fireTap.type = KeymapControl::Type::Tap;
+        fireTap.key = QStringLiteral("F");
+        fireTap.x = 0.2;
+        fireTap.y = 0.2;
+        fireTap.fireKey = true;
+        profile.controls = {look, fireTap};
+        QJsonObject json = profile.toJson();
+        QJsonArray controls = json.value(QStringLiteral("controls")).toArray();
+        CHECK(controls.size() == 2);
+        CHECK(controls.at(0).toObject().value(QStringLiteral("type")).toString() == QStringLiteral("look"));
+        CHECK(controls.at(0).toObject().value(QStringLiteral("rs4aWheel")).toString() == QStringLiteral("zoom"));
+        CHECK(!controls.at(0).toObject().contains(QStringLiteral("rs4aFire")));
+        CHECK(controls.at(1).toObject().value(QStringLiteral("rs4aFire")).toBool());
+        CHECK(!controls.at(1).toObject().contains(QStringLiteral("rs4aWheel")));
+        KeymapProfile restored = KeymapProfile::fromJson(json);
+        CHECK(restored.controls.at(0).lookWheelMode == LookWheelMode::Zoom);
+        CHECK(!restored.controls.at(0).fireKey);
+        CHECK(restored.controls.at(0).extraFields.isEmpty());
+        CHECK(restored.controls.at(1).fireKey);
+        CHECK(restored.controls.at(1).lookWheelMode == LookWheelMode::None);
+        CHECK(!restored.controls.at(1).extraFields.contains(QStringLiteral("rs4aFire")));
+
+        profile.controls[0].lookWheelMode = LookWheelMode::LookUpDown;
+        json = profile.toJson();
+        controls = json.value(QStringLiteral("controls")).toArray();
+        CHECK(controls.at(0).toObject().value(QStringLiteral("rs4aWheel")).toString() == QStringLiteral("look"));
+        restored = KeymapProfile::fromJson(json);
+        CHECK(restored.controls.at(0).lookWheelMode == LookWheelMode::LookUpDown);
+    }
+
+    // 开火键（RSA 私有属性）：仅在鼠标被捕获时触发；无视角控件时不会捕获。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.25;
+        KeymapControl fireTap;
+        fireTap.type = KeymapControl::Type::Tap;
+        fireTap.key = QStringLiteral("F");
+        fireTap.x = 0.2;
+        fireTap.y = 0.2;
+        fireTap.fireKey = true;
+        KeymapControl normalTap;
+        normalTap.type = KeymapControl::Type::Tap;
+        normalTap.key = QStringLiteral("G");
+        normalTap.x = 0.3;
+        normalTap.y = 0.3;
+        profile.controls = {look, fireTap, normalTap};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(!mapper.isMouseLocked());
+        // 未捕获时开火键透传，普通动作键不受影响。
+        CHECK(!mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(!mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.isEmpty());
+        CHECK(mapper.handleKey(true, Qt::Key_G, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events.last().action == 0
+              && events.last().id == KeymapMapper::pointerIdForControl(2));
+        CHECK(mapper.handleKey(false, Qt::Key_G, Qt::NoModifier, frame));
+        CHECK(events.size() == 2 && events.last().action == 1);
+        // 鼠标进入视角区被捕获后，开火键正常触发。
+        CHECK(mapper.handleMouseMove(QPointF(200, 100), frame));
+        CHECK(mapper.isMouseLocked());
+        events.clear();
+        CHECK(mapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 1 && events.last().action == 0
+              && events.last().id == KeymapMapper::pointerIdForControl(1));
+        CHECK(mapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(events.size() == 2 && events.last().action == 1);
+        mapper.releaseAll();
+
+        // 没有视角控件的配置里鼠标永远不会被捕获，开火键不触发，普通键照常。
+        KeymapMapper noLookMapper;
+        KeymapProfile noLook = enabledProfile();
+        noLook.controls = {fireTap, normalTap};
+        noLookMapper.setProfile(noLook);
+        QList<TouchEvent> noLookEvents;
+        QObject::connect(&noLookMapper, &KeymapMapper::touch, &noLookMapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             noLookEvents.append({action, id, pos, size, pressure});
+                         });
+        CHECK(!noLookMapper.handleKey(true, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(!noLookMapper.handleKey(false, Qt::Key_F, Qt::NoModifier, frame));
+        CHECK(noLookEvents.isEmpty());
+        CHECK(noLookMapper.handleKey(true, Qt::Key_G, Qt::NoModifier, frame));
+        CHECK(noLookEvents.size() == 1 && noLookEvents.last().action == 0);
+    }
+
+    // 按住 Alt 解除后移出视角区并松开，再按 Alt 点击左键：鼠标未被捕获，左键绑定的开火键与普通键都不得触发。
+    {
+        KeymapMapper mapper;
+        KeymapProfile profile = enabledProfile();
+        profile.freeCursor = QStringLiteral("Alt");
+        profile.freeCursorMode = FreeCursorMode::Hold;
+        KeymapControl look;
+        look.type = KeymapControl::Type::Look;
+        look.x = 0.5;
+        look.y = 0.5;
+        look.radius = 0.25;
+        KeymapControl leftFire;
+        leftFire.type = KeymapControl::Type::Tap;
+        leftFire.key = QStringLiteral("LButton");
+        leftFire.x = 0.8;
+        leftFire.y = 0.2;
+        leftFire.fireKey = true;
+        KeymapControl leftPlain;
+        leftPlain.type = KeymapControl::Type::Tap;
+        leftPlain.key = QStringLiteral("LButton");
+        leftPlain.x = 0.2;
+        leftPlain.y = 0.8;
+        // 另一个未标记的普通左键控件用于确认通用的“未捕获不处理鼠标键”规则。
+        profile.controls = {look, leftFire, leftPlain};
+        mapper.setProfile(profile);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleMouseMove(QPointF(200, 100), frame));
+        CHECK(mapper.isMouseLocked());
+        events.clear();
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
+        events.clear();
+        CHECK(mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+
+        CHECK(mapper.handleKey(true, Qt::Key_Alt, Qt::NoModifier, frame));
+        CHECK(mapper.isMouseFree() && !mapper.isMouseLocked());
+        events.clear();
+        CHECK(!mapper.handleMouseMove(QPointF(20, 20), frame));
+        CHECK(mapper.isMouseFree());
+        CHECK(mapper.handleKey(false, Qt::Key_Alt, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseFree() && !mapper.isMouseLocked());
+        // 再次按 Alt：鼠标不在视角区，不进入捕获；随后点击左键不应被任何左键控件抢走。
+        CHECK(!mapper.handleKey(true, Qt::Key_Alt, Qt::NoModifier, frame));
+        CHECK(!mapper.isMouseLocked() && !mapper.isMouseFree());
+        CHECK(!mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(!mapper.handleMouseButton(false, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(events.isEmpty());
+        CHECK(!mapper.handleKey(false, Qt::Key_Alt, Qt::NoModifier, frame));
+        // 回到视角区重新捕获后，同一个左键才触发。
+        CHECK(mapper.handleMouseMove(QPointF(200, 100), frame));
+        CHECK(mapper.isMouseLocked());
+        events.clear();
+        CHECK(mapper.handleMouseButton(true, Qt::LeftButton, Qt::NoModifier, frame));
+        CHECK(!events.isEmpty());
+    }
+
+    // 视角盘滚轮：无 = 不处理；视角上/下 = 沿用单指视角触点并叠加鼠标偏移；放大/缩小 = 双指手势，鼠标偏移加到双指上。
+    {
+        const auto makeLook = [](LookWheelMode mode) {
+            KeymapControl look;
+            look.type = KeymapControl::Type::Look;
+            look.x = 0.5;
+            look.y = 0.5;
+            look.radius = 0.25;
+            look.sensitivity = 1.0;
+            look.lookWheelMode = mode;
+            return look;
+        };
+        const QPoint lookCenter(200, 100);
+        const quint64 lookId = KeymapMapper::pointerIdForControl(0);
+        const quint64 zoomId0 = KeymapMapper::pointerIdForLookWheelFinger(0, 0);
+        const quint64 zoomId1 = KeymapMapper::pointerIdForLookWheelFinger(0, 1);
+        CHECK(zoomId0 != zoomId1 && zoomId0 != lookId && zoomId1 != lookId);
+
+        // 无：滚轮不驱动视角。
+        {
+            KeymapMapper mapper;
+            KeymapProfile profile = enabledProfile();
+            profile.controls = {makeLook(LookWheelMode::None)};
+            mapper.setProfile(profile);
+            QList<TouchEvent> events;
+            QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                             [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                                 quint16 pressure) {
+                                 events.append({action, id, pos, size, pressure});
+                             });
+            CHECK(mapper.handleMouseMove(QPointF(lookCenter), frame));
+            events.clear();
+            CHECK(!mapper.handleMouseWheel(0.0f, 1.0f, Qt::NoModifier, frame));
+            CHECK(events.isEmpty());
+        }
+
+        // 视角上/下：仍是同一个单指视角触点。
+        {
+            KeymapMapper mapper;
+            KeymapProfile profile = enabledProfile();
+            profile.controls = {makeLook(LookWheelMode::LookUpDown)};
+            mapper.setProfile(profile);
+            QList<TouchEvent> events;
+            QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                             [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                                 quint16 pressure) {
+                                 events.append({action, id, pos, size, pressure});
+                             });
+            CHECK(mapper.handleMouseMove(QPointF(lookCenter), frame));
+            CHECK(mapper.isMouseLocked());
+            events.clear();
+            // 半径 50 px，每格 22% = 11 px；滚轮向上为视角向上（触点向上移动）。
+            CHECK(mapper.handleMouseWheel(0.0f, 1.0f, Qt::NoModifier, frame));
+            CHECK(events.size() == 1 && events.last().action == 2
+                  && events.last().id == lookId && events.last().pos == QPoint(200, 89));
+            // 随后鼠标向右移动，偏移叠加到同一触点，不产生新的触点。
+            CHECK(mapper.handleLockedMouseMove(QPointF(5, 0), frame));
+            CHECK(events.size() == 2 && events.last().action == 2
+                  && events.last().id == lookId && events.last().pos == QPoint(205, 89));
+            CHECK(mapper.handleMouseWheel(0.0f, -1.0f, Qt::NoModifier, frame));
+            CHECK(events.size() == 3 && events.last().action == 2
+                  && events.last().id == lookId && events.last().pos == QPoint(205, 100));
+            for (const TouchEvent& event : events)
+            {
+                CHECK(event.id == lookId);
+            }
+        }
+
+        // 放大/缩小：滚轮双指手势，缩放期间不保留单独的视角触点，鼠标偏移转移到两个缩放触点上。
+        {
+            KeymapMapper mapper;
+            KeymapProfile profile = enabledProfile();
+            profile.controls = {makeLook(LookWheelMode::Zoom)};
+            mapper.setProfile(profile);
+            QList<TouchEvent> events;
+            QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                             [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                                 quint16 pressure) {
+                                 events.append({action, id, pos, size, pressure});
+                             });
+            CHECK(mapper.handleMouseMove(QPointF(lookCenter), frame));
+            CHECK(mapper.isMouseLocked());
+            events.clear();
+            // 滚轮向上 = 放大（双指张开）：先抬起视角单指，再从中心附近双指落下。
+            CHECK(mapper.handleMouseWheel(0.0f, 1.0f, Qt::NoModifier, frame));
+            CHECK(events.size() == 3);
+            CHECK(events[0].action == 1 && events[0].id == lookId && events[0].pos == lookCenter);
+            CHECK(events[1].action == 0 && events[1].id == zoomId0 && events[1].pos == QPoint(191, 100));
+            CHECK(events[2].action == 0 && events[2].id == zoomId1 && events[2].pos == QPoint(209, 100));
+            // 缩放期间移动鼠标：偏移加到两个缩放触点，而不是新增第三个视角触点。
+            events.clear();
+            CHECK(mapper.handleLockedMouseMove(QPointF(10, -5), frame));
+            CHECK(events.size() == 2);
+            CHECK(events[0].action == 2 && events[0].id == zoomId0
+                  && qAbs(events[0].pos.x() - 201) <= 1 && events[0].pos.y() == 95);
+            CHECK(events[1].action == 2 && events[1].id == zoomId1
+                  && qAbs(events[1].pos.x() - 219) <= 1 && events[1].pos.y() == 95);
+            for (const TouchEvent& event : events)
+            {
+                CHECK(event.id != lookId);
+            }
+            pump(80);
+            // 双指沿水平方向继续张开。
+            CHECK(!events.isEmpty() && events.last().id == zoomId1
+                  && events.last().pos.x() > 219);
+            pump(150);
+            // 放大结束：双指抬起并恢复视角单指，位置带上鼠标偏移。
+            CHECK(events.last().action == 0 && events.last().id == lookId
+                  && events.last().pos == QPoint(210, 95));
+            bool zoom0Up = false, zoom1Up = false, lookRestored = false;
+            for (const TouchEvent& event : events)
+            {
+                if (event.action == 1 && event.id == zoomId0 && event.pos == QPoint(179, 95))
+                {
+                    zoom0Up = true;
+                }
+                if (event.action == 1 && event.id == zoomId1 && event.pos == QPoint(241, 95))
+                {
+                    zoom1Up = true;
+                }
+                if (event.action == 0 && event.id == lookId && event.pos == QPoint(210, 95))
+                {
+                    lookRestored = true;
+                }
+            }
+            CHECK(zoom0Up && zoom1Up && lookRestored);
+            // 滚轮向下 = 缩小（双指捏合）：从较远位置落下，向中间合拢。
+            events.clear();
+            CHECK(mapper.handleMouseWheel(0.0f, -1.0f, Qt::NoModifier, frame));
+            CHECK(events.size() == 3);
+            CHECK(events[0].action == 1 && events[0].id == lookId);
+            CHECK(events[1].action == 0 && events[1].id == zoomId0 && events[1].pos == QPoint(179, 95));
+            CHECK(events[2].action == 0 && events[2].id == zoomId1 && events[2].pos == QPoint(241, 95));
+            pump(250);
+            CHECK(events.last().action == 0 && events.last().id == lookId
+                  && events.last().pos == QPoint(210, 95));
+        }
     }
 
     return 0;

@@ -54,9 +54,9 @@ public:
     QString overlayHintText() const { return m_overlayHintVisible ? m_overlayHint : QString(); }
 
     int addControl(KeymapControl::Type type);
-    /// 添加双指滑动组合：inward 为 true 时两指向中间滑动，否则向外滑动。
+    /// 添加双指滑动组合：默认向内滑动，可在属性中切换内/外。
     /// 返回第一个控件的索引；组合内是两个同 key 的普通 Swipe。
-    int addPinchGesture(bool inward);
+    int addPinchGesture(bool inward = true);
     bool setControl(int index, const KeymapControl& control);
     bool setControls(const QList<int>& indices, const QList<KeymapControl>& controls);
     bool removeSelected();
@@ -225,6 +225,8 @@ private:
     void syncPropertyPanel();
     void syncMouseLockControls();
     void applyControlFromPanel();
+    void applyPinchDirection();
+    void applyLookWheelFromPanel();
     void applyKeyFromPanel();
     void setDirty(bool dirty);
     void refreshProfileBar();
@@ -267,6 +269,9 @@ private:
     ElaComboBox* m_toXUnitCombo = nullptr;
     ElaComboBox* m_toYUnitCombo = nullptr;
     ElaComboBox* m_radiusUnitCombo = nullptr;
+    ElaComboBox* m_pinchDirectionCombo = nullptr;
+    ElaComboBox* m_lookWheelCombo = nullptr;
+    ElaCheckBox* m_fireKeyCheck = nullptr;
     QWidget* m_toXField = nullptr;
     QWidget* m_toYField = nullptr;
     QWidget* m_radiusField = nullptr;

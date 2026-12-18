@@ -60,6 +60,12 @@ enum class MetricField
     Radius
 };
 
+enum class PinchDirection
+{
+    Inward = 0,
+    Outward = 1
+};
+
 bool isLabelField(MetricField field)
 {
     return field == MetricField::X || field == MetricField::Y
@@ -898,9 +904,11 @@ void KeymapCanvas::drawControl(QPainter& painter, const QRectF& frame, const Key
         painter.setPen(border);
         painter.setBrush(fill);
         painter.drawEllipse(center, radius, radius);
-        painter.setPen(QPen(accent, 1.5, Qt::DashLine));
+        // 小圈是方向键按下时的起点轨迹，不再从正中心起笔。
+        const double startRadius = qMax(3.0, radius * kJoystickStartFraction);
+        painter.setPen(QPen(accent, 1.5));
         painter.setBrush(QColor(0, 0, 0, 90));
-        painter.drawEllipse(center, radius * 0.48, radius * 0.48);
+        painter.drawEllipse(center, startRadius, startRadius);
         painter.setPen(QPen(accent, 1.5));
         painter.drawLine(QPointF(center.x(), center.y() - radius * 0.78),
                          QPointF(center.x(), center.y() - radius * 0.62));
@@ -912,7 +920,7 @@ void KeymapCanvas::drawControl(QPainter& painter, const QRectF& frame, const Key
                          QPointF(center.x() + radius * 0.78, center.y()));
         if (control.showHint)
         {
-            drawLabel(painter, center, control.keySummary());
+            drawLabel(painter, QPointF(center.x(), center.y() + radius + 13.0), control.keySummary());
         }
         break;
     }
@@ -2111,14 +2119,10 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     auto* addSwipe = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 滑动"), this);
     addSwipe->setObjectName(QStringLiteral("AddSwipeButton"));
     addSwipe->setToolTip(QCoreApplication::translate("rs4a", "添加一个滑动控件"));
-    auto* addPinchIn = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 双指内"), this);
-    addPinchIn->setObjectName(QStringLiteral("AddPinchInButton"));
-    addPinchIn->setToolTip(QCoreApplication::translate(
-        "rs4a", "添加双指内滑预设：两个同键滑动组成一组，由外向内捏合"));
-    auto* addPinchOut = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 双指外"), this);
-    addPinchOut->setObjectName(QStringLiteral("AddPinchOutButton"));
-    addPinchOut->setToolTip(QCoreApplication::translate(
-        "rs4a", "添加双指外滑预设：两个同键滑动组成一组，由内向外张开"));
+    auto* addPinch = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 双指"), this);
+    addPinch->setObjectName(QStringLiteral("AddPinchButton"));
+    addPinch->setToolTip(QCoreApplication::translate(
+        "rs4a", "添加双指滑动组合（两个同键滑动），添加后在右侧属性中选择内滑或外滑"));
     auto* addJoystick = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 摇杆"), this);
     addJoystick->setObjectName(QStringLiteral("AddJoystickButton"));
     addJoystick->setToolTip(QCoreApplication::translate("rs4a", "添加一个 WASD 摇杆控件"));
@@ -2128,14 +2132,13 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_deleteButton = new ElaPushButton(QCoreApplication::translate("rs4a", "删除选中"), this);
     m_deleteButton->setObjectName(QStringLiteral("DeleteControlButton"));
 
-    for (ElaPushButton* button : {addTap, addSwipe, addPinchIn, addPinchOut, addJoystick, addLook, m_deleteButton})
+    for (ElaPushButton* button : {addTap, addSwipe, addPinch, addJoystick, addLook, m_deleteButton})
     {
         button->setMinimumWidth(76);
     }
     toolbar->addWidget(addTap);
     toolbar->addWidget(addSwipe);
-    toolbar->addWidget(addPinchIn);
-    toolbar->addWidget(addPinchOut);
+    toolbar->addWidget(addPinch);
     toolbar->addWidget(addJoystick);
     toolbar->addWidget(addLook);
     toolbar->addSpacing(8);
@@ -2221,6 +2224,37 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_toXUnitCombo = makeUnitCombo(QStringLiteral("PropToXUnitCombo"));
     m_toYUnitCombo = makeUnitCombo(QStringLiteral("PropToYUnitCombo"));
     m_radiusUnitCombo = makeUnitCombo(QStringLiteral("PropRadiusUnitCombo"));
+    m_pinchDirectionCombo = new ElaComboBox(propertyPanel);
+    m_pinchDirectionCombo->setObjectName(QStringLiteral("PropPinchDirectionCombo"));
+    m_pinchDirectionCombo->addItem(QCoreApplication::translate("rs4a", "内滑"),
+                                   static_cast<int>(PinchDirection::Inward));
+    m_pinchDirectionCombo->addItem(QCoreApplication::translate("rs4a", "外滑"),
+                                   static_cast<int>(PinchDirection::Outward));
+    m_pinchDirectionCombo->setMinimumWidth(115);
+    m_pinchDirectionCombo->setMaximumWidth(QWIDGETSIZE_MAX);
+    m_pinchDirectionCombo->setFixedHeight(35);
+    m_pinchDirectionCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_pinchDirectionCombo->setToolTip(QCoreApplication::translate(
+        "rs4a", "双指滑动的方向：内滑为两指捏合，外滑为两指张开"));
+    m_lookWheelCombo = new ElaComboBox(propertyPanel);
+    m_lookWheelCombo->setObjectName(QStringLiteral("PropLookWheelCombo"));
+    m_lookWheelCombo->addItem(QCoreApplication::translate("rs4a", "无"),
+                              static_cast<int>(LookWheelMode::None));
+    m_lookWheelCombo->addItem(QCoreApplication::translate("rs4a", "视角上/下"),
+                              static_cast<int>(LookWheelMode::LookUpDown));
+    m_lookWheelCombo->addItem(QCoreApplication::translate("rs4a", "放大/缩小"),
+                              static_cast<int>(LookWheelMode::Zoom));
+    m_lookWheelCombo->setMinimumWidth(115);
+    m_lookWheelCombo->setMaximumWidth(QWIDGETSIZE_MAX);
+    m_lookWheelCombo->setFixedHeight(35);
+    m_lookWheelCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_lookWheelCombo->setToolTip(QCoreApplication::translate(
+        "rs4a", "视角控件激活时鼠标滚轮的作用：无、单指视角上/下，或双指放大/缩小"));
+    m_fireKeyCheck = new ElaCheckBox(QCoreApplication::translate("rs4a", "仅在鼠标捕获时触发"), propertyPanel);
+    m_fireKeyCheck->setObjectName(QStringLiteral("PropFireKeyCheck"));
+    m_fireKeyCheck->setTristate(true);
+    m_fireKeyCheck->setToolTip(QCoreApplication::translate(
+        "rs4a", "当鼠标未被捕获时不捕获，这独立于解除鼠标锁定"));
     m_sensitivitySpin = new ElaDoubleSpinBox(propertyPanel);
     m_sensitivitySpin->setObjectName(QStringLiteral("PropSensitivitySpin"));
     m_sensitivitySpin->setRange(0.05, 20.0);
@@ -2289,6 +2323,10 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_toYField = wrapWithUnit(m_toYSpin, m_toYUnitCombo);
     m_radiusField = wrapWithUnit(m_radiusSpin, m_radiusUnitCombo);
 
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "方向"), 12, propertyPanel),
+                           m_pinchDirectionCombo);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "鼠标滚轮"), 12, propertyPanel),
+                           m_lookWheelCombo);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "X 坐标"), 12, propertyPanel), xField);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "Y 坐标"), 12, propertyPanel), yField);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "终点 X"), 12, propertyPanel), m_toXField);
@@ -2299,6 +2337,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "透明度"), 12, propertyPanel), m_opacitySpin);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "按键"), 12, propertyPanel), keyRow);
     m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "叠加层"), 12, propertyPanel), m_showHintCheck);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "开火键"), 12, propertyPanel), m_fireKeyCheck);
     panelLayout->addLayout(m_propertyForm);
 
     auto* propertyHint =
@@ -2357,15 +2396,10 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
         m_canvas->addControl(KeymapControl::Type::Swipe);
         setStatus(QCoreApplication::translate("rs4a", "已添加滑动控件：拖动起点移动整体，拖动终点箭头改方向"));
     });
-    connect(addPinchIn, &QPushButton::clicked, this, [this] {
-        m_canvas->addPinchGesture(true);
+    connect(addPinch, &QPushButton::clicked, this, [this] {
+        m_canvas->addPinchGesture();
         setStatus(QCoreApplication::translate(
-            "rs4a", "已添加双指内滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键"));
-    });
-    connect(addPinchOut, &QPushButton::clicked, this, [this] {
-        m_canvas->addPinchGesture(false);
-        setStatus(QCoreApplication::translate(
-            "rs4a", "已添加双指外滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键"));
+            "rs4a", "已添加双指滑动组合：在右侧属性选择内滑或外滑；拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键"));
     });
     connect(addJoystick, &QPushButton::clicked, this, [this] {
         m_canvas->addControl(KeymapControl::Type::Joystick);
@@ -2532,6 +2566,10 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
             [this](int) { applyUnitChange(static_cast<int>(MetricField::ToY)); });
     connect(m_radiusUnitCombo, QOverload<int>::of(&QComboBox::activated), this,
             [this](int) { applyUnitChange(static_cast<int>(MetricField::Radius)); });
+    connect(m_pinchDirectionCombo, QOverload<int>::of(&QComboBox::activated), this,
+            [this](int) { applyPinchDirection(); });
+    connect(m_lookWheelCombo, QOverload<int>::of(&QComboBox::activated), this,
+            [this](int) { applyLookWheelFromPanel(); });
     connect(m_canvas, &KeymapCanvas::statusMessage, this, &KeymapEditorWindow::setStatus);
     connect(m_canvas, &KeymapCanvas::selectionChanged, this, [this](int) {
         updateActions();
@@ -2583,6 +2621,37 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
             {
                 const QScopedValueRollback<bool> guard(m_updatingProperties, true);
                 m_showHintCheck->setCheckState(Qt::Checked);
+            }
+            applyControlFromPanel();
+        }
+    });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    connect(m_fireKeyCheck, &QCheckBox::checkStateChanged, this, [this](Qt::CheckState state) {
+        if (m_updatingProperties || state == Qt::PartiallyChecked)
+        {
+            return;
+        }
+        applyControlFromPanel();
+    });
+#else
+    connect(m_fireKeyCheck, &QCheckBox::stateChanged, this, [this](int state) {
+        if (m_updatingProperties || state == Qt::PartiallyChecked)
+        {
+            return;
+        }
+        applyControlFromPanel();
+    });
+#endif
+    connect(m_fireKeyCheck, &QCheckBox::clicked, this, [this](bool) {
+        if (m_updatingProperties)
+        {
+            return;
+        }
+        if (m_fireKeyCheck->checkState() == Qt::PartiallyChecked)
+        {
+            {
+                const QScopedValueRollback<bool> guard(m_updatingProperties, true);
+                m_fireKeyCheck->setCheckState(Qt::Checked);
             }
             applyControlFromPanel();
         }
@@ -2839,12 +2908,19 @@ void KeymapEditorWindow::syncPropertyPanel()
     m_bindKeyButton->setEnabled(valid);
     m_xUnitCombo->setEnabled(valid);
     m_yUnitCombo->setEnabled(valid);
+    m_pinchDirectionCombo->setEnabled(valid);
 
     if (!valid)
     {
         m_toXUnitCombo->setEnabled(false);
         m_toYUnitCombo->setEnabled(false);
         m_radiusUnitCombo->setEnabled(false);
+        m_pinchDirectionCombo->setEnabled(false);
+        m_pinchDirectionCombo->setCurrentIndex(-1);
+        m_lookWheelCombo->setEnabled(false);
+        m_lookWheelCombo->setCurrentIndex(-1);
+        m_fireKeyCheck->setEnabled(false);
+        m_fireKeyCheck->setCheckState(Qt::Unchecked);
         m_propertyType->setText(QCoreApplication::translate("rs4a", "未选择控件"));
         m_xSpin->setValue(0.0);
         m_ySpin->setValue(0.0);
@@ -2863,7 +2939,41 @@ void KeymapEditorWindow::syncPropertyPanel()
         m_propertyForm->setRowVisible(m_durationSpin, false);
         m_propertyForm->setRowVisible(m_opacitySpin, false);
         m_propertyForm->setRowVisible(m_showHintCheck, false);
+        m_propertyForm->setRowVisible(m_pinchDirectionCombo, false);
+        m_propertyForm->setRowVisible(m_lookWheelCombo, false);
+        m_propertyForm->setRowVisible(m_fireKeyCheck, false);
         return;
+    }
+
+    bool pinchGroup = sel.size() >= 2
+        && sel.first()->gesture.kind == QStringLiteral("pinch")
+        && sel.first()->gesture.isValid();
+    for (const KeymapControl* control : sel)
+    {
+        if (!control->gesture.sameGroup(sel.first()->gesture))
+        {
+            pinchGroup = false;
+            break;
+        }
+    }
+    int pinchDirection = -1;
+    if (pinchGroup && sel.size() == 2)
+    {
+        const QSize frame = m_canvas->framePixelSize();
+        const double w = qMax(1, frame.width());
+        const double h = qMax(1, frame.height());
+        const QLineF starts(QPointF(sel.at(0)->x * w, sel.at(0)->y * h),
+                            QPointF(sel.at(1)->x * w, sel.at(1)->y * h));
+        const QLineF ends(QPointF(sel.at(0)->toX * w, sel.at(0)->toY * h),
+                          QPointF(sel.at(1)->toX * w, sel.at(1)->toY * h));
+        if (ends.length() < starts.length() - 0.5)
+        {
+            pinchDirection = static_cast<int>(PinchDirection::Inward);
+        }
+        else if (ends.length() > starts.length() + 0.5)
+        {
+            pinchDirection = static_cast<int>(PinchDirection::Outward);
+        }
     }
 
     if (sel.size() == 1)
@@ -2872,56 +2982,33 @@ void KeymapEditorWindow::syncPropertyPanel()
                                     .arg(KeymapControl::displayName(sel.first()->type))
                                     .arg(selected.first() + 1));
     }
+    else if (pinchGroup)
+    {
+        QString label = QCoreApplication::translate("rs4a", "双指滑动");
+        if (pinchDirection == static_cast<int>(PinchDirection::Inward))
+        {
+            label = QCoreApplication::translate("rs4a", "双指内滑");
+        }
+        else if (pinchDirection == static_cast<int>(PinchDirection::Outward))
+        {
+            label = QCoreApplication::translate("rs4a", "双指外滑");
+        }
+        QStringList numbers;
+        for (int index : selected)
+        {
+            numbers.append(QStringLiteral("#%1").arg(index + 1));
+        }
+        m_propertyType->setText(QStringLiteral("%1 · %2").arg(label, numbers.join(QLatin1Char('/'))));
+    }
     else
     {
-        bool pinchGroup = sel.size() >= 2
-            && sel.first()->gesture.kind == QStringLiteral("pinch")
-            && sel.first()->gesture.isValid();
-        for (const KeymapControl* control : sel)
-        {
-            if (!control->gesture.sameGroup(sel.first()->gesture))
-            {
-                pinchGroup = false;
-                break;
-            }
-        }
-        if (pinchGroup)
-        {
-            QString label = QCoreApplication::translate("rs4a", "双指滑动");
-            if (sel.size() == 2)
-            {
-                const QSize frame = m_canvas->framePixelSize();
-                const double w = qMax(1, frame.width());
-                const double h = qMax(1, frame.height());
-                const QLineF starts(QPointF(sel.at(0)->x * w, sel.at(0)->y * h),
-                                    QPointF(sel.at(1)->x * w, sel.at(1)->y * h));
-                const QLineF ends(QPointF(sel.at(0)->toX * w, sel.at(0)->toY * h),
-                                  QPointF(sel.at(1)->toX * w, sel.at(1)->toY * h));
-                if (ends.length() < starts.length() - 0.5)
-                {
-                    label = QCoreApplication::translate("rs4a", "双指内滑");
-                }
-                else if (ends.length() > starts.length() + 0.5)
-                {
-                    label = QCoreApplication::translate("rs4a", "双指外滑");
-                }
-            }
-            QStringList numbers;
-            for (int index : selected)
-            {
-                numbers.append(QStringLiteral("#%1").arg(index + 1));
-            }
-            m_propertyType->setText(QStringLiteral("%1 · %2").arg(label, numbers.join(QLatin1Char('/'))));
-        }
-        else
-        {
-            m_propertyType->setText(QCoreApplication::translate("rs4a", "已选择 %1 个控件").arg(sel.size()));
-        }
+        m_propertyType->setText(QCoreApplication::translate("rs4a", "已选择 %1 个控件").arg(sel.size()));
     }
 
     bool allSwipe = true;
     bool allNonSwipe = true;
     bool allLook = true;
+    bool allAction = true;
     for (const KeymapControl* control : sel)
     {
         if (control->type != KeymapControl::Type::Swipe)
@@ -2936,6 +3023,11 @@ void KeymapEditorWindow::syncPropertyPanel()
         {
             allLook = false;
         }
+        if (control->type != KeymapControl::Type::Tap
+            && control->type != KeymapControl::Type::Swipe)
+        {
+            allAction = false;
+        }
     }
     m_toXUnitCombo->setEnabled(allSwipe);
     m_toYUnitCombo->setEnabled(allSwipe);
@@ -2947,6 +3039,55 @@ void KeymapEditorWindow::syncPropertyPanel()
     m_propertyForm->setRowVisible(m_durationSpin, allSwipe);
     m_propertyForm->setRowVisible(m_opacitySpin, true);
     m_propertyForm->setRowVisible(m_showHintCheck, true);
+    m_propertyForm->setRowVisible(m_pinchDirectionCombo, pinchGroup);
+    m_pinchDirectionCombo->setEnabled(pinchGroup);
+    m_pinchDirectionCombo->setCurrentIndex(pinchGroup
+        ? m_pinchDirectionCombo->findData(pinchDirection)
+        : -1);
+
+    m_propertyForm->setRowVisible(m_lookWheelCombo, allLook);
+    m_lookWheelCombo->setEnabled(allLook);
+    if (allLook)
+    {
+        const int firstWheel = static_cast<int>(sel.first()->lookWheelMode);
+        bool mixedWheel = false;
+        for (const KeymapControl* control : sel)
+        {
+            if (static_cast<int>(control->lookWheelMode) != firstWheel)
+            {
+                mixedWheel = true;
+                break;
+            }
+        }
+        m_lookWheelCombo->setCurrentIndex(mixedWheel
+            ? -1 : m_lookWheelCombo->findData(firstWheel));
+    }
+    else
+    {
+        m_lookWheelCombo->setCurrentIndex(-1);
+    }
+
+    m_propertyForm->setRowVisible(m_fireKeyCheck, allAction);
+    m_fireKeyCheck->setEnabled(allAction);
+    if (allAction)
+    {
+        const bool firstFire = sel.first()->fireKey;
+        bool mixedFire = false;
+        for (const KeymapControl* control : sel)
+        {
+            if (control->fireKey != firstFire)
+            {
+                mixedFire = true;
+                break;
+            }
+        }
+        m_fireKeyCheck->setCheckState(mixedFire ? Qt::PartiallyChecked
+                                                : (firstFire ? Qt::Checked : Qt::Unchecked));
+    }
+    else
+    {
+        m_fireKeyCheck->setCheckState(Qt::Unchecked);
+    }
 
     const auto mixedDouble = [&sel](auto getter, double* common) -> bool {
         const double first = getter(*sel.first());
@@ -3221,6 +3362,7 @@ void KeymapEditorWindow::applyControlFromPanel()
     bool allSwipe = true;
     bool allNonSwipe = true;
     bool allLook = true;
+    bool allAction = true;
     for (int index : selected)
     {
         if (index < 0 || index >= controls.size())
@@ -3240,9 +3382,16 @@ void KeymapEditorWindow::applyControlFromPanel()
         {
             allLook = false;
         }
+        if (control.type != KeymapControl::Type::Tap
+            && control.type != KeymapControl::Type::Swipe)
+        {
+            allAction = false;
+        }
     }
     const Qt::CheckState invertState = m_showHintCheck->checkState();
     const bool applyInvert = invertState != Qt::PartiallyChecked;
+    const Qt::CheckState fireState = m_fireKeyCheck->checkState();
+    const bool applyFire = allAction && fireState != Qt::PartiallyChecked;
     const QString mixedText = QCoreApplication::translate("rs4a", "[多个值...]");
     const auto spinIsMixed = [&mixedText](QAbstractSpinBox* spin) {
         const QLineEdit* edit = spin ? spin->findChild<QLineEdit*>() : nullptr;
@@ -3300,6 +3449,10 @@ void KeymapEditorWindow::applyControlFromPanel()
         if (applyInvert)
         {
             control.showHint = invertState != Qt::Checked;
+        }
+        if (applyFire)
+        {
+            control.fireKey = fireState == Qt::Checked;
         }
         if (allSwipe)
         {
@@ -3407,6 +3560,141 @@ void KeymapEditorWindow::applyUnitChange(int fieldInt)
         updated.append(control);
     }
     m_canvas->setControls(selected, updated);
+}
+
+void KeymapEditorWindow::applyPinchDirection()
+{
+    if (m_updatingProperties || !m_canvas || !m_pinchDirectionCombo)
+    {
+        return;
+    }
+    const QList<int> selected = m_canvas->selectedIndices();
+    const QList<KeymapControl>& controls = m_canvas->profile().controls;
+    if (selected.size() != 2)
+    {
+        syncPropertyPanel();
+        return;
+    }
+    const int first = selected.at(0);
+    const int second = selected.at(1);
+    if (first < 0 || second < 0 || first >= controls.size() || second >= controls.size())
+    {
+        syncPropertyPanel();
+        return;
+    }
+    const KeymapGestureMeta& gesture = controls.at(first).gesture;
+    if (gesture.kind != QStringLiteral("pinch") || !gesture.isValid()
+        || !controls.at(second).gesture.sameGroup(gesture))
+    {
+        syncPropertyPanel();
+        return;
+    }
+    const int target = m_pinchDirectionCombo->currentData().toInt();
+    const bool targetInward = target == static_cast<int>(PinchDirection::Inward);
+    const bool targetOutward = target == static_cast<int>(PinchDirection::Outward);
+    if (!targetInward && !targetOutward)
+    {
+        syncPropertyPanel();
+        return;
+    }
+
+    const QSize frame = m_canvas->framePixelSize();
+    const double w = qMax(1, frame.width());
+    const double h = qMax(1, frame.height());
+    const QLineF starts(QPointF(controls.at(first).x * w, controls.at(first).y * h),
+                        QPointF(controls.at(second).x * w, controls.at(second).y * h));
+    const QLineF ends(QPointF(controls.at(first).toX * w, controls.at(first).toY * h),
+                      QPointF(controls.at(second).toX * w, controls.at(second).toY * h));
+    constexpr double kTolerance = 0.5;
+    const bool already = targetInward ? ends.length() < starts.length() - kTolerance
+                                      : ends.length() > starts.length() + kTolerance;
+    if (already)
+    {
+        syncPropertyPanel();
+        return;
+    }
+
+    QList<KeymapControl> updated;
+    const bool opposite = targetInward ? ends.length() > starts.length() + kTolerance
+                                       : ends.length() < starts.length() - kTolerance;
+    if (opposite)
+    {
+        // 反向即可保持现有两指轨迹，只把每根手指的起点和终点互换。
+        for (int index : selected)
+        {
+            KeymapControl control = controls.at(index);
+            std::swap(control.x, control.toX);
+            std::swap(control.y, control.toY);
+            control.syncMetricsFromNormalized(w, h);
+            updated.append(control);
+        }
+    }
+    else
+    {
+        // 起止间距恰好相等时无法判断方向，围绕两指终点中点按目标方向重新展开。
+        KeymapControl left = controls.at(first);
+        KeymapControl right = controls.at(second);
+        QPointF e0(left.toX * w, left.toY * h);
+        QPointF e1(right.toX * w, right.toY * h);
+        const QPointF mid = (e0 + e1) * 0.5;
+        const QPointF axis = ends.length() > 1.0 ? (e1 - e0) / ends.length() : QPointF(1.0, 0.0);
+        const double base = starts.length() > 1.0 ? starts.length() : w * 0.20;
+        const double desired = base * (targetInward ? 0.45 : 1.5);
+        const QPointF newE0 = mid - axis * (desired * 0.5);
+        const QPointF newE1 = mid + axis * (desired * 0.5);
+        left.toX = qBound(0.02, newE0.x() / w, 0.98);
+        left.toY = qBound(0.02, newE0.y() / h, 0.98);
+        right.toX = qBound(0.02, newE1.x() / w, 0.98);
+        right.toY = qBound(0.02, newE1.y() / h, 0.98);
+        left.syncMetricsFromNormalized(w, h);
+        right.syncMetricsFromNormalized(w, h);
+        updated.append(left);
+        updated.append(right);
+    }
+    m_canvas->setControls(selected, updated);
+}
+
+void KeymapEditorWindow::applyLookWheelFromPanel()
+{
+    if (m_updatingProperties || !m_canvas || !m_lookWheelCombo)
+    {
+        return;
+    }
+    const QVariant data = m_lookWheelCombo->currentData();
+    if (!data.isValid())
+    {
+        syncPropertyPanel();
+        return;
+    }
+    const int modeValue = data.toInt();
+    if (modeValue < static_cast<int>(LookWheelMode::None)
+        || modeValue > static_cast<int>(LookWheelMode::Zoom))
+    {
+        syncPropertyPanel();
+        return;
+    }
+    const QList<int> selected = m_canvas->selectedIndices();
+    const QList<KeymapControl>& controls = m_canvas->profile().controls;
+    QList<int> updatedIndices;
+    QList<KeymapControl> updated;
+    for (int index : selected)
+    {
+        if (index < 0 || index >= controls.size()
+            || controls.at(index).type != KeymapControl::Type::Look)
+        {
+            continue;
+        }
+        KeymapControl control = controls.at(index);
+        control.lookWheelMode = static_cast<LookWheelMode>(modeValue);
+        updatedIndices.append(index);
+        updated.append(control);
+    }
+    if (updated.isEmpty())
+    {
+        syncPropertyPanel();
+        return;
+    }
+    m_canvas->setControls(updatedIndices, updated);
 }
 
 void KeymapEditorWindow::applyKeyFromPanel()

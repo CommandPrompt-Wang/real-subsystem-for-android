@@ -52,6 +52,8 @@ public:
 
     /// 每个控件使用独立的虚拟指针 ID，与真实鼠标/触控的 ID 命名空间隔离。
     static quint64 pointerIdForControl(int index);
+    /// 滚轮双指缩放使用视角控件之外的两个辅助触点 ID。
+    static quint64 pointerIdForLookWheelFinger(int controlIndex, int finger);
 
 signals:
     void touch(quint8 action, quint64 pointerId, const QPoint& position,
@@ -65,6 +67,7 @@ private:
         bool active = false;
         QPointF position;
         QSize frameSize;
+        quint64 pointerId = 0;
     };
 
     struct SwipeState
@@ -76,9 +79,21 @@ private:
         int durationMs = 1;
     };
 
+    struct LookWheelZoomState
+    {
+        bool active = false;
+        bool zoomIn = false;
+        int controlIndex = -1;
+        QSize frameSize;
+        qint64 startMs = 0;
+        int durationMs = 180;
+    };
+
     QPointF normalizedToPixel(double nx, double ny, const QSize& frameSize) const;
     void sendTouch(int controlIndex, quint8 action, const QPointF& pixelPosition,
                    const QSize& frameSize);
+    void sendTouchWithId(int slot, quint64 pointerId, quint8 action,
+                         const QPointF& pixelPosition, const QSize& frameSize);
     void releaseTouch(int controlIndex, const QPointF& fallbackPosition = QPointF(),
                       const QSize& fallbackFrame = QSize());
     void startTap(int controlIndex, const QSize& frameSize);
@@ -94,6 +109,10 @@ private:
     void setMouseLocked(bool locked, int controlIndex, const QSize& frameSize);
     void moveLookBy(const KeymapControl& control, int controlIndex,
                     const QPointF& delta, const QSize& frameSize);
+    void startLookWheelZoom(int controlIndex, bool zoomIn, const QSize& frameSize);
+    QPointF lookWheelZoomFingerPosition(int finger, double progress) const;
+    void updateLookWheelZoom(double progress);
+    void finishLookWheelZoom(bool restoreLookTouch);
     void tryResumeLookLock();
     void stopLook();
     void startLook(int controlIndex, const QSize& frameSize);
@@ -117,6 +136,7 @@ private:
     QHash<int, TouchRecord> m_touches;
     QHash<int, SwipeState> m_swipes;
     QHash<int, qint64> m_timedTaps;
+    LookWheelZoomState m_lookWheelZoom;
 
     int m_lookControl = -1;
     QPointF m_lookOffset;

@@ -158,14 +158,17 @@ void KeymapOverlay::paintEvent(QPaintEvent* event)
             break;
         }
         case KeymapControl::Type::Joystick:
+        {
             painter.setPen(border);
             painter.setBrush(fill);
             painter.drawEllipse(center, radius, radius);
-            painter.setPen(QPen(accent, 1.5, Qt::DashLine));
+            painter.setPen(QPen(accent, 1.5));
             painter.setBrush(fill);
-            painter.drawEllipse(center, radius * 0.48, radius * 0.48);
-            drawBadge(painter, center, control.keySummary());
+            const double startRadius = qMax(3.0, radius * kJoystickStartFraction);
+            painter.drawEllipse(center, startRadius, startRadius);
+            drawBadge(painter, QPointF(center.x(), center.y() + radius + 13.0), control.keySummary());
             break;
+        }
         case KeymapControl::Type::Look:
             painter.setPen(QPen(accent, 2.0, Qt::DashLine));
             painter.setBrush(fill);

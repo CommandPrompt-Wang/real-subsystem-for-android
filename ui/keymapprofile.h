@@ -48,6 +48,17 @@ QString wheelName(int angleX, int angleY);
 bool matches(const QString& bound, const QString& pressed);
 }
 
+/// 摇杆方向键的按下位置位于中心外这一比例的小圈上，避免从正中心起笔。
+inline constexpr double kJoystickStartFraction = 0.12;
+
+/// RSA 私有扩展：视角控件的鼠标滚轮行为。
+enum class LookWheelMode
+{
+    None,
+    LookUpDown,
+    Zoom
+};
+
 /// RSA 扩展的组合手势元数据：底层仍是普通控件（WSA-Next 可直接读取），
 /// 仅用该字段标明多个控件属于同一次组合手势。
 struct KeymapGestureMeta
@@ -90,6 +101,10 @@ struct KeymapControl
     int duration = 0;
     double radius = 0.14;
     double sensitivity = 1.0;
+    /// 视角控件：鼠标滚轮用于视角上/下或双指缩放；其余类型忽略。
+    LookWheelMode lookWheelMode = LookWheelMode::None;
+    /// RSA 私有“开火键”：鼠标未被捕获时不捕获该控件的触发键。
+    bool fireKey = false;
     /// 叠加提示与该控件自身的透明度，0.01..1.0。
     double opacity = 1.0;
     bool showHint = true;
