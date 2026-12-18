@@ -48,6 +48,27 @@ QString wheelName(int angleX, int angleY);
 bool matches(const QString& bound, const QString& pressed);
 }
 
+/// RSA 扩展的组合手势元数据：底层仍是普通控件（WSA-Next 可直接读取），
+/// 仅用该字段标明多个控件属于同一次组合手势。
+struct KeymapGestureMeta
+{
+    /// 目前为 "pinch"（双指内/外滑动，由两个同 key 的 swipe 组成）。
+    QString kind;
+    /// 同一组合内所有控件共享的标识。
+    QString group;
+    /// 组合内的手指序号（双指为 0 / 1）。
+    int finger = -1;
+
+    bool isValid() const
+    {
+        return !kind.isEmpty() && !group.isEmpty() && finger >= 0;
+    }
+    bool sameGroup(const KeymapGestureMeta& other) const
+    {
+        return isValid() && other.isValid() && kind == other.kind && group == other.group;
+    }
+};
+
 /// 单个映射控件。坐标与半径沿用 WSA-Next 的归一化约定：
 /// x/y/toX/toY 为画面宽高的 0..1 比例，radius 为画面高度的比例。
 struct KeymapControl
@@ -79,6 +100,8 @@ struct KeymapControl
     KeymapMetric radiusMetric;
     QString key;
     QStringList keys;
+    /// 组合手势元数据；普通控件为空。序列化为可选 rs4aGesture 字段。
+    KeymapGestureMeta gesture;
     /// 未建模的 WSA 字段原样保留，保存时写回。
     QJsonObject extraFields;
 

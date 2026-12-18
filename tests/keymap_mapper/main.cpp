@@ -799,5 +799,103 @@ int main(int argc, char** argv)
         CHECK(mapper.handleKey(false, Qt::Key_L, Qt::NoModifier, frame));
     }
 
+    // 双指预设：两个控件的类型仍是普通 swipe（WSA-Next 可读取），
+    // 仅用 rs4aGesture 标明同一组合；同一按键同时驱动两个独立触点完成内滑。
+    {
+        KeymapProfile profile = enabledProfile();
+        KeymapControl left;
+        left.type = KeymapControl::Type::Swipe;
+        left.x = 0.1;
+        left.y = 0.5;
+        left.toX = 0.4;
+        left.toY = 0.5;
+        left.duration = 40;
+        left.key = QStringLiteral("E");
+        left.gesture = {QStringLiteral("pinch"), QStringLiteral("group-a"), 0};
+        KeymapControl right;
+        right.type = KeymapControl::Type::Swipe;
+        right.x = 0.9;
+        right.y = 0.5;
+        right.toX = 0.6;
+        right.toY = 0.5;
+        right.duration = 40;
+        right.key = QStringLiteral("E");
+        right.gesture = {QStringLiteral("pinch"), QStringLiteral("group-a"), 1};
+        profile.controls = {left, right};
+
+        const QJsonObject json = profile.toJson();
+        const QJsonArray controls = json.value(QStringLiteral("controls")).toArray();
+        CHECK(controls.size() == 2);
+        for (int i = 0; i < controls.size(); ++i)
+        {
+            const QJsonObject object = controls.at(i).toObject();
+            CHECK(object.value(QStringLiteral("type")).toString() == QStringLiteral("swipe"));
+            CHECK(object.value(QStringLiteral("key")).toString() == QStringLiteral("E"));
+            const QJsonObject gesture = object.value(QStringLiteral("rs4aGesture")).toObject();
+            CHECK(gesture.value(QStringLiteral("kind")).toString() == QStringLiteral("pinch"));
+            CHECK(gesture.value(QStringLiteral("group")).toString() == QStringLiteral("group-a"));
+            CHECK(gesture.value(QStringLiteral("finger")).toInt(-1) == i);
+        }
+        KeymapProfile restored = KeymapProfile::fromJson(json);
+        restored.enabled = true;
+        CHECK(restored.controls.size() == 2);
+        CHECK(restored.controls.at(0).gesture.sameGroup(restored.controls.at(1).gesture));
+        CHECK(restored.controls.at(0).gesture.finger == 0 && restored.controls.at(1).gesture.finger == 1);
+        CHECK(!restored.controls.at(0).extraFields.contains(QStringLiteral("rs4aGesture")));
+
+        KeymapMapper mapper;
+        mapper.setProfile(restored);
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize& size,
+                             quint16 pressure) {
+                             events.append({action, id, pos, size, pressure});
+                         });
+        CHECK(mapper.handleKey(true, Qt::Key_E, Qt::NoModifier, frame));
+        CHECK(events.size() == 2);
+        CHECK(events[0].action == 0 && events[1].action == 0);
+        CHECK(events[0].id == KeymapMapper::pointerIdForControl(0));
+        CHECK(events[1].id == KeymapMapper::pointerIdForControl(1));
+        CHECK(events[0].id != events[1].id);
+        CHECK(events[0].pos == QPoint(40, 100) && events[1].pos == QPoint(360, 100));
+        CHECK(mapper.handleKey(false, Qt::Key_E, Qt::NoModifier, frame));
+        pump(20);
+        bool leftMoved = false;
+        bool rightMoved = false;
+        for (const TouchEvent& event : events)
+        {
+            if (event.action != 2)
+            {
+                continue;
+            }
+            if (event.id == KeymapMapper::pointerIdForControl(0) && event.pos.x() > 40)
+            {
+                leftMoved = true;
+            }
+            if (event.id == KeymapMapper::pointerIdForControl(1) && event.pos.x() < 360)
+            {
+                rightMoved = true;
+            }
+        }
+        CHECK(leftMoved && rightMoved);
+        pump(100);
+        bool leftUp = false;
+        bool rightUp = false;
+        for (const TouchEvent& event : events)
+        {
+            if (event.action == 1 && event.id == KeymapMapper::pointerIdForControl(0)
+                && event.pos == QPoint(160, 100))
+            {
+                leftUp = true;
+            }
+            if (event.action == 1 && event.id == KeymapMapper::pointerIdForControl(1)
+                && event.pos == QPoint(240, 100))
+            {
+                rightUp = true;
+            }
+        }
+        CHECK(leftUp && rightUp);
+    }
+
     return 0;
 }

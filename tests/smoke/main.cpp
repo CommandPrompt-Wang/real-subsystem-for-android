@@ -1833,6 +1833,189 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-pinch")) {
+        QTemporaryDir temp;
+        if (!temp.isValid()) return 1;
+        QStandardPaths::setTestModeEnabled(true);
+        QFile::remove(KeymapProfile::databasePath());
+        QDir(KeymapProfile::directoryPath()).removeRecursively();
+
+        const QString key = QStringLiteral("com.example.pinch");
+        KeymapProfile seed;
+        seed.package = key;
+        if (!seed.save(key)) return 2;
+        QImage snapshot(320, 200, QImage::Format_RGB32);
+        snapshot.fill(Qt::black);
+
+        KeymapEditorWindow editor(key, snapshot);
+        editor.resize(1100, 760);
+        editor.show();
+        QApplication::processEvents();
+        KeymapCanvas* canvas = editor.canvas();
+        auto* addIn = editor.findChild<ElaPushButton*>(QStringLiteral("AddPinchInButton"));
+        auto* addOut = editor.findChild<ElaPushButton*>(QStringLiteral("AddPinchOutButton"));
+        auto* deleteButton = editor.findChild<ElaPushButton*>(QStringLiteral("DeleteControlButton"));
+        auto* propType = editor.findChild<ElaText*>(QStringLiteral("PropTypeLabel"));
+        if (!canvas || !addIn || !addOut || !deleteButton || !propType) return 3;
+
+        const auto pairSpan = [](const KeymapControl& a, const KeymapControl& b, bool end) {
+            const QSize frame(320, 200);
+            const double ax = (end ? a.toX : a.x) * frame.width();
+            const double ay = (end ? a.toY : a.y) * frame.height();
+            const double bx = (end ? b.toX : b.x) * frame.width();
+            const double by = (end ? b.toY : b.y) * frame.height();
+            return QLineF(QPointF(ax, ay), QPointF(bx, by)).length();
+        };
+        const auto sendMouse = [canvas](QEvent::Type type, const QPointF& pos,
+                                        Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent event(type, pos, canvas->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &event);
+        };
+
+        // 内滑预设：一次生成两个普通 Swipe，同键、同组合标识、不同手指序号。
+        addIn->click();
+        QApplication::processEvents();
+        KeymapProfile profile = canvas->profile();
+        if (profile.controls.size() != 2) return 4;
+        const KeymapControl inLeft = profile.controls.at(0);
+        const KeymapControl inRight = profile.controls.at(1);
+        if (inLeft.type != KeymapControl::Type::Swipe || inRight.type != KeymapControl::Type::Swipe)
+            return 5;
+        if (inLeft.gesture.kind != QStringLiteral("pinch") || !inLeft.gesture.isValid()
+            || !inLeft.gesture.sameGroup(inRight.gesture))
+            return 6;
+        if (inLeft.gesture.group == inRight.gesture.group && inLeft.gesture.group.isEmpty()) return 7;
+        if (inLeft.gesture.finger != 0 || inRight.gesture.finger != 1) return 8;
+        if (inLeft.key != inRight.key || inLeft.key != QStringLiteral("E")
+            || inLeft.duration != inRight.duration)
+            return 9;
+        if (inLeft.x >= inLeft.toX || inRight.x <= inRight.toX) return 10;
+        if (pairSpan(inLeft, inRight, true) >= pairSpan(inLeft, inRight, false) * 0.5) return 11;
+        if (canvas->selectedIndices() != QList<int>({0, 1}) || canvas->selectedIndex() != -1) return 12;
+        if (!propType->text().contains(QStringLiteral("双指内滑"))) return 13;
+
+        // 拖动任一手指的起点/箭身：整组平移，相对位置保持不变。
+        const QPointF grab = canvas->frameToWidget((inLeft.x + inLeft.toX) * 0.5,
+                                                   (inLeft.y + inLeft.toY) * 0.5);
+        const QPointF moved = canvas->frameToWidget((inLeft.x + inLeft.toX) * 0.5 + 0.05,
+                                                    (inLeft.y + inLeft.toY) * 0.5 + 0.05);
+        sendMouse(QEvent::MouseButtonPress, grab, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, moved, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, moved, Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        profile = canvas->profile();
+        const KeymapControl movedLeft = profile.controls.at(0);
+        const KeymapControl movedRight = profile.controls.at(1);
+        if (qAbs((movedLeft.x - inLeft.x) - 0.05) > 0.003
+            || qAbs((movedLeft.y - inLeft.y) - 0.05) > 0.003
+            || qAbs((movedRight.x - inRight.x) - 0.05) > 0.003
+            || qAbs((movedRight.y - inRight.y) - 0.05) > 0.003)
+            return 14;
+        if (qAbs((movedLeft.toX - movedLeft.x) - (inLeft.toX - inLeft.x)) > 1e-6
+            || qAbs((movedRight.toX - movedRight.x) - (inRight.toX - inRight.x)) > 1e-6)
+            return 15;
+
+        // 单独拖动一个终点箭头：只调整该手指的轨迹，另一指与组合元数据不变。
+        const QPointF endPos = canvas->frameToWidget(movedLeft.toX, movedLeft.toY);
+        const QPointF endTarget = canvas->frameToWidget(movedLeft.toX + 0.07, movedLeft.toY);
+        sendMouse(QEvent::MouseButtonPress, endPos, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, endTarget, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, endTarget, Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        profile = canvas->profile();
+        const KeymapControl bentLeft = profile.controls.at(0);
+        const KeymapControl bentRight = profile.controls.at(1);
+        if (qAbs((bentLeft.toX - movedLeft.toX) - 0.07) > 0.003
+            || qAbs(bentLeft.toY - movedLeft.toY) > 0.003)
+            return 16;
+        if (qAbs(bentLeft.x - movedLeft.x) > 1e-6
+            || qAbs(bentRight.toX - movedRight.toX) > 1e-6
+            || qAbs(bentRight.toY - movedRight.toY) > 1e-6)
+            return 17;
+        if (!bentLeft.gesture.sameGroup(bentRight.gesture)
+            || bentLeft.gesture.finger != 0 || bentRight.gesture.finger != 1
+            || canvas->selectedIndices() != QList<int>({0, 1}))
+            return 18;
+
+        // Enter 为整组绑定：两个滑动共用新按键。
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &enter);
+        QApplication::processEvents();
+        if (!canvas->isCapturingKey()) return 19;
+        QKeyEvent fKey(QEvent::KeyPress, Qt::Key_F, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &fKey);
+        QApplication::processEvents();
+        profile = canvas->profile();
+        if (canvas->isCapturingKey() || profile.controls.at(0).key != QStringLiteral("F")
+            || profile.controls.at(1).key != QStringLiteral("F"))
+            return 20;
+        if (!editor.save()) return 21;
+
+        // 保存/加载后仍是两个 WSA 兼容的普通 swipe，只多出可选 rs4aGesture 元数据。
+        const KeymapProfile saved = KeymapProfile::load(key);
+        if (saved.controls.size() != 2 || saved.controls.at(0).key != QStringLiteral("F")
+            || saved.controls.at(1).key != QStringLiteral("F")
+            || !saved.controls.at(0).gesture.sameGroup(saved.controls.at(1).gesture)
+            || saved.controls.at(0).gesture.finger != 0
+            || saved.controls.at(1).gesture.finger != 1
+            || saved.controls.at(0).extraFields.contains(QStringLiteral("rs4aGesture")))
+            return 22;
+        const QJsonArray savedControls =
+            saved.toJson().value(QStringLiteral("controls")).toArray();
+        if (savedControls.size() != 2) return 23;
+        for (int i = 0; i < savedControls.size(); ++i) {
+            const QJsonObject object = savedControls.at(i).toObject();
+            if (object.value(QStringLiteral("type")).toString() != QStringLiteral("swipe")
+                || object.value(QStringLiteral("key")).toString() != QStringLiteral("F")
+                || !object.contains(QStringLiteral("x"))
+                || !object.contains(QStringLiteral("toX"))
+                || !object.contains(QStringLiteral("duration")))
+                return 24;
+            const QJsonObject gesture = object.value(QStringLiteral("rs4aGesture")).toObject();
+            if (gesture.value(QStringLiteral("kind")).toString() != QStringLiteral("pinch")
+                || gesture.value(QStringLiteral("group")).toString()
+                       != saved.controls.at(0).gesture.group
+                || gesture.value(QStringLiteral("finger")).toInt(-1) != i)
+                return 25;
+        }
+
+        // 外滑预设：独立的新组合，两指由内向外张开。
+        addOut->click();
+        QApplication::processEvents();
+        profile = canvas->profile();
+        if (profile.controls.size() != 4) return 26;
+        const KeymapControl outLeft = profile.controls.at(2);
+        const KeymapControl outRight = profile.controls.at(3);
+        if (!outLeft.gesture.isValid() || !outLeft.gesture.sameGroup(outRight.gesture)
+            || outLeft.gesture.group == saved.controls.at(0).gesture.group
+            || outLeft.gesture.finger != 0 || outRight.gesture.finger != 1)
+            return 27;
+        if (outLeft.x <= outLeft.toX || outRight.x >= outRight.toX) return 28;
+        if (pairSpan(outLeft, outRight, true) <= pairSpan(outLeft, outRight, false) * 2.0) return 29;
+        if (canvas->selectedIndices() != QList<int>({2, 3})) return 30;
+        if (!propType->text().contains(QStringLiteral("双指外滑"))) return 31;
+
+        // 单独点选组合中的任意一个，整组一起选中；删除选中则两个滑动一起删除。
+        canvas->setSelectedIndex(-1);
+        canvas->setSelectedIndex(2);
+        QApplication::processEvents();
+        if (canvas->selectedIndices() != QList<int>({2, 3})) return 32;
+        deleteButton->click();
+        QApplication::processEvents();
+        profile = canvas->profile();
+        if (profile.controls.size() != 2
+            || profile.controls.at(0).gesture.group != saved.controls.at(0).gesture.group
+            || profile.controls.at(1).gesture.group != saved.controls.at(1).gesture.group)
+            return 33;
+        if (!editor.save()) return 34;
+
+        editor.close();
+        QApplication::processEvents();
+        KeymapProfile::clearAll();
+        QStandardPaths::setTestModeEnabled(false);
+        return 0;
+    }
+
     if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-mouse-lock")) {
         QTemporaryDir temp;
         if (!temp.isValid()) return 1;

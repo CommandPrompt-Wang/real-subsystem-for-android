@@ -54,6 +54,9 @@ public:
     QString overlayHintText() const { return m_overlayHintVisible ? m_overlayHint : QString(); }
 
     int addControl(KeymapControl::Type type);
+    /// 添加双指滑动组合：inward 为 true 时两指向中间滑动，否则向外滑动。
+    /// 返回第一个控件的索引；组合内是两个同 key 的普通 Swipe。
+    int addPinchGesture(bool inward);
     bool setControl(int index, const KeymapControl& control);
     bool setControls(const QList<int>& indices, const QList<KeymapControl>& controls);
     bool removeSelected();
@@ -139,6 +142,10 @@ private:
     void finishKeyCapture(bool applied);
     void nudgeSelected(double dx, double dy);
     QList<int> containedIndices(const QRectF& rect) const;
+    /// 返回与 index 同属一个组合手势的全部控件索引（含自身）；普通控件返回空。
+    QList<int> gestureGroupIndices(int index) const;
+    QList<int> expandGestureSelection(const QList<int>& indices) const;
+    bool selectionIsGestureGroup() const;
     QRectF marqueeRect() const;
     void showTransientHint(const QString& text, const QPointF& anchor);
 

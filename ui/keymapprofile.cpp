@@ -639,6 +639,14 @@ QJsonObject KeymapControl::toJson() const
     {
         obj.insert(QStringLiteral("rs4aUnits"), units);
     }
+    if (gesture.isValid())
+    {
+        QJsonObject meta;
+        meta.insert(QStringLiteral("kind"), gesture.kind);
+        meta.insert(QStringLiteral("group"), gesture.group);
+        meta.insert(QStringLiteral("finger"), gesture.finger);
+        obj.insert(QStringLiteral("rs4aGesture"), meta);
+    }
     return obj;
 }
 
@@ -711,6 +719,14 @@ bool KeymapControl::fromJson(const QJsonObject& input, KeymapControl* out)
             }
         }
     }
+    const QJsonObject gesture = input.value(QStringLiteral("rs4aGesture")).toObject();
+    control.gesture.kind = gesture.value(QStringLiteral("kind")).toString();
+    control.gesture.group = gesture.value(QStringLiteral("group")).toString();
+    control.gesture.finger = gesture.value(QStringLiteral("finger")).toInt(-1);
+    if (!control.gesture.isValid())
+    {
+        control.gesture = KeymapGestureMeta{};
+    }
 
     control.extraFields = input;
     removeKnown(control.extraFields, "type");
@@ -726,6 +742,7 @@ bool KeymapControl::fromJson(const QJsonObject& input, KeymapControl* out)
     removeKnown(control.extraFields, "opacity");
     removeKnown(control.extraFields, "showHint");
     removeKnown(control.extraFields, "rs4aUnits");
+    removeKnown(control.extraFields, "rs4aGesture");
 
     *out = control;
     return true;

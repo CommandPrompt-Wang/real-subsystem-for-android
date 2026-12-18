@@ -31,6 +31,7 @@
 #include <QScreen>
 #include <QSplitter>
 #include <QTimer>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QtMath>
 
@@ -255,6 +256,78 @@ void KeymapCanvas::setProfile(const KeymapProfile& profile)
     update();
 }
 
+QList<int> KeymapCanvas::gestureGroupIndices(int index) const
+{
+    QList<int> result;
+    if (index < 0 || index >= m_profile.controls.size())
+    {
+        return result;
+    }
+    const KeymapGestureMeta& gesture = m_profile.controls.at(index).gesture;
+    if (!gesture.isValid())
+    {
+        return result;
+    }
+    for (int i = 0; i < m_profile.controls.size(); ++i)
+    {
+        if (m_profile.controls.at(i).gesture.sameGroup(gesture))
+        {
+            result.append(i);
+        }
+    }
+    return result;
+}
+
+QList<int> KeymapCanvas::expandGestureSelection(const QList<int>& indices) const
+{
+    QList<int> result;
+    for (int index : indices)
+    {
+        result.append(index);
+        if (index < 0 || index >= m_profile.controls.size())
+        {
+            continue;
+        }
+        const KeymapGestureMeta& gesture = m_profile.controls.at(index).gesture;
+        if (!gesture.isValid())
+        {
+            continue;
+        }
+        // 组合手势作为整体选中/移动/删除，避免两个滑动被拆散。
+        for (int i = 0; i < m_profile.controls.size(); ++i)
+        {
+            if (m_profile.controls.at(i).gesture.sameGroup(gesture) && !result.contains(i))
+            {
+                result.append(i);
+            }
+        }
+    }
+    std::sort(result.begin(), result.end());
+    result.erase(std::unique(result.begin(), result.end()), result.end());
+    return result;
+}
+
+bool KeymapCanvas::selectionIsGestureGroup() const
+{
+    if (m_selectedIndices.size() < 2)
+    {
+        return false;
+    }
+    const KeymapGestureMeta& gesture = m_profile.controls.at(m_selectedIndices.first()).gesture;
+    if (!gesture.isValid())
+    {
+        return false;
+    }
+    for (int index : m_selectedIndices)
+    {
+        if (!m_profile.controls.at(index).gesture.sameGroup(gesture))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 void KeymapCanvas::setSelectedIndex(int index)
 {
     const int bounded = (index >= 0 && index < m_profile.controls.size()) ? index : -1;
@@ -263,13 +336,19 @@ void KeymapCanvas::setSelectedIndex(int index)
         setSelectedIndices({});
         return;
     }
-    if (m_selectedIndices.size() == 1 && m_selectedIndices.first() == bounded)
+    QList<int> expanded = gestureGroupIndices(bounded);
+    if (expanded.isEmpty())
+    {
+        expanded.append(bounded);
+    }
+    std::sort(expanded.begin(), expanded.end());
+    if (expanded == m_selectedIndices)
     {
         return;
     }
-    m_selectedIndices = {bounded};
+    m_selectedIndices = expanded;
     update();
-    emit selectionChanged(bounded);
+    emit selectionChanged(selectedIndex());
 }
 
 void KeymapCanvas::setSelectedIndices(const QList<int>& indices)
@@ -282,7 +361,7 @@ void KeymapCanvas::setSelectedIndices(const QList<int>& indices)
             filtered.append(index);
         }
     }
-    std::sort(filtered.begin(), filtered.end());
+    filtered = expandGestureSelection(filtered);
     if (filtered == m_selectedIndices)
     {
         return;
@@ -341,6 +420,43 @@ int KeymapCanvas::addControl(KeymapControl::Type type)
     update();
     emit profileChanged();
     return index;
+}
+
+int KeymapCanvas::addPinchGesture(bool inward)
+{
+    const QString group = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const double y = 0.55;
+    const double outer = 0.34;
+    const double inner = 0.46;
+    const auto makeFinger = [&](int finger, double startX, double endX) {
+        KeymapControl control;
+        control.type = KeymapControl::Type::Swipe;
+        control.x = startX;
+        control.y = y;
+        control.toX = endX;
+        control.toY = y;
+        control.duration = 150;
+        control.key = QStringLiteral("E");
+        control.gesture.kind = QStringLiteral("pinch");
+        control.gesture.group = group;
+        control.gesture.finger = finger;
+        return control;
+    };
+    const int first = m_profile.controls.size();
+    if (inward)
+    {
+        m_profile.controls.append(makeFinger(0, outer, inner));
+        m_profile.controls.append(makeFinger(1, 1.0 - outer, 1.0 - inner));
+    }
+    else
+    {
+        m_profile.controls.append(makeFinger(0, inner, outer));
+        m_profile.controls.append(makeFinger(1, 1.0 - inner, 1.0 - outer));
+    }
+    setSelectedIndices({first, first + 1});
+    update();
+    emit profileChanged();
+    return first;
 }
 
 bool KeymapCanvas::setControl(int index, const KeymapControl& control)
@@ -869,7 +985,7 @@ QList<int> KeymapCanvas::containedIndices(const QRectF& rect) const
             result.append(i);
         }
     }
-    return result;
+    return expandGestureSelection(result);
 }
 
 void KeymapCanvas::showTransientHint(const QString& text, const QPointF& anchor)
@@ -1406,7 +1522,7 @@ void KeymapCanvas::mouseDoubleClickEvent(QMouseEvent* event)
     if (hit.index >= 0)
     {
         setSelectedIndex(hit.index);
-        beginKeyCapture(hit.index);
+        beginKeyCapture(m_selectedIndices);
         event->accept();
         return;
     }
@@ -1431,7 +1547,7 @@ void KeymapCanvas::beginKeyCapture(int index)
 void KeymapCanvas::beginKeyCapture(const QList<int>& indices)
 {
     QList<int> targets;
-    for (int index : indices)
+    for (int index : expandGestureSelection(indices))
     {
         if (index >= 0 && index < m_profile.controls.size() && !targets.contains(index))
         {
@@ -1479,12 +1595,17 @@ void KeymapCanvas::beginKeyCapture(const QList<int>& indices)
     emit keyCaptureChanged(true);
 
     bool allJoystick = true;
+    bool allGestureGroup = targets.size() > 1;
     for (int index : targets)
     {
         if (m_profile.controls.at(index).type != KeymapControl::Type::Joystick)
         {
             allJoystick = false;
-            break;
+        }
+        if (!m_profile.controls.at(index).gesture.sameGroup(
+                m_profile.controls.at(targets.first()).gesture))
+        {
+            allGestureGroup = false;
         }
     }
     if (allJoystick)
@@ -1497,6 +1618,10 @@ void KeymapCanvas::beginKeyCapture(const QList<int>& indices)
         const KeymapControl& control = m_profile.controls.at(targets.first());
         emit statusMessage(QCoreApplication::translate("rs4a", "%1：按下键盘/鼠标组合（如 Ctrl+Q、Ctrl+LButton 或 Shift+WheelUp，当前 %2），短按 Esc 绑定 Escape，长按 Esc 取消")
                                .arg(KeymapControl::displayName(control.type), control.keySummary()));
+    }
+    else if (allGestureGroup)
+    {
+        emit statusMessage(QCoreApplication::translate("rs4a", "双指滑动：按下按键/鼠标按键或滚轮（如 E、Ctrl+Q 或 RButton），两个滑动将共用此按键，短按 Esc 绑定 Escape，长按 Esc 取消"));
     }
     else
     {
@@ -1768,9 +1893,9 @@ void KeymapCanvas::keyPressEvent(QKeyEvent* event)
             return;
         case Qt::Key_Return:
         case Qt::Key_Enter:
-            if (m_selectedIndices.size() == 1)
+            if (m_selectedIndices.size() == 1 || selectionIsGestureGroup())
             {
-                beginKeyCapture(m_selectedIndices.first());
+                beginKeyCapture(m_selectedIndices);
             }
             event->accept();
             return;
@@ -1986,6 +2111,14 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     auto* addSwipe = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 滑动"), this);
     addSwipe->setObjectName(QStringLiteral("AddSwipeButton"));
     addSwipe->setToolTip(QCoreApplication::translate("rs4a", "添加一个滑动控件"));
+    auto* addPinchIn = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 双指内"), this);
+    addPinchIn->setObjectName(QStringLiteral("AddPinchInButton"));
+    addPinchIn->setToolTip(QCoreApplication::translate(
+        "rs4a", "添加双指内滑预设：两个同键滑动组成一组，由外向内捏合"));
+    auto* addPinchOut = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 双指外"), this);
+    addPinchOut->setObjectName(QStringLiteral("AddPinchOutButton"));
+    addPinchOut->setToolTip(QCoreApplication::translate(
+        "rs4a", "添加双指外滑预设：两个同键滑动组成一组，由内向外张开"));
     auto* addJoystick = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 摇杆"), this);
     addJoystick->setObjectName(QStringLiteral("AddJoystickButton"));
     addJoystick->setToolTip(QCoreApplication::translate("rs4a", "添加一个 WASD 摇杆控件"));
@@ -1995,12 +2128,14 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_deleteButton = new ElaPushButton(QCoreApplication::translate("rs4a", "删除选中"), this);
     m_deleteButton->setObjectName(QStringLiteral("DeleteControlButton"));
 
-    for (ElaPushButton* button : {addTap, addSwipe, addJoystick, addLook, m_deleteButton})
+    for (ElaPushButton* button : {addTap, addSwipe, addPinchIn, addPinchOut, addJoystick, addLook, m_deleteButton})
     {
         button->setMinimumWidth(76);
     }
     toolbar->addWidget(addTap);
     toolbar->addWidget(addSwipe);
+    toolbar->addWidget(addPinchIn);
+    toolbar->addWidget(addPinchOut);
     toolbar->addWidget(addJoystick);
     toolbar->addWidget(addLook);
     toolbar->addSpacing(8);
@@ -2221,6 +2356,16 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     connect(addSwipe, &QPushButton::clicked, this, [this] {
         m_canvas->addControl(KeymapControl::Type::Swipe);
         setStatus(QCoreApplication::translate("rs4a", "已添加滑动控件：拖动起点移动整体，拖动终点箭头改方向"));
+    });
+    connect(addPinchIn, &QPushButton::clicked, this, [this] {
+        m_canvas->addPinchGesture(true);
+        setStatus(QCoreApplication::translate(
+            "rs4a", "已添加双指内滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键"));
+    });
+    connect(addPinchOut, &QPushButton::clicked, this, [this] {
+        m_canvas->addPinchGesture(false);
+        setStatus(QCoreApplication::translate(
+            "rs4a", "已添加双指外滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键"));
     });
     connect(addJoystick, &QPushButton::clicked, this, [this] {
         m_canvas->addControl(KeymapControl::Type::Joystick);
@@ -2729,7 +2874,49 @@ void KeymapEditorWindow::syncPropertyPanel()
     }
     else
     {
-        m_propertyType->setText(QCoreApplication::translate("rs4a", "已选择 %1 个控件").arg(sel.size()));
+        bool pinchGroup = sel.size() >= 2
+            && sel.first()->gesture.kind == QStringLiteral("pinch")
+            && sel.first()->gesture.isValid();
+        for (const KeymapControl* control : sel)
+        {
+            if (!control->gesture.sameGroup(sel.first()->gesture))
+            {
+                pinchGroup = false;
+                break;
+            }
+        }
+        if (pinchGroup)
+        {
+            QString label = QCoreApplication::translate("rs4a", "双指滑动");
+            if (sel.size() == 2)
+            {
+                const QSize frame = m_canvas->framePixelSize();
+                const double w = qMax(1, frame.width());
+                const double h = qMax(1, frame.height());
+                const QLineF starts(QPointF(sel.at(0)->x * w, sel.at(0)->y * h),
+                                    QPointF(sel.at(1)->x * w, sel.at(1)->y * h));
+                const QLineF ends(QPointF(sel.at(0)->toX * w, sel.at(0)->toY * h),
+                                  QPointF(sel.at(1)->toX * w, sel.at(1)->toY * h));
+                if (ends.length() < starts.length() - 0.5)
+                {
+                    label = QCoreApplication::translate("rs4a", "双指内滑");
+                }
+                else if (ends.length() > starts.length() + 0.5)
+                {
+                    label = QCoreApplication::translate("rs4a", "双指外滑");
+                }
+            }
+            QStringList numbers;
+            for (int index : selected)
+            {
+                numbers.append(QStringLiteral("#%1").arg(index + 1));
+            }
+            m_propertyType->setText(QStringLiteral("%1 · %2").arg(label, numbers.join(QLatin1Char('/'))));
+        }
+        else
+        {
+            m_propertyType->setText(QCoreApplication::translate("rs4a", "已选择 %1 个控件").arg(sel.size()));
+        }
     }
 
     bool allSwipe = true;

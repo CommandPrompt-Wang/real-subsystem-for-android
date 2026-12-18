@@ -6060,5 +6060,45 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
         <source>注册 UHID 触摸屏失败，映射触摸改用 scrcpy 注入</source>
         <translation>Failed to register UHID touchscreen; mapped touches fall back to scrcpy injection</translation>
     </message>
+    <message>
+        <source>+ 双指内</source>
+        <translation>+ Pinch in</translation>
+    </message>
+    <message>
+        <source>+ 双指外</source>
+        <translation>+ Pinch out</translation>
+    </message>
+    <message>
+        <source>添加双指内滑预设：两个同键滑动组成一组，由外向内捏合</source>
+        <translation>Add a pinch-in preset: two swipes on the same key in one group, pinching from outside to inside</translation>
+    </message>
+    <message>
+        <source>添加双指外滑预设：两个同键滑动组成一组，由内向外张开</source>
+        <translation>Add a pinch-out preset: two swipes on the same key in one group, spreading from inside to outside</translation>
+    </message>
+    <message>
+        <source>已添加双指内滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键</source>
+        <translation>Two-finger pinch-in added: drag a start point to move the whole group, drag an end arrow to adjust either finger's path, or double-click to bind a shared key</translation>
+    </message>
+    <message>
+        <source>已添加双指外滑组合：拖动起点移动整组，拖动单个终点箭头可分别调整两指轨迹，双击绑定共用按键</source>
+        <translation>Two-finger pinch-out added: drag a start point to move the whole group, drag an end arrow to adjust either finger's path, or double-click to bind a shared key</translation>
+    </message>
+    <message>
+        <source>双指滑动：按下按键/鼠标按键或滚轮（如 E、Ctrl+Q 或 RButton），两个滑动将共用此按键，短按 Esc 绑定 Escape，长按 Esc 取消</source>
+        <translation>Two-finger swipe: press a key, mouse button, or scroll wheel (e.g. E, Ctrl+Q, or RButton); both swipes share this key. Short press Esc binds Escape, long press Esc cancels</translation>
+    </message>
+    <message>
+        <source>双指滑动</source>
+        <translation>Two-finger swipe</translation>
+    </message>
+    <message>
+        <source>双指内滑</source>
+        <translation>Two-finger pinch-in</translation>
+    </message>
+    <message>
+        <source>双指外滑</source>
+        <translation>Two-finger pinch-out</translation>
+    </message>
 </context>
 </TS>
