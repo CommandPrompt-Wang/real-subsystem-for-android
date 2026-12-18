@@ -2178,6 +2178,78 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-key-repeat")) {
+        KeymapProfile profile;
+        profile.package = QStringLiteral("repeat");
+        profile.enabled = true;
+        KeymapControl joystick;
+        joystick.type = KeymapControl::Type::Joystick;
+        joystick.x = 0.5;
+        joystick.y = 0.5;
+        joystick.radius = 0.25;
+        joystick.keys = {QStringLiteral("W"), QStringLiteral("A"),
+                         QStringLiteral("S"), QStringLiteral("D")};
+        profile.controls = {joystick};
+        KeymapMapper mapper;
+        mapper.setProfile(profile);
+
+        MirrorWindow window(nullptr, false);
+        window.resize(640, 480);
+        window.show();
+        QApplication::processEvents();
+        QImage frameImage(400, 200, QImage::Format_RGB32);
+        frameImage.fill(Qt::black);
+        window.presentFrame(frameImage);
+        QApplication::processEvents();
+        const QSize frame(400, 200);
+        struct TouchEvent
+        {
+            quint8 action = 0;
+            quint64 id = 0;
+            QPoint pos;
+        };
+        QList<TouchEvent> events;
+        QObject::connect(&mapper, &KeymapMapper::touch, &mapper,
+                         [&](quint8 action, quint64 id, const QPoint& pos, const QSize&, quint16) {
+                             events.append({action, id, pos});
+                         });
+        QObject::connect(&window, &MirrorWindow::keyInput, &window,
+                         [&](bool down, int key, Qt::KeyboardModifiers modifiers, const QString&) {
+                             if (key == Qt::Key_W)
+                             {
+                                 mapper.handleKey(down, key, modifiers, frame);
+                             }
+                         });
+        const auto sendKey = [&window](QEvent::Type type, bool autoRepeat) {
+            QKeyEvent event(type, Qt::Key_W, Qt::NoModifier,
+                            type == QEvent::KeyPress ? QStringLiteral("w") : QString(), autoRepeat);
+            QApplication::sendEvent(&window, &event);
+            QApplication::processEvents();
+        };
+
+        // 首次按下：从中心小圈起笔并移动到目标，之后保持。
+        sendKey(QEvent::KeyPress, false);
+        if (events.size() != 2 || events.at(0).action != 0 || events.at(0).pos != QPoint(200, 94)
+            || events.at(1).action != 2 || events.at(1).pos != QPoint(200, 50))
+            return 1;
+        // Qt 的自动重复是“autoRepeat 松开 + autoRepeat 按下”成对出现；松开不得抬指，重复按下也不得重新起笔。
+        for (int i = 0; i < 3; ++i)
+        {
+            sendKey(QEvent::KeyRelease, true);
+            sendKey(QEvent::KeyPress, true);
+        }
+        if (events.size() != 2 || events.last().action != 2
+            || events.last().pos != QPoint(200, 50))
+            return 2;
+        // 真正的松开发出唯一一次抬起，停在目标位置。
+        sendKey(QEvent::KeyRelease, false);
+        if (events.size() != 3 || events.last().action != 1 || events.last().pos != QPoint(200, 50))
+            return 3;
+        window.close();
+        QApplication::processEvents();
+        return 0;
+    }
+
     if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-mouse-lock")) {
         QTemporaryDir temp;
         if (!temp.isValid()) return 1;

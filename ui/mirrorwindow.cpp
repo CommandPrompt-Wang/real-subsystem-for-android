@@ -2013,6 +2013,13 @@ void MirrorWindow::keyPressEvent(QKeyEvent* event)
 
 void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
 {
+    if (event->isAutoRepeat())
+    {
+        // Qt 在按住按键自动重复时会先补发 autoRepeat 的 KeyRelease；它不是真正的松开，
+        // 转发出去会让映射器先抬指、再把重复 KeyPress 当成一次全新的按下（摇杆反复从中心起笔）。
+        event->accept();
+        return;
+    }
     const bool noModifiers = (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
     if (event->key() == Qt::Key_F11 && noModifiers)
     {
