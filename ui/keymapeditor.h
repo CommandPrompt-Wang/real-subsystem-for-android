@@ -202,6 +202,9 @@ signals:
     void profileSaved(const QString& profileKey);
     void profileActivated(const QString& targetKey, const QString& profileKey);
 
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
 private:
     void setStatus(const QString& message);
     void updateActions();

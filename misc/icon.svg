@@ -25,18 +25,18 @@
 
     <g clip-path="url(#tablet-screen-clip)">
       <rect x="20.5" y="46" width="376" height="272" fill="#096738" />
-      <rect x="20.5" y="46" width="376" height="136" fill="#088142" />
+      <rect x="20.5" y="182" width="376" height="136" fill="#088142" />
     </g>
     <!-- A fine inner edge gives the tablet glass a defined boundary. -->
     <rect x="20.5" y="46" width="376" height="272" rx="12" ry="12"
           stroke="#37B659" stroke-width="1.2" stroke-opacity="0.55" />
 
-    <!-- Portrait phone, in front. Its rounded outline and original color bands remain. -->
+    <!-- Portrait phone, in front. Its vertical color bands run dark to bright from top to bottom. -->
     <g clip-path="url(#phone-body-clip)">
       <rect x="104" y="0" width="209" height="364" fill="#088142" />
-      <rect x="104" y="0" width="209" height="52" fill="#66EB6E" />
-      <rect x="104" y="52" width="209" height="130" fill="#4ED062" />
-      <rect x="104" y="182" width="209" height="156" fill="#37B659" />
+      <rect x="104" y="26" width="209" height="156" fill="#37B659" />
+      <rect x="104" y="182" width="209" height="130" fill="#4ED062" />
+      <rect x="104" y="312" width="209" height="52" fill="#66EB6E" />
     </g>
 
     <!-- Recessed top speaker and a small front-camera aperture. -->

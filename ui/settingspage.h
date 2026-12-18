@@ -82,14 +82,12 @@ private:
     ElaPushButton* m_btClearWindowMemory{nullptr};
     ElaPushButton* m_btClearAllWindowMemory{nullptr};
     ElaPushButton* m_btRefreshWindowMemory{nullptr};
-    ElaDrawerArea* m_drawerAdbServer{nullptr};
     ElaPushButton* m_btRequestAdbRestart{nullptr};
     ElaPushButton* m_btKillAdbServer{nullptr};
     AdbCommand* m_adbRestartCommand{nullptr};
     AdbCommand* m_adbKillCommand{nullptr};
     QProcess* m_adbTaskkill{nullptr};
 
-    ElaDrawerArea* m_drawerAdbPath{nullptr};
     ElaLineEdit* m_editAdbPath{nullptr};
     ElaPushButton* m_btBrowseAdb{nullptr};
     ElaPushButton* m_btTestAdb{nullptr};

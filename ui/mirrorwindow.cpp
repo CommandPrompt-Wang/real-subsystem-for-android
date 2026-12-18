@@ -846,6 +846,23 @@ void MirrorWindow::reloadKeymapOverlay()
     emit keymapProfileChanged(m_keymapProfileKey);
 }
 
+void MirrorWindow::toggleKeymapEnabled()
+{
+    const bool enable = !(m_keymapOverlay && m_keymapOverlay->profile().enabled);
+    if (!KeymapProfile::setTargetEnabled(m_keymapProfileKey, enable))
+    {
+        Toast::show(this, Toast::Warning, QCoreApplication::translate("rs4a", "按键映射"),
+                    enable ? QCoreApplication::translate(
+                                 "rs4a", "当前窗口还没有已保存的按键映射配置，无法启用")
+                           : QCoreApplication::translate("rs4a", "无法保存按键映射状态"));
+        return;
+    }
+    reloadKeymapOverlay();
+    Toast::show(this, Toast::Success, QCoreApplication::translate("rs4a", "按键映射"),
+                enable ? QCoreApplication::translate("rs4a", "已启用按键映射")
+                       : QCoreApplication::translate("rs4a", "已禁用按键映射"));
+}
+
 QImage MirrorWindow::captureSnapshot(int maxLongSide) const
 {
     QImage image;
@@ -1840,8 +1857,8 @@ void MirrorWindow::wheelEvent(QWheelEvent* event)
 
 void MirrorWindow::keyPressEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_F11
-        && (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier)
+    const bool noModifiers = (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
+    if (event->key() == Qt::Key_F11 && noModifiers)
     {
         event->accept();
         if (event->isAutoRepeat())
@@ -1863,6 +1880,38 @@ void MirrorWindow::keyPressEvent(QKeyEvent* event)
                         : QCoreApplication::translate("rs4a", "再次按下 F11 将进入全屏"));
         return;
     }
+    if (noModifiers)
+    {
+        const QString keyName = KeymapKeys::nameForQtKey(event->key());
+        const QString configuredToggle = m_keymapOverlay
+            ? m_keymapOverlay->profile().toggle.trimmed()
+            : QString();
+        const QString toggleKey = configuredToggle.isEmpty()
+            ? QStringLiteral("F12") : KeymapKeys::canonical(configuredToggle);
+        if (!keyName.isEmpty() && toggleKey == keyName)
+        {
+            event->accept();
+            if (event->isAutoRepeat())
+            {
+                return;
+            }
+            constexpr qint64 kConfirmWindowMs = 1500;
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (m_keymapShortcutArmedAt >= 0
+                && now - m_keymapShortcutArmedAt <= kConfirmWindowMs)
+            {
+                m_keymapShortcutArmedAt = -1;
+                toggleKeymapEnabled();
+                return;
+            }
+            m_keymapShortcutArmedAt = now;
+            const bool enabled = m_keymapOverlay && m_keymapOverlay->profile().enabled;
+            Toast::show(this, Toast::Info, QCoreApplication::translate("rs4a", "按键映射"),
+                        enabled ? QCoreApplication::translate("rs4a", "再次按下 %1 将禁用按键映射").arg(toggleKey)
+                                : QCoreApplication::translate("rs4a", "再次按下 %1 将启用按键映射").arg(toggleKey));
+            return;
+        }
+    }
     Qt::KeyboardModifiers modifiers = event->modifiers();
 #ifdef Q_OS_WIN
     if (g_windowsKeyDownWindow == this)
@@ -1875,11 +1924,25 @@ void MirrorWindow::keyPressEvent(QKeyEvent* event)
 
 void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_F11
-        && (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier)
+    const bool noModifiers = (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
+    if (event->key() == Qt::Key_F11 && noModifiers)
     {
         event->accept();
         return;
+    }
+    if (noModifiers)
+    {
+        const QString keyName = KeymapKeys::nameForQtKey(event->key());
+        const QString configuredToggle = m_keymapOverlay
+            ? m_keymapOverlay->profile().toggle.trimmed()
+            : QString();
+        const QString toggleKey = configuredToggle.isEmpty()
+            ? QStringLiteral("F12") : KeymapKeys::canonical(configuredToggle);
+        if (!keyName.isEmpty() && toggleKey == keyName)
+        {
+            event->accept();
+            return;
+        }
     }
     Qt::KeyboardModifiers modifiers = event->modifiers();
 #ifdef Q_OS_WIN

@@ -348,7 +348,7 @@ void editSmallWindowTargets(QWidget* parent, const QString& serial)
         const auto kind = static_cast<SmallWindowCompat::Kind>(combo->currentData().toInt());
         edit->setPlaceholderText(kind == SmallWindowCompat::Kind::DeviceId
                                      ? QStringLiteral("id")
-                                     : QStringLiteral("制造商,品牌,机型,名称,设备"));
+                                     : QCoreApplication::translate("rs4a", "制造商,品牌,机型,名称,设备"));
     };
 
     auto addRow = [&](SmallWindowCompat::Kind kind, const QString& value) {
@@ -368,6 +368,7 @@ void editSmallWindowTargets(QWidget* parent, const QString& serial)
 
         auto* edit = new ElaLineEdit(rowWidget);
         edit->setText(value);
+        edit->setCursorPosition(0);
         updatePlaceholder(kindCombo, edit);
         rowLayout->addWidget(edit, 1);
 
@@ -1090,7 +1091,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     auto* inputHeaderLayout = new QHBoxLayout(inputHeader);
     inputHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
                                          UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
-    auto* inputTitle = new ElaText(QCoreApplication::translate("rs4a", "输入映射"), inputHeader);
+    auto* inputTitle = new ElaText(QCoreApplication::translate("rs4a", "指针输入映射"), inputHeader);
     inputTitle->setTextPixelSize(UiStyle::FontItemTitle);
     inputTitle->setWordWrap(false);
     inputHeaderLayout->addWidget(inputTitle);
@@ -1123,28 +1124,30 @@ SettingsPage::SettingsPage(QWidget* parent)
     inputDrawer->addDrawer(inputBody);
     root->addWidget(inputDrawer);
 
-    auto* windowsKeyDrawer = new ElaDrawerArea(m_content);
-    windowsKeyDrawer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    windowsKeyDrawer->setHeaderHeight(54);
-    auto* windowsKeyHeader = new QWidget(windowsKeyDrawer);
-    auto* windowsKeyHeaderLayout = new QHBoxLayout(windowsKeyHeader);
-    windowsKeyHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::DrawerRowMarginV,
-                                               UiStyle::CardMargin, UiStyle::DrawerRowMarginV);
+    auto* windowsKeyCard = new ElaScrollPageArea(m_content);
+    windowsKeyCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto* windowsKeyLayout = new QHBoxLayout(windowsKeyCard);
+    windowsKeyLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin,
+                                         UiStyle::CardMargin, UiStyle::CardMargin);
+    auto* windowsKeyText = new QWidget(windowsKeyCard);
+    windowsKeyText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto* windowsKeyTextLayout = new QVBoxLayout(windowsKeyText);
+    windowsKeyTextLayout->setContentsMargins(0, 0, 0, 0);
+    windowsKeyTextLayout->setSpacing(UiStyle::TitleDescSpacing);
     auto* windowsKeyTitle = new ElaText(QCoreApplication::translate("rs4a", "Windows 键透传"),
-                                        windowsKeyHeader);
-    windowsKeyTitle->setTextPixelSize(UiStyle::FontItemTitle);
+                                        UiStyle::FontItemTitle, windowsKeyText);
     windowsKeyTitle->setWordWrap(false);
-    windowsKeyHeaderLayout->addWidget(windowsKeyTitle);
-    windowsKeyHeaderLayout->addStretch();
-    auto* resetWindowsKey = new ElaPushButton(QCoreApplication::translate("rs4a", "恢复默认"),
-                                              windowsKeyHeader);
-    windowsKeyHeaderLayout->addWidget(resetWindowsKey);
-    windowsKeyDrawer->setDrawerHeader(windowsKeyHeader);
-    const auto windowsKeyRow = addDrawerRow(
-        windowsKeyDrawer, QCoreApplication::translate("rs4a", "透传模式"),
+    windowsKeyTextLayout->addWidget(windowsKeyTitle);
+    auto* windowsKeyDescription = detailText(
         QCoreApplication::translate(
-            "rs4a", "禁用：Windows 键保留给本机；仅全屏：仅在投屏全屏时转发给设备；始终：投屏窗口聚焦时始终转发，并拦截本机开始菜单。"));
-    auto* windowsKeyCombo = new ElaComboBox(windowsKeyRow.widget);
+            "rs4a", "禁用：Windows 键保留给本机；仅全屏：仅在投屏全屏时转发给设备；始终：投屏窗口聚焦时始终转发，并拦截本机开始菜单。"),
+        windowsKeyText);
+    windowsKeyDescription->setWordWrap(true);
+    windowsKeyDescription->setMinimumWidth(0);
+    windowsKeyDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    windowsKeyTextLayout->addWidget(windowsKeyDescription);
+    windowsKeyLayout->addWidget(windowsKeyText, 1);
+    auto* windowsKeyCombo = new ElaComboBox(windowsKeyCard);
     windowsKeyCombo->setObjectName(QStringLiteral("WindowsKeyPassthroughCombo"));
     windowsKeyCombo->setMinimumWidth(140);
     windowsKeyCombo->addItem(QCoreApplication::translate("rs4a", "禁用"),
@@ -1155,7 +1158,7 @@ SettingsPage::SettingsPage(QWidget* parent)
                              int(AppConfig::WindowsKeyPassthrough::Always));
     windowsKeyCombo->setCurrentIndex(
         windowsKeyCombo->findData(int(AppConfig::windowsKeyPassthrough)));
-    windowsKeyRow.layout->addWidget(windowsKeyCombo);
+    windowsKeyLayout->addWidget(windowsKeyCombo);
     connect(windowsKeyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [windowsKeyCombo](int) {
                 AppConfig::windowsKeyPassthrough =
@@ -1163,9 +1166,7 @@ SettingsPage::SettingsPage(QWidget* parent)
                         windowsKeyCombo->currentData().toInt());
                 AppConfig::save();
             });
-    connect(resetWindowsKey, &ElaPushButton::clicked, windowsKeyCombo,
-            [windowsKeyCombo] { windowsKeyCombo->setCurrentIndex(0); });
-    root->addWidget(windowsKeyDrawer);
+    root->addWidget(windowsKeyCard);
 
     auto* audioDrawer = new ElaDrawerArea(m_content);
     audioDrawer->setHeaderHeight(54);
@@ -1543,7 +1544,7 @@ SettingsPage::SettingsPage(QWidget* parent)
         });
     }
     {
-        const auto row = addDrawerRow(compatInput, QCoreApplication::translate("rs4a", "按键映射编辑时暂停"),
+        const auto row = addDrawerRow(compatInput, QCoreApplication::translate("rs4a", "在打字时暂停按键映射"),
                                       QCoreApplication::translate("rs4a", "输入文字时不触发映射"));
         m_swKeymapPause = new ElaToggleSwitch(row.widget);
         m_swKeymapPause->setIsToggled(AppConfig::keymapPauseOnEditing);
@@ -1791,7 +1792,8 @@ SettingsPage::SettingsPage(QWidget* parent)
     memoryTextLayout->setSpacing(UiStyle::TitleDescSpacing);
     auto* clearMemoryTitle = new ElaText(QCoreApplication::translate("rs4a", "清除设备的所有窗口尺寸记忆"),
                                          UiStyle::FontItemTitle, memoryText);
-    clearMemoryTitle->setWordWrap(false);
+    clearMemoryTitle->setWordWrap(true);
+    clearMemoryTitle->setMinimumWidth(0);
     memoryTextLayout->addWidget(clearMemoryTitle);
     memoryTextLayout->addWidget(
         detailText(QCoreApplication::translate("rs4a", "每个设备与应用窗口的尺寸会保存到本地 SQLite"), memoryText));
@@ -1839,17 +1841,17 @@ SettingsPage::SettingsPage(QWidget* parent)
     m_drawerWindowMemory->addDrawer(memoryBody);
     root->addWidget(m_drawerWindowMemory);
 
-    m_drawerAdbPath = new ElaDrawerArea(m_content);
-    m_drawerAdbPath->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_drawerAdbPath->setHeaderHeight(54);
-    auto* pathHeader = new QWidget;
-    auto* pathHeaderLayout = new QHBoxLayout(pathHeader);
-    pathHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* pathTitle = new ElaText(QCoreApplication::translate("rs4a", "指定 adb"), UiStyle::FontItemTitle, pathHeader);
-    pathTitle->setWordWrap(false);
-    pathHeaderLayout->addWidget(pathTitle);
-    pathHeaderLayout->addStretch();
-    m_drawerAdbPath->setDrawerHeader(pathHeader);
+    auto* adbDrawer = new ElaDrawerArea(m_content);
+    adbDrawer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    adbDrawer->setHeaderHeight(54);
+    auto* adbHeader = new QWidget;
+    auto* adbHeaderLayout = new QHBoxLayout(adbHeader);
+    adbHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
+    auto* adbTitle = new ElaText(QCoreApplication::translate("rs4a", "adb 设置"), UiStyle::FontItemTitle, adbHeader);
+    adbTitle->setWordWrap(false);
+    adbHeaderLayout->addWidget(adbTitle);
+    adbHeaderLayout->addStretch();
+    adbDrawer->setDrawerHeader(adbHeader);
 
     auto* pathBody = new QWidget;
     auto* pathBodyLayout = new QVBoxLayout(pathBody);
@@ -1860,6 +1862,9 @@ SettingsPage::SettingsPage(QWidget* parent)
     auto* pathRowLayout = new QHBoxLayout(pathRow);
     pathRowLayout->setContentsMargins(0, 0, 0, 0);
     pathRowLayout->setSpacing(8);
+    auto* pathLabel = new ElaText(QCoreApplication::translate("rs4a", "指定 adb"), UiStyle::FontItemTitle, pathRow);
+    pathLabel->setWordWrap(false);
+    pathRowLayout->addWidget(pathLabel);
 
     m_editAdbPath = new ElaLineEdit(pathRow);
     m_editAdbPath->setPlaceholderText(QCoreApplication::translate("rs4a", "文件夹和exe均可..."));
@@ -1879,26 +1884,14 @@ SettingsPage::SettingsPage(QWidget* parent)
     auto* pathHint = detailText(
         QCoreApplication::translate("rs4a", "留空或只写 adb.exe 时按 PATH 查找；填文件夹会自动补上 adb.exe"),
         pathBody);
-    pathHint->setWordWrap(false);
+    pathHint->setWordWrap(true);
+    pathHint->setMinimumWidth(0);
     pathBodyLayout->addWidget(pathHint);
 
-    m_drawerAdbPath->addDrawer(pathBody);
-    root->addWidget(m_drawerAdbPath);
-
-    m_drawerAdbServer = new ElaDrawerArea(m_content);
-    m_drawerAdbServer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_drawerAdbServer->setHeaderHeight(54);
-    auto* adbHeader = new QWidget;
-    auto* adbHeaderLayout = new QHBoxLayout(adbHeader);
-    adbHeaderLayout->setContentsMargins(UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin, UiStyle::CardMargin);
-    auto* adbTitle = new ElaText(QCoreApplication::translate("rs4a", "重启 adb 服务"), UiStyle::FontItemTitle, adbHeader);
-    adbTitle->setWordWrap(false);
-    adbHeaderLayout->addWidget(adbTitle);
-    adbHeaderLayout->addStretch();
-    m_drawerAdbServer->setDrawerHeader(adbHeader);
+    adbDrawer->addDrawer(pathBody);
 
     {
-        const auto row = addDrawerRow(m_drawerAdbServer, QCoreApplication::translate("rs4a", "请求重启 adb 服务"),
+        const auto row = addDrawerRow(adbDrawer, QCoreApplication::translate("rs4a", "请求重启 adb 服务"),
                                       QCoreApplication::translate("rs4a", "先执行 adb kill-server，再执行 adb start-server"));
         m_btRequestAdbRestart = new ElaPushButton(QCoreApplication::translate("rs4a", "执行"), row.widget);
         m_btRequestAdbRestart->setFixedWidth(64);
@@ -1907,14 +1900,14 @@ SettingsPage::SettingsPage(QWidget* parent)
 
     {
         const auto row = addDrawerRow(
-            m_drawerAdbServer, QCoreApplication::translate("rs4a", "杀死所有 adb 服务并重启"),
+            adbDrawer, QCoreApplication::translate("rs4a", "杀死所有 adb 服务并重启"),
             QCoreApplication::translate("rs4a", "执行 taskkill /F /T /IM adb.exe 后重新拉起 start-server"));
         m_btKillAdbServer = new DangerPushButton(QCoreApplication::translate("rs4a", "执行"), row.widget);
         m_btKillAdbServer->setFixedWidth(64);
         row.layout->addWidget(m_btKillAdbServer);
     }
 
-    root->addWidget(m_drawerAdbServer);
+    root->addWidget(adbDrawer);
     root->addWidget(m_drawerDebug);
 
     // 分区标题的颜色写在 stylesheet 里，不跟主题自动变 —— 三个一起在这里刷新。

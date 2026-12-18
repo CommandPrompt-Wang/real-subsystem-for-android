@@ -2823,8 +2823,8 @@ On Windows, install MSYS2's mingw-w64-ucrt-x86_64-ffmpeg and reconfigure with -D
     </message>
     <message>
         <location line="+10" />
-        <source>输入映射</source>
-        <translation>Input mapping</translation>
+        <source>指针输入映射</source>
+        <translation>Pointer input mapping</translation>
     </message>
     <message>
         <location line="+5" />
@@ -3692,7 +3692,7 @@ Note that the following wireless connections will be disconnected:
     <message>
         <location filename="ui/widgets/confirmdialog.cpp" line="+5" />
         <source>关闭</source>
-        <translation>Off</translation>
+        <translation>Close</translation>
     </message>
     <message>
         <location filename="ui/widgets/inputroutingwidget.h" line="+17" />
@@ -5361,6 +5361,648 @@ Android only allows the app itself to launch such screens — even adb shell lac
         <location line="+11" />
         <source>同一 Windows 前缀 %1 指向了不同节点：%2 / %3</source>
         <translation>The same Windows prefix %1 points to different nodes: %2 / %3</translation>
+    </message>
+    <message>
+        <source>小窗适配模式列表</source>
+        <translation>Small-window compatibility list</translation>
+    </message>
+    <message>
+        <source>增加条目</source>
+        <translation>Add entry</translation>
+    </message>
+    <message>
+        <source>增加当前手机 ID</source>
+        <translation>Add current phone ID</translation>
+    </message>
+    <message>
+        <source>增加当前手机机型</source>
+        <translation>Add current phone model</translation>
+    </message>
+    <message>
+        <source>设备 ID 可通过 %1 获得，将仅在本地保存，不做他用</source>
+        <translation>Device ID can be obtained via %1; it is stored only locally and not used for anything else</translation>
+    </message>
+    <message>
+        <source>制造商、品牌、机型、名称和设备以逗号分隔，逗号后不要额外增加空格，分别可通过 %1、%2、%3、%4、%5 获得，空置某段视为匹配任何值（不允许全空），如 Microsoft Corporation,Windows,Subsystem for Android(TM),windows_x86_64 就是省略了最后一个字段的合法型号</source>
+        <translation>Manufacturer, brand, model, name, and device are separated by commas with no extra spaces after commas; they can be obtained via %1, %2, %3, %4, %5. Leaving a field empty matches any value (all fields cannot be empty). For example, Microsoft Corporation,Windows,Subsystem for Android(TM),windows_x86_64 is a valid model pattern with the last field omitted</translation>
+    </message>
+    <message>
+        <source>第 %1 条：%2</source>
+        <translation>Entry %1: %2</translation>
+    </message>
+    <message>
+        <source>存在重复的条目：%1</source>
+        <translation>Duplicate entry: %1</translation>
+    </message>
+    <message>
+        <source>按设备ID</source>
+        <translation>By device ID</translation>
+    </message>
+    <message>
+        <source>按型号</source>
+        <translation>By model</translation>
+    </message>
+    <message>
+        <source>请先连接并选择一台设备</source>
+        <translation>Connect and select a device first</translation>
+    </message>
+    <message>
+        <source>正在读取当前设备信息…</source>
+        <translation>Reading current device info...</translation>
+    </message>
+    <message>
+        <source>读取当前设备信息失败：%1</source>
+        <translation>Failed to read current device info: %1</translation>
+    </message>
+    <message>
+        <source>添加当前设备的 Android ID</source>
+        <translation>Add the current device's Android ID</translation>
+    </message>
+    <message>
+        <source>未读取到设备 ID</source>
+        <translation>No device ID found</translation>
+    </message>
+    <message>
+        <source>添加当前设备的型号字段</source>
+        <translation>Add the current device's model fields</translation>
+    </message>
+    <message>
+        <source>未读取到型号字段</source>
+        <translation>No model fields found</translation>
+    </message>
+    <message>
+        <source>无法保存列表</source>
+        <translation>Unable to save list</translation>
+    </message>
+    <message>
+        <source>写入本地数据库失败</source>
+        <translation>Failed to write to local database</translation>
+    </message>
+    <message>
+        <source>Windows 键透传</source>
+        <translation>Windows key passthrough</translation>
+    </message>
+    <message>
+        <source>禁用：Windows 键保留给本机；仅全屏：仅在投屏全屏时转发给设备；始终：投屏窗口聚焦时始终转发，并拦截本机开始菜单。</source>
+        <translation>Disabled: keep the Windows key on the host; Fullscreen only: forward to the device only when mirroring fullscreen; Always: always forward while the mirror window is focused and block the host Start menu.</translation>
+    </message>
+    <message>
+        <source>禁用</source>
+        <translation>Disabled</translation>
+    </message>
+    <message>
+        <source>仅全屏</source>
+        <translation>Fullscreen only</translation>
+    </message>
+    <message>
+        <source>始终</source>
+        <translation>Always</translation>
+    </message>
+    <message>
+        <source>为设备单独启用小窗适配模式</source>
+        <translation>Enable small-window compatibility for individual devices</translation>
+    </message>
+    <message>
+        <source>观测到程序以小窗模式打开或大小调整异常请尝试</source>
+        <translation>Try this if apps open in small-window mode or resize incorrectly</translation>
+    </message>
+    <message>
+        <source>编辑列表</source>
+        <translation>Edit list</translation>
+    </message>
+    <message>
+        <source>在打字时暂停按键映射</source>
+        <translation>Pause key mapping while typing</translation>
+    </message>
+    <message>
+        <source>输入文字时不触发映射</source>
+        <translation>Do not trigger mappings while typing text</translation>
+    </message>
+    <message>
+        <source>默认开启：Android 焦点落在可编辑文本框，或本机输入法正在组字时，暂停按键映射并释放映射触点，让普通键盘和输入法正常输入。
+退出编辑后，仍按住的映射键需先松开再恢复映射。
+关闭：输入文字时按键映射仍然生效，可能截获要输入的按键。</source>
+        <translation>Enabled by default: when Android focus is on an editable text field or the host IME is composing, pause key mapping and release mapped touches so the regular keyboard and IME work normally.
+After leaving text editing, release any still-held mapped keys before mapping resumes.
+Disabled: key mapping remains active while typing and may capture the keys being typed.</translation>
+    </message>
+    <message>
+        <source>adb 设置</source>
+        <translation>adb settings</translation>
+    </message>
+    <message>
+        <source>制造商,品牌,机型,名称,设备</source>
+        <translation>manufacturer,brand,model,name,device</translation>
+    </message>
+    <message>
+        <source>窗口菜单</source>
+        <translation>Window menu</translation>
+    </message>
+    <message>
+        <source>按键映射</source>
+        <translation>Key mapping</translation>
+    </message>
+    <message>
+        <source>当前窗口还没有已保存的按键映射配置，无法启用</source>
+        <translation>This window has no saved key mapping profile yet and cannot be enabled</translation>
+    </message>
+    <message>
+        <source>无法保存按键映射状态</source>
+        <translation>Unable to save key mapping state</translation>
+    </message>
+    <message>
+        <source>已启用按键映射</source>
+        <translation>Key mapping enabled</translation>
+    </message>
+    <message>
+        <source>已禁用按键映射</source>
+        <translation>Key mapping disabled</translation>
+    </message>
+    <message>
+        <source>退出全屏</source>
+        <translation>Exit fullscreen</translation>
+    </message>
+    <message>
+        <source>全屏</source>
+        <translation>Fullscreen</translation>
+    </message>
+    <message>
+        <source>按键映射……</source>
+        <translation>Key mapping...</translation>
+    </message>
+    <message>
+        <source>切换到后台</source>
+        <translation>Send to background</translation>
+    </message>
+    <message>
+        <source>再次按下 F11 将退出全屏</source>
+        <translation>Press F11 again to exit fullscreen</translation>
+    </message>
+    <message>
+        <source>再次按下 F11 将进入全屏</source>
+        <translation>Press F11 again to enter fullscreen</translation>
+    </message>
+    <message>
+        <source>再次按下 %1 将禁用按键映射</source>
+        <translation>Press %1 again to disable key mapping</translation>
+    </message>
+    <message>
+        <source>再次按下 %1 将启用按键映射</source>
+        <translation>Press %1 again to enable key mapping</translation>
+    </message>
+    <message>
+        <source>[多个值...]</source>
+        <translation>[Multiple values...]</translation>
+    </message>
+    <message>
+        <source>已取消绑定（长按 Esc）</source>
+        <translation>Binding canceled (long press Esc)</translation>
+    </message>
+    <message>
+        <source>暂无画面快照
+仍可放置控件，位置按 16:9 参考画布保存</source>
+        <translation>No screen snapshot
+Controls can still be placed; positions are saved against a 16:9 reference canvas</translation>
+    </message>
+    <message>
+        <source>选中: 0</source>
+        <translation>Selected: 0</translation>
+    </message>
+    <message>
+        <source>选中: %1</source>
+        <translation>Selected: %1</translation>
+    </message>
+    <message>
+        <source>摇杆：依次按下 上、左、下、右 四个键（%1/4）；支持鼠标按键，短按 Esc 绑定 Escape，长按 Esc 取消</source>
+        <translation>Joystick: press Up, Left, Down, Right in order (%1/4); mouse buttons supported; short press Esc binds Escape, long press Esc cancels</translation>
+    </message>
+    <message>
+        <source>%1：按下键盘/鼠标组合（如 Ctrl+Q、Ctrl+LButton 或 Shift+WheelUp，当前 %2），短按 Esc 绑定 Escape，长按 Esc 取消</source>
+        <translation>%1: press a keyboard/mouse combination (e.g. Ctrl+Q, Ctrl+LButton, or Shift+WheelUp; current %2); short press Esc binds Escape, long press Esc cancels</translation>
+    </message>
+    <message>
+        <source>已选择 %1 个控件：按下按键/组合键、鼠标按键或滚轮，短按 Esc 绑定 Escape，长按 Esc 取消</source>
+        <translation>%1 controls selected: press a key/combination, mouse button, or wheel; short press Esc binds Escape, long press Esc cancels</translation>
+    </message>
+    <message>
+        <source>已取消绑定</source>
+        <translation>Binding canceled</translation>
+    </message>
+    <message>
+        <source>摇杆按键 %1/4：%2</source>
+        <translation>Joystick key %1/4: %2</translation>
+    </message>
+    <message>
+        <source>摇杆按键已绑定：%1</source>
+        <translation>Joystick keys bound: %1</translation>
+    </message>
+    <message>
+        <source>%1 已绑定到 %2</source>
+        <translation>%1 bound to %2</translation>
+    </message>
+    <message>
+        <source>已为 %1 个控件绑定 %2</source>
+        <translation>Bound %2 to %1 controls</translation>
+    </message>
+    <message>
+        <source>松开绑定 Escape，长按取消</source>
+        <translation>Release to bind Escape; long press to cancel</translation>
+    </message>
+    <message>
+        <source>松开可单独绑定修饰键；按住再按其他键可绑定组合键</source>
+        <translation>Release to bind a modifier alone; hold and press another key to bind a combination</translation>
+    </message>
+    <message>
+        <source>该按键不支持绑定</source>
+        <translation>This key cannot be bound</translation>
+    </message>
+    <message>
+        <source>已选择全部 %1 个控件</source>
+        <translation>Selected all %1 controls</translation>
+    </message>
+    <message>
+        <source>已删除选中控件</source>
+        <translation>Deleted selected controls</translation>
+    </message>
+    <message>
+        <source>位置：%1</source>
+        <translation>Position: %1</translation>
+    </message>
+    <message>
+        <source>已移动 %1 个控件</source>
+        <translation>Moved %1 controls</translation>
+    </message>
+    <message>
+        <source>按键映射 - %1</source>
+        <translation>Key mapping - %1</translation>
+    </message>
+    <message>
+        <source>启用</source>
+        <translation>Enable</translation>
+    </message>
+    <message>
+        <source>仅对当前投屏窗口生效，切换后立即应用；配置内容修改仍需保存</source>
+        <translation>Applies only to the current mirror window and takes effect immediately; changes to the configuration still need to be saved</translation>
+    </message>
+    <message>
+        <source>无配置</source>
+        <translation>No profile</translation>
+    </message>
+    <message>
+        <source>当前按键映射配置；* 表示有未保存修改</source>
+        <translation>Current key mapping profile; * indicates unsaved changes</translation>
+    </message>
+    <message>
+        <source>导入...</source>
+        <translation>Import...</translation>
+    </message>
+    <message>
+        <source>导出...</source>
+        <translation>Export...</translation>
+    </message>
+    <message>
+        <source>另存为...</source>
+        <translation>Save as...</translation>
+    </message>
+    <message>
+        <source>删除配置</source>
+        <translation>Delete profile</translation>
+    </message>
+    <message>
+        <source>删除当前配置文件</source>
+        <translation>Delete the current profile</translation>
+    </message>
+    <message>
+        <source>显示按键提示</source>
+        <translation>Show key hints</translation>
+    </message>
+    <message>
+        <source>启用后默认显示所有控件的叠加提示；单个控件可选择反转显示状态</source>
+        <translation>When enabled, overlay hints are shown for all controls by default; individual controls can invert their visibility</translation>
+    </message>
+    <message>
+        <source>+ 点按</source>
+        <translation>+ Tap</translation>
+    </message>
+    <message>
+        <source>添加一个点按控件</source>
+        <translation>Add a tap control</translation>
+    </message>
+    <message>
+        <source>+ 滑动</source>
+        <translation>+ Swipe</translation>
+    </message>
+    <message>
+        <source>添加一个滑动控件</source>
+        <translation>Add a swipe control</translation>
+    </message>
+    <message>
+        <source>+ 摇杆</source>
+        <translation>+ Joystick</translation>
+    </message>
+    <message>
+        <source>添加一个 WASD 摇杆控件</source>
+        <translation>Add a WASD joystick control</translation>
+    </message>
+    <message>
+        <source>+ 视角</source>
+        <translation>+ Look</translation>
+    </message>
+    <message>
+        <source>添加一个鼠标视角区域</source>
+        <translation>Add a mouse-look area</translation>
+    </message>
+    <message>
+        <source>删除选中</source>
+        <translation>Delete selected</translation>
+    </message>
+    <message>
+        <source>属性</source>
+        <translation>Properties</translation>
+    </message>
+    <message>
+        <source>未选择控件</source>
+        <translation>No control selected</translation>
+    </message>
+    <message>
+        <source>X 坐标：正数从左边缘，负数从右边缘计算</source>
+        <translation>X position: positive from the left edge, negative from the right edge</translation>
+    </message>
+    <message>
+        <source>Y 坐标：正数从上边缘，负数从下边缘计算</source>
+        <translation>Y position: positive from the top edge, negative from the bottom edge</translation>
+    </message>
+    <message>
+        <source>滑动终点 X：正数从左边缘，负数从右边缘计算</source>
+        <translation>Swipe end X: positive from the left edge, negative from the right edge</translation>
+    </message>
+    <message>
+        <source>滑动终点 Y：正数从上边缘，负数从下边缘计算</source>
+        <translation>Swipe end Y: positive from the top edge, negative from the bottom edge</translation>
+    </message>
+    <message>
+        <source>控件半径（高度百分比或像素）</source>
+        <translation>Control radius (percentage of height or pixels)</translation>
+    </message>
+    <message>
+        <source>坐标单位：% 兼容 WSA-Next（默认），px 为画面像素；负坐标表示从右/下边缘计算</source>
+        <translation>Coordinate unit: % is WSA-Next compatible (default), px is screen pixels; negative coordinates are measured from the right/bottom edge</translation>
+    </message>
+    <message>
+        <source>鼠标视角灵敏度</source>
+        <translation>Mouse-look sensitivity</translation>
+    </message>
+    <message>
+        <source>滑动持续时间（毫秒）</source>
+        <translation>Swipe duration (ms)</translation>
+    </message>
+    <message>
+        <source>控件与按键提示叠加层的透明度</source>
+        <translation>Opacity of the control and key hint overlay</translation>
+    </message>
+    <message>
+        <source>反转显示状态</source>
+        <translation>Invert visibility</translation>
+    </message>
+    <message>
+        <source>启用叠加层且“显示按键提示”开启时默认显示；勾选后反转该控件的显示状态（隐藏）</source>
+        <translation>Shown by default when the overlay and "Show key hints" are enabled; check to invert this control's visibility (hidden)</translation>
+    </message>
+    <message>
+        <source>例如 F / Ctrl+Q / Ctrl+LButton / WheelUp；摇杆空格分隔四键</source>
+        <translation>e.g. F / Ctrl+Q / Ctrl+LButton / WheelUp; for joysticks, separate four keys with spaces</translation>
+    </message>
+    <message>
+        <source>支持键盘修饰键+键盘/鼠标按键/滚轮组合（Ctrl+Shift+Q、Ctrl+LButton）；摇杆依次为上/左/下/右四键</source>
+        <translation>Supports modifier keys plus keyboard/mouse button/wheel combinations (Ctrl+Shift+Q, Ctrl+LButton); joysticks use Up/Left/Down/Right in order</translation>
+    </message>
+    <message>
+        <source>绑定...</source>
+        <translation>Bind...</translation>
+    </message>
+    <message>
+        <source>捕获按键并绑定到当前控件（短按 Esc 绑定 Escape，长按 Esc 取消）</source>
+        <translation>Capture a key and bind it to the current control (short press Esc binds Escape, long press Esc cancels)</translation>
+    </message>
+    <message>
+        <source>X 坐标</source>
+        <translation>X</translation>
+    </message>
+    <message>
+        <source>Y 坐标</source>
+        <translation>Y</translation>
+    </message>
+    <message>
+        <source>终点 X</source>
+        <translation>End X</translation>
+    </message>
+    <message>
+        <source>终点 Y</source>
+        <translation>End Y</translation>
+    </message>
+    <message>
+        <source>半径</source>
+        <translation>Radius</translation>
+    </message>
+    <message>
+        <source>灵敏度</source>
+        <translation>Sensitivity</translation>
+    </message>
+    <message>
+        <source>持续时间</source>
+        <translation>Duration</translation>
+    </message>
+    <message>
+        <source>透明度</source>
+        <translation>Opacity</translation>
+    </message>
+    <message>
+        <source>按键</source>
+        <translation>Key</translation>
+    </message>
+    <message>
+        <source>叠加层</source>
+        <translation>Overlay</translation>
+    </message>
+    <message>
+        <source>坐标与半径可切换 %或 px，其中 % 是兼容 WSA-Next 的方案；
+坐标填写负数表示从右/下边缘计算。
+画布拖动将会自动吸附边缘与中线。</source>
+        <translation>Coordinates and radius can switch between % and px; % is the WSA-Next-compatible option.
+Negative coordinates are measured from the right/bottom edge.
+Dragging on the canvas automatically snaps to edges and center lines.</translation>
+    </message>
+    <message>
+        <source>拖动控件调整位置；双击或 Enter 绑定按键；方向键微调；自动吸附边缘与中线；右侧可精确输入坐标/大小</source>
+        <translation>Drag controls to reposition; double-click or press Enter to bind a key; use arrow keys for fine adjustment; snaps to edges and center lines; enter exact coordinates/size on the right</translation>
+    </message>
+    <message>
+        <source>已添加点按控件，拖动到目标位置，双击绑定按键</source>
+        <translation>Tap control added; drag it to the target position and double-click to bind a key</translation>
+    </message>
+    <message>
+        <source>已添加滑动控件：拖动起点移动整体，拖动终点箭头改方向</source>
+        <translation>Swipe control added: drag the start point to move it, or drag the end arrow to change direction</translation>
+    </message>
+    <message>
+        <source>已添加摇杆控件（默认 W/A/S/D），双击可依次绑定四个方向键</source>
+        <translation>Joystick control added (W/A/S/D by default); double-click to bind the four direction keys in order</translation>
+    </message>
+    <message>
+        <source>已添加视角控件，拖动调整区域位置</source>
+        <translation>Look control added; drag to adjust its position</translation>
+    </message>
+    <message>
+        <source>另存为</source>
+        <translation>Save as</translation>
+    </message>
+    <message>
+        <source>配置名称：</source>
+        <translation>Profile name:</translation>
+    </message>
+    <message>
+        <source>当前配置尚未保存，无需删除</source>
+        <translation>The current profile has not been saved yet and cannot be deleted</translation>
+    </message>
+    <message>
+        <source>确定删除配置“%1”？</source>
+        <translation>Delete profile "%1"?</translation>
+    </message>
+    <message>
+        <source>导入按键映射</source>
+        <translation>Import key mapping</translation>
+    </message>
+    <message>
+        <source>按键映射 (*.json);;所有文件 (*)</source>
+        <translation>Key mapping (*.json);;All files (*)</translation>
+    </message>
+    <message>
+        <source>导出按键映射</source>
+        <translation>Export key mapping</translation>
+    </message>
+    <message>
+        <source>启用失败：无法绑定当前配置</source>
+        <translation>Failed to enable: cannot bind the current profile</translation>
+    </message>
+    <message>
+        <source>启用失败：当前还没有已保存的配置</source>
+        <translation>Failed to enable: no saved profile yet</translation>
+    </message>
+    <message>
+        <source>已为当前窗口启用映射（立即生效）</source>
+        <translation>Mapping enabled for the current window (takes effect immediately)</translation>
+    </message>
+    <message>
+        <source>已为当前窗口禁用映射（立即生效）</source>
+        <translation>Mapping disabled for the current window (takes effect immediately)</translation>
+    </message>
+    <message>
+        <source>布局已修改，点击“保存”写入配置</source>
+        <translation>Layout changed; click "Save" to write the profile</translation>
+    </message>
+    <message>
+        <source>按键映射 - %1%2</source>
+        <translation>Key mapping - %1%2</translation>
+    </message>
+    <message>
+        <source>未保存的更改</source>
+        <translation>Unsaved changes</translation>
+    </message>
+    <message>
+        <source>配置“%1”有未保存的更改，关闭前是否保存？</source>
+        <translation>Profile "%1" has unsaved changes. Save before closing?</translation>
+    </message>
+    <message>
+        <source>不保存</source>
+        <translation>Don't save</translation>
+    </message>
+    <message>
+        <source>已导入：%1</source>
+        <translation>Imported: %1</translation>
+    </message>
+    <message>
+        <source>删除失败：%1</source>
+        <translation>Delete failed: %1</translation>
+    </message>
+    <message>
+        <source>已删除配置：%1</source>
+        <translation>Deleted profile: %1</translation>
+    </message>
+    <message>
+        <source>已选择 %1 个控件</source>
+        <translation>%1 controls selected</translation>
+    </message>
+    <message>
+        <source>摇杆需要四个按键（上/左/下/右），请用空格分隔</source>
+        <translation>A joystick needs four keys (Up/Left/Down/Right), separated by spaces</translation>
+    </message>
+    <message>
+        <source>按键已更新</source>
+        <translation>Key updated</translation>
+    </message>
+    <message>
+        <source>保存配置</source>
+        <translation>Save profile</translation>
+    </message>
+    <message>
+        <source>已取消保存</source>
+        <translation>Save canceled</translation>
+    </message>
+    <message>
+        <source>已保存：%1</source>
+        <translation>Saved: %1</translation>
+    </message>
+    <message>
+        <source>已保存配置，但绑定窗口失败：%1</source>
+        <translation>Profile saved, but binding the window failed: %1</translation>
+    </message>
+    <message>
+        <source>保存失败：%1</source>
+        <translation>Save failed: %1</translation>
+    </message>
+    <message>
+        <source>点按</source>
+        <translation>Tap</translation>
+    </message>
+    <message>
+        <source>滑动</source>
+        <translation>Swipe</translation>
+    </message>
+    <message>
+        <source>摇杆</source>
+        <translation>Joystick</translation>
+    </message>
+    <message>
+        <source>视角</source>
+        <translation>Look</translation>
+    </message>
+    <message>
+        <source>未绑定</source>
+        <translation>Unbound</translation>
+    </message>
+    <message>
+        <source>设备 ID 不能为空</source>
+        <translation>Device ID cannot be empty</translation>
+    </message>
+    <message>
+        <source>设备 ID 不能包含换行</source>
+        <translation>Device ID cannot contain line breaks</translation>
+    </message>
+    <message>
+        <source>型号不能为空</source>
+        <translation>Model pattern cannot be empty</translation>
+    </message>
+    <message>
+        <source>型号最多填写 5 段：制造商,品牌,机型,名称,设备</source>
+        <translation>A model pattern can contain at most 5 fields: manufacturer,brand,model,name,device</translation>
+    </message>
+    <message>
+        <source>型号不能包含换行</source>
+        <translation>Model pattern cannot contain line breaks</translation>
+    </message>
+    <message>
+        <source>型号不能全部为空，至少填写一段</source>
+        <translation>A model pattern cannot be completely empty; fill at least one field</translation>
     </message>
 </context>
 </TS>

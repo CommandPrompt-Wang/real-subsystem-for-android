@@ -77,7 +77,7 @@ public:
     explicit InputRoutingWidget(QWidget* parent = nullptr, Policy policy = Policy::SingleTarget)
         : QWidget(parent), m_policy(policy)
     {
-        setMinimumSize(620, 320);
+        setMinimumSize(500, 320);
         setMouseTracking(true);
         setFocusPolicy(Qt::StrongFocus);
         anchor = new QWidget(this);

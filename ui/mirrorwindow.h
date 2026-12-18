@@ -131,6 +131,7 @@ protected:
 private:
     void releaseTouchContacts();
     void reloadKeymapOverlay();
+    void toggleKeymapEnabled();
     void showWindowMenu();
     void toggleFullScreen();
     void applyWindowMode();
@@ -170,6 +171,7 @@ private:
     bool m_fullScreenActionsVisible{false};
     bool m_maximizedBeforeFullScreen{false};
     qint64 m_fullScreenShortcutArmedAt{-1};
+    qint64 m_keymapShortcutArmedAt{-1};
     QImage m_image;
     QString m_status;     ///< 无画面时的提示文字
     QString m_keymapProfileKey{QStringLiteral("DESKTOP")};

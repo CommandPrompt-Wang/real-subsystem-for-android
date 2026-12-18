@@ -3,6 +3,8 @@
 
 #include "keymapprofile.h"
 
+#include <QCoreApplication>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -528,12 +530,12 @@ QString KeymapControl::displayName(Type type)
 {
     switch (type)
     {
-    case Type::Tap: return QStringLiteral("点按");
-    case Type::Swipe: return QStringLiteral("滑动");
-    case Type::Joystick: return QStringLiteral("摇杆");
-    case Type::Look: return QStringLiteral("视角");
+    case Type::Tap: return QCoreApplication::translate("rs4a", "点按");
+    case Type::Swipe: return QCoreApplication::translate("rs4a", "滑动");
+    case Type::Joystick: return QCoreApplication::translate("rs4a", "摇杆");
+    case Type::Look: return QCoreApplication::translate("rs4a", "视角");
     }
-    return QStringLiteral("点按");
+    return QCoreApplication::translate("rs4a", "点按");
 }
 
 QString KeymapControl::keySummary() const
@@ -542,7 +544,7 @@ QString KeymapControl::keySummary() const
     {
         if (keys.isEmpty())
         {
-            return QStringLiteral("未绑定");
+            return QCoreApplication::translate("rs4a", "未绑定");
         }
         bool singleChars = true;
         for (const QString& k : keys)
@@ -557,9 +559,9 @@ QString KeymapControl::keySummary() const
     }
     if (type == Type::Look && key.isEmpty())
     {
-        return QStringLiteral("视角");
+        return QCoreApplication::translate("rs4a", "视角");
     }
-    return key.isEmpty() ? QStringLiteral("未绑定") : key;
+    return key.isEmpty() ? QCoreApplication::translate("rs4a", "未绑定") : key;
 }
 
 QJsonObject KeymapControl::toJson() const

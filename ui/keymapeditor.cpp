@@ -5,7 +5,9 @@
 
 #include <QAbstractSpinBox>
 #include <QApplication>
+#include <QCoreApplication>
 #include <algorithm>
+#include <QCloseEvent>
 #include <QCursor>
 #include <QDir>
 #include <QFileDialog>
@@ -35,16 +37,18 @@
 #include "ElaAppBar.h"
 #include "ElaCheckBox.h"
 #include "ElaComboBox.h"
+#include "ElaContentDialog.h"
 #include "ElaDoubleSpinBox.h"
 #include "ElaLineEdit.h"
 #include "ElaPushButton.h"
 #include "ElaSpinBox.h"
 #include "ElaText.h"
+#include "uistyle.h"
 
 namespace {
 
 constexpr int kEditorAppBarHeight = 44;
-const QString kMixedValueText = QStringLiteral("[多个值...]");
+const QString kMixedValueText = QCoreApplication::translate("rs4a", "[多个值...]");
 
 enum class MetricField
 {
@@ -168,7 +172,7 @@ KeymapCanvas::KeymapCanvas(QWidget* parent)
         }
         m_escapePending = false;
         cancelKeyCapture();
-        emit statusMessage(QStringLiteral("已取消绑定（长按 Esc）"));
+        emit statusMessage(QCoreApplication::translate("rs4a", "已取消绑定（长按 Esc）"));
     });
 }
 
@@ -882,7 +886,7 @@ void KeymapCanvas::paintEvent(QPaintEvent* event)
         painter.fillRect(frame, QColor(34, 37, 43));
         painter.setPen(QColor(165, 170, 180));
         painter.drawText(frame, Qt::AlignCenter,
-                         QStringLiteral("暂无画面快照\n仍可放置控件，位置按 16:9 参考画布保存"));
+                         QCoreApplication::translate("rs4a", "暂无画面快照\n仍可放置控件，位置按 16:9 参考画布保存"));
     }
     else
     {
@@ -1012,7 +1016,7 @@ void KeymapCanvas::mousePressEvent(QMouseEvent* event)
         m_dragSelection.clear();
         m_dragInitialControls.clear();
         setSelectedIndices({});
-        m_overlayHint = QStringLiteral("选中: 0");
+        m_overlayHint = QCoreApplication::translate("rs4a", "选中: 0");
         m_overlayHintAnchor = pos;
         m_overlayHintVisible = true;
         setCursor(Qt::CrossCursor);
@@ -1074,7 +1078,7 @@ void KeymapCanvas::mouseMoveEvent(QMouseEvent* event)
     {
         m_marqueeCurrent = pos;
         const int count = containedIndices(marqueeRect()).size();
-        m_overlayHint = QStringLiteral("选中: %1").arg(count);
+        m_overlayHint = QCoreApplication::translate("rs4a", "选中: %1").arg(count);
         m_overlayHintAnchor = m_marqueeStart;
         m_overlayHintVisible = true;
         if (m_overlayHintTimer)
@@ -1314,13 +1318,13 @@ void KeymapCanvas::mouseReleaseEvent(QMouseEvent* event)
         {
             const QList<int> inside = containedIndices(band);
             setSelectedIndices(inside);
-            showTransientHint(QStringLiteral("选中: %1").arg(inside.size()), m_marqueeStart);
-            emit statusMessage(QStringLiteral("选中: %1").arg(inside.size()));
+            showTransientHint(QCoreApplication::translate("rs4a", "选中: %1").arg(inside.size()), m_marqueeStart);
+            emit statusMessage(QCoreApplication::translate("rs4a", "选中: %1").arg(inside.size()));
         }
         else
         {
             setSelectedIndices({});
-            showTransientHint(QStringLiteral("选中: 0"), m_marqueeStart);
+            showTransientHint(QCoreApplication::translate("rs4a", "选中: 0"), m_marqueeStart);
         }
         update();
         event->accept();
@@ -1446,17 +1450,17 @@ void KeymapCanvas::beginKeyCapture(const QList<int>& indices)
     if (allJoystick)
     {
         const int count = qBound(0, m_profile.controls.at(targets.first()).keys.size(), 4);
-        emit statusMessage(QStringLiteral("摇杆：依次按下 上、左、下、右 四个键（%1/4）；支持鼠标按键，短按 Esc 绑定 Escape，长按 Esc 取消").arg(count));
+        emit statusMessage(QCoreApplication::translate("rs4a", "摇杆：依次按下 上、左、下、右 四个键（%1/4）；支持鼠标按键，短按 Esc 绑定 Escape，长按 Esc 取消").arg(count));
     }
     else if (targets.size() == 1)
     {
         const KeymapControl& control = m_profile.controls.at(targets.first());
-        emit statusMessage(QStringLiteral("%1：按下键盘/鼠标组合（如 Ctrl+Q、Ctrl+LButton 或 Shift+WheelUp，当前 %2），短按 Esc 绑定 Escape，长按 Esc 取消")
+        emit statusMessage(QCoreApplication::translate("rs4a", "%1：按下键盘/鼠标组合（如 Ctrl+Q、Ctrl+LButton 或 Shift+WheelUp，当前 %2），短按 Esc 绑定 Escape，长按 Esc 取消")
                                .arg(KeymapControl::displayName(control.type), control.keySummary()));
     }
     else
     {
-        emit statusMessage(QStringLiteral("已选择 %1 个控件：按下按键/组合键、鼠标按键或滚轮，短按 Esc 绑定 Escape，长按 Esc 取消")
+        emit statusMessage(QCoreApplication::translate("rs4a", "已选择 %1 个控件：按下按键/组合键、鼠标按键或滚轮，短按 Esc 绑定 Escape，长按 Esc 取消")
                                .arg(targets.size()));
     }
     update();
@@ -1482,7 +1486,7 @@ void KeymapCanvas::cancelKeyCapture()
     releaseKeyboard();
     releaseMouse();
     emit keyCaptureChanged(false);
-    emit statusMessage(QStringLiteral("已取消绑定"));
+    emit statusMessage(QCoreApplication::translate("rs4a", "已取消绑定"));
     update();
 }
 
@@ -1540,7 +1544,7 @@ void KeymapCanvas::acceptCapturedKey(const QString& rawName)
     if (allJoystick)
     {
         m_captureKeys.append(name);
-        emit statusMessage(QStringLiteral("摇杆按键 %1/4：%2").arg(m_captureKeys.size())
+        emit statusMessage(QCoreApplication::translate("rs4a", "摇杆按键 %1/4：%2").arg(m_captureKeys.size())
                                .arg(m_captureKeys.join(QStringLiteral(" / "))));
         if (m_captureKeys.size() >= 4)
         {
@@ -1551,7 +1555,7 @@ void KeymapCanvas::acceptCapturedKey(const QString& rawName)
             const QString summary = m_profile.controls.at(targets.first()).keySummary();
             finishKeyCapture(true);
             emit profileChanged();
-            emit statusMessage(QStringLiteral("摇杆按键已绑定：%1").arg(summary));
+            emit statusMessage(QCoreApplication::translate("rs4a", "摇杆按键已绑定：%1").arg(summary));
         }
         return;
     }
@@ -1576,11 +1580,11 @@ void KeymapCanvas::acceptCapturedKey(const QString& rawName)
     emit profileChanged();
     if (appliedCount == 1)
     {
-        emit statusMessage(QStringLiteral("%1 已绑定到 %2").arg(firstType, name));
+        emit statusMessage(QCoreApplication::translate("rs4a", "%1 已绑定到 %2").arg(firstType, name));
     }
     else
     {
-        emit statusMessage(QStringLiteral("已为 %1 个控件绑定 %2").arg(appliedCount).arg(name));
+        emit statusMessage(QCoreApplication::translate("rs4a", "已为 %1 个控件绑定 %2").arg(appliedCount).arg(name));
     }
 }
 
@@ -1600,7 +1604,7 @@ void KeymapCanvas::keyPressEvent(QKeyEvent* event)
                 {
                     m_escapeCancelTimer->start();
                 }
-                emit statusMessage(QStringLiteral("松开绑定 Escape，长按取消"));
+                emit statusMessage(QCoreApplication::translate("rs4a", "松开绑定 Escape，长按取消"));
                 update();
             }
             event->accept();
@@ -1631,7 +1635,7 @@ void KeymapCanvas::keyPressEvent(QKeyEvent* event)
             {
                 m_captureModifierMulti = true;
             }
-            emit statusMessage(QStringLiteral("松开可单独绑定修饰键；按住再按其他键可绑定组合键"));
+            emit statusMessage(QCoreApplication::translate("rs4a", "松开可单独绑定修饰键；按住再按其他键可绑定组合键"));
             event->accept();
             return;
         }
@@ -1641,7 +1645,7 @@ void KeymapCanvas::keyPressEvent(QKeyEvent* event)
         const QString baseName = keyNameForQtKey(event->key());
         if (baseName.isEmpty())
         {
-            emit statusMessage(QStringLiteral("该按键不支持绑定"));
+            emit statusMessage(QCoreApplication::translate("rs4a", "该按键不支持绑定"));
             event->accept();
             return;
         }
@@ -1654,7 +1658,7 @@ void KeymapCanvas::keyPressEvent(QKeyEvent* event)
     if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_A)
     {
         selectAll();
-        emit statusMessage(QStringLiteral("已选择全部 %1 个控件").arg(m_selectedIndices.size()));
+        emit statusMessage(QCoreApplication::translate("rs4a", "已选择全部 %1 个控件").arg(m_selectedIndices.size()));
         event->accept();
         return;
     }
@@ -1665,7 +1669,7 @@ void KeymapCanvas::keyPressEvent(QKeyEvent* event)
         case Qt::Key_Delete:
             if (removeSelected())
             {
-                emit statusMessage(QStringLiteral("已删除选中控件"));
+                emit statusMessage(QCoreApplication::translate("rs4a", "已删除选中控件"));
             }
             event->accept();
             return;
@@ -1766,8 +1770,8 @@ void KeymapCanvas::nudgeSelected(double dx, double dy)
     update();
     emit profileChanged();
     emit statusMessage(m_selectedIndices.size() == 1
-                           ? QStringLiteral("位置：%1").arg(positionText)
-                           : QStringLiteral("已移动 %1 个控件").arg(m_selectedIndices.size()));
+                           ? QCoreApplication::translate("rs4a", "位置：%1").arg(positionText)
+                           : QCoreApplication::translate("rs4a", "已移动 %1 个控件").arg(m_selectedIndices.size()));
 }
 
 namespace {
@@ -1790,7 +1794,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
                               ? KeymapProfile::bindingForTarget(m_targetKey).profileKey
                               : KeymapProfile::desktopTarget()))
 {
-    setWindowTitle(QStringLiteral("按键映射 - %1").arg(m_profileKey));
+    setWindowTitle(QCoreApplication::translate("rs4a", "按键映射 - %1").arg(m_profileKey));
     setAppBarHeight(kEditorAppBarHeight);
     setWindowButtonFlags(ElaAppBarType::MinimizeButtonHint
                          | ElaAppBarType::MaximizeButtonHint
@@ -1802,30 +1806,30 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
 
     auto* profileBar = new QHBoxLayout();
     profileBar->setSpacing(8);
-    m_enabledCheck = new ElaCheckBox(QStringLiteral("启用"), this);
+    m_enabledCheck = new ElaCheckBox(QCoreApplication::translate("rs4a", "启用"), this);
     m_enabledCheck->setObjectName(QStringLiteral("ProfileEnabledCheck"));
     m_enabledCheck->setToolTip(
-        QStringLiteral("仅对当前投屏窗口生效，切换后立即应用；配置内容修改仍需保存"));
+        QCoreApplication::translate("rs4a", "仅对当前投屏窗口生效，切换后立即应用；配置内容修改仍需保存"));
     m_profileCombo = new ElaComboBox(this);
     m_profileCombo->setObjectName(QStringLiteral("ProfileCombo"));
     m_profileCombo->setMinimumWidth(170);
     m_profileCombo->setMaximumWidth(280);
-    m_profileCombo->setPlaceholderText(QStringLiteral("无配置"));
-    m_profileCombo->setToolTip(QStringLiteral("当前按键映射配置；* 表示有未保存修改"));
-    m_importButton = new ElaPushButton(QStringLiteral("导入..."), this);
+    m_profileCombo->setPlaceholderText(QCoreApplication::translate("rs4a", "无配置"));
+    m_profileCombo->setToolTip(QCoreApplication::translate("rs4a", "当前按键映射配置；* 表示有未保存修改"));
+    m_importButton = new ElaPushButton(QCoreApplication::translate("rs4a", "导入..."), this);
     m_importButton->setObjectName(QStringLiteral("ImportProfileButton"));
-    m_exportButton = new ElaPushButton(QStringLiteral("导出..."), this);
+    m_exportButton = new ElaPushButton(QCoreApplication::translate("rs4a", "导出..."), this);
     m_exportButton->setObjectName(QStringLiteral("ExportProfileButton"));
-    m_saveButton = new ElaPushButton(QStringLiteral("保存"), this);
+    m_saveButton = new ElaPushButton(QCoreApplication::translate("rs4a", "保存"), this);
     m_saveButton->setObjectName(QStringLiteral("SaveProfileButton"));
-    m_saveAsButton = new ElaPushButton(QStringLiteral("另存为..."), this);
+    m_saveAsButton = new ElaPushButton(QCoreApplication::translate("rs4a", "另存为..."), this);
     m_saveAsButton->setObjectName(QStringLiteral("SaveAsProfileButton"));
-    m_deleteProfileButton = new ElaPushButton(QStringLiteral("删除配置"), this);
+    m_deleteProfileButton = new ElaPushButton(QCoreApplication::translate("rs4a", "删除配置"), this);
     m_deleteProfileButton->setObjectName(QStringLiteral("DeleteProfileButton"));
-    m_deleteProfileButton->setToolTip(QStringLiteral("删除当前配置文件"));
-    m_showHintsCheck = new ElaCheckBox(QStringLiteral("显示按键提示"), this);
+    m_deleteProfileButton->setToolTip(QCoreApplication::translate("rs4a", "删除当前配置文件"));
+    m_showHintsCheck = new ElaCheckBox(QCoreApplication::translate("rs4a", "显示按键提示"), this);
     m_showHintsCheck->setObjectName(QStringLiteral("ProfileShowHintsCheck"));
-    m_showHintsCheck->setToolTip(QStringLiteral("启用后默认显示所有控件的叠加提示；单个控件可选择反转显示状态"));
+    m_showHintsCheck->setToolTip(QCoreApplication::translate("rs4a", "启用后默认显示所有控件的叠加提示；单个控件可选择反转显示状态"));
     for (ElaPushButton* button : {m_importButton, m_exportButton, m_saveButton, m_saveAsButton,
                                   m_deleteProfileButton})
     {
@@ -1833,30 +1837,35 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     }
     profileBar->addWidget(m_enabledCheck);
     profileBar->addWidget(m_profileCombo);
-    profileBar->addWidget(m_importButton);
-    profileBar->addWidget(m_exportButton);
-    profileBar->addWidget(m_saveButton);
-    profileBar->addWidget(m_saveAsButton);
-    profileBar->addWidget(m_deleteProfileButton);
     profileBar->addStretch(1);
     profileBar->addWidget(m_showHintsCheck);
     layout->addLayout(profileBar);
 
+    auto* profileActionBar = new QHBoxLayout();
+    profileActionBar->setSpacing(8);
+    profileActionBar->addWidget(m_importButton);
+    profileActionBar->addWidget(m_exportButton);
+    profileActionBar->addWidget(m_saveButton);
+    profileActionBar->addWidget(m_saveAsButton);
+    profileActionBar->addWidget(m_deleteProfileButton);
+    profileActionBar->addStretch(1);
+    layout->addLayout(profileActionBar);
+
     auto* toolbar = new QHBoxLayout();
     toolbar->setSpacing(8);
-    auto* addTap = new ElaPushButton(QStringLiteral("+ 点按"), this);
+    auto* addTap = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 点按"), this);
     addTap->setObjectName(QStringLiteral("AddTapButton"));
-    addTap->setToolTip(QStringLiteral("添加一个点按控件"));
-    auto* addSwipe = new ElaPushButton(QStringLiteral("+ 滑动"), this);
+    addTap->setToolTip(QCoreApplication::translate("rs4a", "添加一个点按控件"));
+    auto* addSwipe = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 滑动"), this);
     addSwipe->setObjectName(QStringLiteral("AddSwipeButton"));
-    addSwipe->setToolTip(QStringLiteral("添加一个滑动控件"));
-    auto* addJoystick = new ElaPushButton(QStringLiteral("+ 摇杆"), this);
+    addSwipe->setToolTip(QCoreApplication::translate("rs4a", "添加一个滑动控件"));
+    auto* addJoystick = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 摇杆"), this);
     addJoystick->setObjectName(QStringLiteral("AddJoystickButton"));
-    addJoystick->setToolTip(QStringLiteral("添加一个 WASD 摇杆控件"));
-    auto* addLook = new ElaPushButton(QStringLiteral("+ 视角"), this);
+    addJoystick->setToolTip(QCoreApplication::translate("rs4a", "添加一个 WASD 摇杆控件"));
+    auto* addLook = new ElaPushButton(QCoreApplication::translate("rs4a", "+ 视角"), this);
     addLook->setObjectName(QStringLiteral("AddLookButton"));
-    addLook->setToolTip(QStringLiteral("添加一个鼠标视角区域"));
-    m_deleteButton = new ElaPushButton(QStringLiteral("删除选中"), this);
+    addLook->setToolTip(QCoreApplication::translate("rs4a", "添加一个鼠标视角区域"));
+    m_deleteButton = new ElaPushButton(QCoreApplication::translate("rs4a", "删除选中"), this);
     m_deleteButton->setObjectName(QStringLiteral("DeleteControlButton"));
 
     for (ElaPushButton* button : {addTap, addSwipe, addJoystick, addLook, m_deleteButton})
@@ -1893,10 +1902,10 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     panelLayout->setContentsMargins(12, 4, 4, 4);
     panelLayout->setSpacing(8);
 
-    auto* propertyHeader = new ElaText(QStringLiteral("属性"), 15, propertyPanel);
+    auto* propertyHeader = new ElaText(QCoreApplication::translate("rs4a", "属性"), 15, propertyPanel);
     propertyHeader->setObjectName(QStringLiteral("PropertyHeader"));
     panelLayout->addWidget(propertyHeader);
-    m_propertyType = new ElaText(QStringLiteral("未选择控件"), 12, propertyPanel);
+    m_propertyType = new ElaText(QCoreApplication::translate("rs4a", "未选择控件"), 12, propertyPanel);
     m_propertyType->setObjectName(QStringLiteral("PropTypeLabel"));
     panelLayout->addWidget(m_propertyType);
 
@@ -1919,15 +1928,15 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
         return spin;
     };
     m_xSpin = makePercentSpin(QStringLiteral("PropXSpin"), -100.0, 100.0, 0.1,
-                              QStringLiteral("X 坐标：正数从左边缘，负数从右边缘计算"));
+                              QCoreApplication::translate("rs4a", "X 坐标：正数从左边缘，负数从右边缘计算"));
     m_ySpin = makePercentSpin(QStringLiteral("PropYSpin"), -100.0, 100.0, 0.1,
-                              QStringLiteral("Y 坐标：正数从上边缘，负数从下边缘计算"));
+                              QCoreApplication::translate("rs4a", "Y 坐标：正数从上边缘，负数从下边缘计算"));
     m_toXSpin = makePercentSpin(QStringLiteral("PropToXSpin"), -100.0, 100.0, 0.1,
-                                QStringLiteral("滑动终点 X：正数从左边缘，负数从右边缘计算"));
+                                QCoreApplication::translate("rs4a", "滑动终点 X：正数从左边缘，负数从右边缘计算"));
     m_toYSpin = makePercentSpin(QStringLiteral("PropToYSpin"), -100.0, 100.0, 0.1,
-                                QStringLiteral("滑动终点 Y：正数从上边缘，负数从下边缘计算"));
+                                QCoreApplication::translate("rs4a", "滑动终点 Y：正数从上边缘，负数从下边缘计算"));
     m_radiusSpin = makePercentSpin(QStringLiteral("PropRadiusSpin"), 0.1, 100.0, 0.5,
-                                   QStringLiteral("控件半径（高度百分比或像素）"));
+                                   QCoreApplication::translate("rs4a", "控件半径（高度百分比或像素）"));
     for (ElaDoubleSpinBox* spin : {m_xSpin, m_ySpin, m_toXSpin, m_toYSpin, m_radiusSpin})
     {
         spin->setSuffix(QString());
@@ -1938,11 +1947,11 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
         combo->setObjectName(name);
         combo->addItem(QStringLiteral("%"), static_cast<int>(KeymapMetric::Unit::Percent));
         combo->addItem(QStringLiteral("px"), static_cast<int>(KeymapMetric::Unit::Pixel));
-        combo->addItem(QStringLiteral("[多个值...]"), -1);
+        combo->addItem(QCoreApplication::translate("rs4a", "[多个值...]"), -1);
         combo->setMinimumWidth(64);
         combo->setMaximumWidth(96);
         combo->setFixedHeight(35);
-        combo->setToolTip(QStringLiteral("坐标单位：% 兼容 WSA-Next（默认），px 为画面像素；负坐标表示从右/下边缘计算"));
+        combo->setToolTip(QCoreApplication::translate("rs4a", "坐标单位：% 兼容 WSA-Next（默认），px 为画面像素；负坐标表示从右/下边缘计算"));
         return combo;
     };
     m_xUnitCombo = makeUnitCombo(QStringLiteral("PropXUnitCombo"));
@@ -1955,19 +1964,19 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_sensitivitySpin->setRange(0.05, 20.0);
     m_sensitivitySpin->setDecimals(2);
     m_sensitivitySpin->setSingleStep(0.05);
-    m_sensitivitySpin->setToolTip(QStringLiteral("鼠标视角灵敏度"));
+    m_sensitivitySpin->setToolTip(QCoreApplication::translate("rs4a", "鼠标视角灵敏度"));
     m_durationSpin = new ElaSpinBox(propertyPanel);
     m_durationSpin->setObjectName(QStringLiteral("PropDurationSpin"));
     m_durationSpin->setRange(10, 2000);
     m_durationSpin->setSingleStep(10);
     m_durationSpin->setSuffix(QStringLiteral(" ms"));
-    m_durationSpin->setToolTip(QStringLiteral("滑动持续时间（毫秒）"));
+    m_durationSpin->setToolTip(QCoreApplication::translate("rs4a", "滑动持续时间（毫秒）"));
     m_opacitySpin = makePercentSpin(QStringLiteral("PropOpacitySpin"), 1.0, 100.0, 5.0,
-                                    QStringLiteral("控件与按键提示叠加层的透明度"));
-    m_showHintCheck = new ElaCheckBox(QStringLiteral("反转显示状态"), propertyPanel);
+                                    QCoreApplication::translate("rs4a", "控件与按键提示叠加层的透明度"));
+    m_showHintCheck = new ElaCheckBox(QCoreApplication::translate("rs4a", "反转显示状态"), propertyPanel);
     m_showHintCheck->setObjectName(QStringLiteral("PropShowHintCheck"));
     m_showHintCheck->setTristate(true);
-    m_showHintCheck->setToolTip(QStringLiteral("启用叠加层且“显示按键提示”开启时默认显示；勾选后反转该控件的显示状态（隐藏）"));
+    m_showHintCheck->setToolTip(QCoreApplication::translate("rs4a", "启用叠加层且“显示按键提示”开启时默认显示；勾选后反转该控件的显示状态（隐藏）"));
 
     // ElaSpinBox/ElaDoubleSpinBox constructors call setFixedSize(115, 35);
     // release the maximum width and expand so every field reaches the panel's right edge.
@@ -1991,11 +2000,11 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
 
     m_keyEdit = new ElaLineEdit(propertyPanel);
     m_keyEdit->setObjectName(QStringLiteral("PropKeyEdit"));
-    m_keyEdit->setPlaceholderText(QStringLiteral("例如 F / Ctrl+Q / Ctrl+LButton / WheelUp；摇杆空格分隔四键"));
-    m_keyEdit->setToolTip(QStringLiteral("支持键盘修饰键+键盘/鼠标按键/滚轮组合（Ctrl+Shift+Q、Ctrl+LButton）；摇杆依次为上/左/下/右四键"));
-    m_bindKeyButton = new ElaPushButton(QStringLiteral("绑定..."), propertyPanel);
+    m_keyEdit->setPlaceholderText(QCoreApplication::translate("rs4a", "例如 F / Ctrl+Q / Ctrl+LButton / WheelUp；摇杆空格分隔四键"));
+    m_keyEdit->setToolTip(QCoreApplication::translate("rs4a", "支持键盘修饰键+键盘/鼠标按键/滚轮组合（Ctrl+Shift+Q、Ctrl+LButton）；摇杆依次为上/左/下/右四键"));
+    m_bindKeyButton = new ElaPushButton(QCoreApplication::translate("rs4a", "绑定..."), propertyPanel);
     m_bindKeyButton->setObjectName(QStringLiteral("PropBindKeyButton"));
-    m_bindKeyButton->setToolTip(QStringLiteral("捕获按键并绑定到当前控件（短按 Esc 绑定 Escape，长按 Esc 取消）"));
+    m_bindKeyButton->setToolTip(QCoreApplication::translate("rs4a", "捕获按键并绑定到当前控件（短按 Esc 绑定 Escape，长按 Esc 取消）"));
     auto* keyRow = new QWidget(propertyPanel);
     auto* keyLayout = new QHBoxLayout(keyRow);
     keyLayout->setContentsMargins(0, 0, 0, 0);
@@ -2018,20 +2027,20 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_toYField = wrapWithUnit(m_toYSpin, m_toYUnitCombo);
     m_radiusField = wrapWithUnit(m_radiusSpin, m_radiusUnitCombo);
 
-    m_propertyForm->addRow(new ElaText(QStringLiteral("X 坐标"), 12, propertyPanel), xField);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("Y 坐标"), 12, propertyPanel), yField);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("终点 X"), 12, propertyPanel), m_toXField);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("终点 Y"), 12, propertyPanel), m_toYField);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("半径"), 12, propertyPanel), m_radiusField);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("灵敏度"), 12, propertyPanel), m_sensitivitySpin);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("持续时间"), 12, propertyPanel), m_durationSpin);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("透明度"), 12, propertyPanel), m_opacitySpin);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("按键"), 12, propertyPanel), keyRow);
-    m_propertyForm->addRow(new ElaText(QStringLiteral("叠加层"), 12, propertyPanel), m_showHintCheck);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "X 坐标"), 12, propertyPanel), xField);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "Y 坐标"), 12, propertyPanel), yField);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "终点 X"), 12, propertyPanel), m_toXField);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "终点 Y"), 12, propertyPanel), m_toYField);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "半径"), 12, propertyPanel), m_radiusField);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "灵敏度"), 12, propertyPanel), m_sensitivitySpin);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "持续时间"), 12, propertyPanel), m_durationSpin);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "透明度"), 12, propertyPanel), m_opacitySpin);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "按键"), 12, propertyPanel), keyRow);
+    m_propertyForm->addRow(new ElaText(QCoreApplication::translate("rs4a", "叠加层"), 12, propertyPanel), m_showHintCheck);
     panelLayout->addLayout(m_propertyForm);
 
     auto* propertyHint =
-        new ElaText(QStringLiteral("坐标与半径可切换 %或 px，其中 % 是兼容 WSA-Next 的方案；\n坐标填写负数表示从右/下边缘计算。\n画布拖动将会自动吸附边缘与中线。"), 11, propertyPanel);
+        new ElaText(QCoreApplication::translate("rs4a", "坐标与半径可切换 %或 px，其中 % 是兼容 WSA-Next 的方案；\n坐标填写负数表示从右/下边缘计算。\n画布拖动将会自动吸附边缘与中线。"), 11, propertyPanel);
     propertyHint->setWordWrap(true);
     panelLayout->addWidget(propertyHint);
     panelLayout->addStretch(1);
@@ -2046,17 +2055,17 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     m_statusLabel = new ElaText(this);
     m_statusLabel->setObjectName(QStringLiteral("KeymapStatusLabel"));
     m_statusLabel->setTextPixelSize(12);
-    m_statusLabel->setText(QStringLiteral("拖动控件调整位置；双击或 Enter 绑定按键；方向键微调；自动吸附边缘与中线；右侧可精确输入坐标/大小"));
+    m_statusLabel->setText(QCoreApplication::translate("rs4a", "拖动控件调整位置；双击或 Enter 绑定按键；方向键微调；自动吸附边缘与中线；右侧可精确输入坐标/大小"));
     layout->addWidget(m_statusLabel);
 
-    setMinimumSize(820, 520);
+    setMinimumSize(820, 560);
     QSize target(1220, 760);
     if (!snapshot.isNull())
     {
         QSizeF imageSize(snapshot.width(), snapshot.height());
         imageSize.scale(QSizeF(900.0, 640.0), Qt::KeepAspectRatio);
         target = QSize(qRound(imageSize.width()) + 300 + 6 + 28,
-                       qRound(imageSize.height()) + kEditorAppBarHeight + 10 + 14 + 36 + 10 + 36 + 10 + 22 + 14);
+                       qRound(imageSize.height()) + kEditorAppBarHeight + 10 + 14 + 36 + 10 + 36 + 10 + 36 + 10 + 22 + 14);
     }
     if (const QScreen* primary = QGuiApplication::primaryScreen())
     {
@@ -2064,7 +2073,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
         if (available.isValid())
         {
             target.setWidth(qMin(target.width(), qMax(820, available.width() - 40)));
-            target.setHeight(qMin(target.height(), qMax(520, available.height() - 40)));
+            target.setHeight(qMin(target.height(), qMax(560, available.height() - 40)));
             resize(target);
             move(available.center() - QPoint(width() / 2, height() / 2));
         }
@@ -2080,30 +2089,30 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
 
     connect(addTap, &QPushButton::clicked, this, [this] {
         m_canvas->addControl(KeymapControl::Type::Tap);
-        setStatus(QStringLiteral("已添加点按控件，拖动到目标位置，双击绑定按键"));
+        setStatus(QCoreApplication::translate("rs4a", "已添加点按控件，拖动到目标位置，双击绑定按键"));
     });
     connect(addSwipe, &QPushButton::clicked, this, [this] {
         m_canvas->addControl(KeymapControl::Type::Swipe);
-        setStatus(QStringLiteral("已添加滑动控件：拖动起点移动整体，拖动终点箭头改方向"));
+        setStatus(QCoreApplication::translate("rs4a", "已添加滑动控件：拖动起点移动整体，拖动终点箭头改方向"));
     });
     connect(addJoystick, &QPushButton::clicked, this, [this] {
         m_canvas->addControl(KeymapControl::Type::Joystick);
-        setStatus(QStringLiteral("已添加摇杆控件（默认 W/A/S/D），双击可依次绑定四个方向键"));
+        setStatus(QCoreApplication::translate("rs4a", "已添加摇杆控件（默认 W/A/S/D），双击可依次绑定四个方向键"));
     });
     connect(addLook, &QPushButton::clicked, this, [this] {
         m_canvas->addControl(KeymapControl::Type::Look);
-        setStatus(QStringLiteral("已添加视角控件，拖动调整区域位置"));
+        setStatus(QCoreApplication::translate("rs4a", "已添加视角控件，拖动调整区域位置"));
     });
     connect(m_deleteButton, &QPushButton::clicked, this, [this] {
         if (m_canvas->removeSelected())
         {
-            setStatus(QStringLiteral("已删除选中控件"));
+            setStatus(QCoreApplication::translate("rs4a", "已删除选中控件"));
         }
     });
     connect(m_saveButton, &QPushButton::clicked, this, [this] { save(); });
     connect(m_saveAsButton, &QPushButton::clicked, this, [this] {
         const QString name = QInputDialog::getText(
-            this, QStringLiteral("另存为"), QStringLiteral("配置名称："),
+            this, QCoreApplication::translate("rs4a", "另存为"), QCoreApplication::translate("rs4a", "配置名称："),
             QLineEdit::Normal, m_profileKey);
         const QString trimmed = name.trimmed();
         if (trimmed.isEmpty() || trimmed == m_profileKey)
@@ -2120,12 +2129,12 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     connect(m_deleteProfileButton, &QPushButton::clicked, this, [this] {
         if (!KeymapProfile::exists(m_profileKey))
         {
-            setStatus(QStringLiteral("当前配置尚未保存，无需删除"));
+            setStatus(QCoreApplication::translate("rs4a", "当前配置尚未保存，无需删除"));
             return;
         }
         const auto answer = QMessageBox::question(
-            this, QStringLiteral("删除配置"),
-            QStringLiteral("确定删除配置“%1”？").arg(m_profileKey),
+            this, QCoreApplication::translate("rs4a", "删除配置"),
+            QCoreApplication::translate("rs4a", "确定删除配置“%1”？").arg(m_profileKey),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (answer == QMessageBox::Yes)
         {
@@ -2134,8 +2143,8 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     });
     connect(m_importButton, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
-            this, QStringLiteral("导入按键映射"), KeymapProfile::directoryPath(),
-            QStringLiteral("按键映射 (*.json);;所有文件 (*)"));
+            this, QCoreApplication::translate("rs4a", "导入按键映射"), KeymapProfile::directoryPath(),
+            QCoreApplication::translate("rs4a", "按键映射 (*.json);;所有文件 (*)"));
         if (!path.isEmpty())
         {
             importProfileFile(path);
@@ -2145,8 +2154,8 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
         const QString suggested = QDir(KeymapProfile::directoryPath())
             .filePath(m_profileKey + QStringLiteral(".json"));
         const QString path = QFileDialog::getSaveFileName(
-            this, QStringLiteral("导出按键映射"), suggested,
-            QStringLiteral("按键映射 (*.json);;所有文件 (*)"));
+            this, QCoreApplication::translate("rs4a", "导出按键映射"), suggested,
+            QCoreApplication::translate("rs4a", "按键映射 (*.json);;所有文件 (*)"));
         if (!path.isEmpty())
         {
             exportProfileFile(path);
@@ -2169,19 +2178,19 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
             }
             if (!KeymapProfile::assignProfileToTarget(m_targetKey, m_profileKey))
             {
-                setStatus(QStringLiteral("启用失败：无法绑定当前配置"));
+                setStatus(QCoreApplication::translate("rs4a", "启用失败：无法绑定当前配置"));
                 refreshProfileBar();
                 return;
             }
         }
         if (!KeymapProfile::setTargetEnabled(m_targetKey, checked))
         {
-            setStatus(QStringLiteral("启用失败：当前还没有已保存的配置"));
+            setStatus(QCoreApplication::translate("rs4a", "启用失败：当前还没有已保存的配置"));
             refreshProfileBar();
             return;
         }
-        setStatus(checked ? QStringLiteral("已为当前窗口启用映射（立即生效）")
-                          : QStringLiteral("已为当前窗口禁用映射（立即生效）"));
+        setStatus(checked ? QCoreApplication::translate("rs4a", "已为当前窗口启用映射（立即生效）")
+                          : QCoreApplication::translate("rs4a", "已为当前窗口禁用映射（立即生效）"));
         emit profileActivated(m_targetKey, m_profileKey);
         refreshProfileBar();
     });
@@ -2224,7 +2233,7 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
     connect(m_canvas, &KeymapCanvas::profileChanged, this, [this] {
         syncPropertyPanel();
         setDirty(true);
-        setStatus(QStringLiteral("布局已修改，点击“保存”写入配置"));
+        setStatus(QCoreApplication::translate("rs4a", "布局已修改，点击“保存”写入配置"));
     });
 
     for (ElaDoubleSpinBox* spin : {m_xSpin, m_ySpin, m_toXSpin, m_toYSpin,
@@ -2286,9 +2295,61 @@ KeymapEditorWindow::KeymapEditorWindow(const QString& profileKey, const QImage& 
 void KeymapEditorWindow::setDirty(bool dirty)
 {
     m_dirty = dirty;
-    setWindowTitle(QStringLiteral("按键映射 - %1%2")
+    setWindowTitle(QCoreApplication::translate("rs4a", "按键映射 - %1%2")
                        .arg(m_profileKey, m_dirty ? QStringLiteral(" *") : QString()));
     refreshProfileBar();
+}
+
+void KeymapEditorWindow::closeEvent(QCloseEvent* event)
+{
+    if (!m_dirty)
+    {
+        ElaWidget::closeEvent(event);
+        return;
+    }
+
+    ElaContentDialog dialog(this);
+    dialog.setWindowTitle(QCoreApplication::translate("rs4a", "按键映射"));
+    auto* body = new QWidget(&dialog);
+    auto* layout = new QVBoxLayout(body);
+    layout->setContentsMargins(20, 24, 20, 14);
+    layout->setSpacing(10);
+    auto* title = new ElaText(QCoreApplication::translate("rs4a", "未保存的更改"), UiStyle::FontDialogTitle, body);
+    title->setWordWrap(false);
+    auto* message = new ElaText(
+        QCoreApplication::translate("rs4a", "配置“%1”有未保存的更改，关闭前是否保存？").arg(m_profileKey),
+        UiStyle::FontItemTitle, body);
+    message->setWordWrap(false);
+    layout->addWidget(title);
+    layout->addWidget(message);
+    layout->addStretch();
+    dialog.setCentralWidget(body);
+    dialog.setLeftButtonText(QCoreApplication::translate("rs4a", "取消"));
+    dialog.setMiddleButtonText(QCoreApplication::translate("rs4a", "不保存"));
+    dialog.setRightButtonText(QCoreApplication::translate("rs4a", "保存"));
+
+    bool discard = false;
+    connect(&dialog, &ElaContentDialog::middleButtonClicked, &dialog, [&dialog, &discard]() {
+        discard = true;
+        dialog.close();
+    });
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    if (accepted)
+    {
+        if (!save())
+        {
+            event->ignore();
+            return;
+        }
+        ElaWidget::closeEvent(event);
+        return;
+    }
+    if (!discard)
+    {
+        event->ignore();
+        return;
+    }
+    ElaWidget::closeEvent(event);
 }
 
 void KeymapEditorWindow::refreshProfileBar()
@@ -2342,7 +2403,7 @@ void KeymapEditorWindow::switchProfile(const QString& key)
     m_canvas->setProfile(profile);
     m_canvas->setSelectedIndex(-1);
     m_dirty = false;
-    setWindowTitle(QStringLiteral("按键映射 - %1").arg(m_profileKey));
+    setWindowTitle(QCoreApplication::translate("rs4a", "按键映射 - %1").arg(m_profileKey));
     syncPropertyPanel();
     if (!m_targetKey.isEmpty())
     {
@@ -2367,7 +2428,7 @@ bool KeymapEditorWindow::importProfileFile(const QString& path)
     m_canvas->setSelectedIndex(-1);
     syncPropertyPanel();
     setDirty(true);
-    setStatus(QStringLiteral("已导入：%1").arg(QDir::toNativeSeparators(path)));
+    setStatus(QCoreApplication::translate("rs4a", "已导入：%1").arg(QDir::toNativeSeparators(path)));
     return true;
 }
 
@@ -2391,7 +2452,7 @@ bool KeymapEditorWindow::deleteCurrentProfile()
     const QString deletedKey = m_profileKey;
     if (!KeymapProfile::remove(deletedKey))
     {
-        setStatus(QStringLiteral("删除失败：%1").arg(deletedKey));
+        setStatus(QCoreApplication::translate("rs4a", "删除失败：%1").arg(deletedKey));
         return false;
     }
     if (!m_targetKey.isEmpty())
@@ -2407,14 +2468,14 @@ bool KeymapEditorWindow::deleteCurrentProfile()
     m_canvas->setProfile(fresh);
     m_canvas->setSelectedIndex(-1);
     m_dirty = false;
-    setWindowTitle(QStringLiteral("按键映射 - %1").arg(m_profileKey));
+    setWindowTitle(QCoreApplication::translate("rs4a", "按键映射 - %1").arg(m_profileKey));
     syncPropertyPanel();
     refreshProfileBar();
     if (!m_targetKey.isEmpty())
     {
         emit profileActivated(m_targetKey, m_profileKey);
     }
-    setStatus(QStringLiteral("已删除配置：%1").arg(deletedKey));
+    setStatus(QCoreApplication::translate("rs4a", "已删除配置：%1").arg(deletedKey));
     return true;
 }
 
@@ -2452,7 +2513,7 @@ void KeymapEditorWindow::syncPropertyPanel()
         }
     }
     const bool valid = !sel.isEmpty();
-    const QString mixedText = QStringLiteral("[多个值...]");
+    const QString mixedText = QCoreApplication::translate("rs4a", "[多个值...]");
 
     const QList<ElaDoubleSpinBox*> allSpins{m_xSpin, m_ySpin, m_toXSpin, m_toYSpin,
                                             m_radiusSpin, m_sensitivitySpin, m_opacitySpin};
@@ -2472,7 +2533,7 @@ void KeymapEditorWindow::syncPropertyPanel()
         m_toXUnitCombo->setEnabled(false);
         m_toYUnitCombo->setEnabled(false);
         m_radiusUnitCombo->setEnabled(false);
-        m_propertyType->setText(QStringLiteral("未选择控件"));
+        m_propertyType->setText(QCoreApplication::translate("rs4a", "未选择控件"));
         m_xSpin->setValue(0.0);
         m_ySpin->setValue(0.0);
         m_toXSpin->setValue(0.0);
@@ -2501,7 +2562,7 @@ void KeymapEditorWindow::syncPropertyPanel()
     }
     else
     {
-        m_propertyType->setText(QStringLiteral("已选择 %1 个控件").arg(sel.size()));
+        m_propertyType->setText(QCoreApplication::translate("rs4a", "已选择 %1 个控件").arg(sel.size()));
     }
 
     bool allSwipe = true;
@@ -2808,7 +2869,7 @@ void KeymapEditorWindow::applyControlFromPanel()
     }
     const Qt::CheckState invertState = m_showHintCheck->checkState();
     const bool applyInvert = invertState != Qt::PartiallyChecked;
-    const QString mixedText = QStringLiteral("[多个值...]");
+    const QString mixedText = QCoreApplication::translate("rs4a", "[多个值...]");
     const auto spinIsMixed = [&mixedText](QAbstractSpinBox* spin) {
         const QLineEdit* edit = spin ? spin->findChild<QLineEdit*>() : nullptr;
         return edit && edit->text() == mixedText;
@@ -2986,7 +3047,7 @@ void KeymapEditorWindow::applyKeyFromPanel()
         return;
     }
     const QString text = m_keyEdit->text().trimmed();
-    if (text == QStringLiteral("[多个值...]"))
+    if (text == QCoreApplication::translate("rs4a", "[多个值...]"))
     {
         return;
     }
@@ -3008,7 +3069,7 @@ void KeymapEditorWindow::applyKeyFromPanel()
                                       Qt::SkipEmptyParts);
         if (keys.size() != 4)
         {
-            setStatus(QStringLiteral("摇杆需要四个按键（上/左/下/右），请用空格分隔"));
+            setStatus(QCoreApplication::translate("rs4a", "摇杆需要四个按键（上/左/下/右），请用空格分隔"));
             syncPropertyPanel();
             return;
         }
@@ -3040,7 +3101,7 @@ void KeymapEditorWindow::applyKeyFromPanel()
         }
     }
     m_canvas->setControls(selected, updated);
-    setStatus(QStringLiteral("按键已更新"));
+    setStatus(QCoreApplication::translate("rs4a", "按键已更新"));
 }
 
 bool KeymapEditorWindow::save()
@@ -3048,12 +3109,12 @@ bool KeymapEditorWindow::save()
     if (!KeymapProfile::exists(m_profileKey))
     {
         const QString name = QInputDialog::getText(
-            this, QStringLiteral("保存配置"), QStringLiteral("配置名称："),
+            this, QCoreApplication::translate("rs4a", "保存配置"), QCoreApplication::translate("rs4a", "配置名称："),
             QLineEdit::Normal, m_profileKey);
         const QString trimmed = name.trimmed();
         if (trimmed.isEmpty())
         {
-            setStatus(QStringLiteral("已取消保存"));
+            setStatus(QCoreApplication::translate("rs4a", "已取消保存"));
             return false;
         }
         m_profileKey = trimmed;
@@ -3071,14 +3132,14 @@ bool KeymapEditorWindow::writeCurrentProfile()
         const bool assigned = m_targetKey.isEmpty()
             || KeymapProfile::assignProfileToTarget(m_targetKey, m_profileKey);
         m_canvas->setProfile(profile);
-        setStatus(assigned ? QStringLiteral("已保存：%1").arg(m_profileKey)
-                           : QStringLiteral("已保存配置，但绑定窗口失败：%1").arg(m_profileKey));
+        setStatus(assigned ? QCoreApplication::translate("rs4a", "已保存：%1").arg(m_profileKey)
+                           : QCoreApplication::translate("rs4a", "已保存配置，但绑定窗口失败：%1").arg(m_profileKey));
         setDirty(false);
         emit profileSaved(m_profileKey);
     }
     else
     {
-        setStatus(QStringLiteral("保存失败：%1").arg(m_profileKey));
+        setStatus(QCoreApplication::translate("rs4a", "保存失败：%1").arg(m_profileKey));
     }
     return ok;
 }

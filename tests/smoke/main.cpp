@@ -18,6 +18,7 @@
 #include <QPointer>
 #include <QTimer>
 #include "ElaAppBar.h"
+#include "ElaContentDialog.h"
 #include "ElaMenu.h"
 #include "ElaToolButton.h"
 #include "mirrorwindow.h"
@@ -1662,6 +1663,170 @@ int main(int argc, char **argv)
         if (!reopened || !reopened->actions().at(2)->isEnabled()) return 10;
         reopened->close();
         window.close();
+        return 0;
+    }
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-toggle")) {
+        QTemporaryDir temp;
+        if (!temp.isValid()) return 1;
+        QStandardPaths::setTestModeEnabled(true);
+        QFile::remove(KeymapProfile::databasePath());
+        QDir(KeymapProfile::directoryPath()).removeRecursively();
+
+        const QString target = QStringLiteral("com.example.toggle");
+        KeymapProfile profile;
+        profile.package = target;
+        profile.toggle = QStringLiteral("F12");
+        KeymapControl control;
+        control.type = KeymapControl::Type::Tap;
+        control.key = QStringLiteral("Space");
+        profile.controls.append(control);
+        if (!profile.save(target)) return 2;
+        if (!KeymapProfile::assignProfileToTarget(target, target)) return 3;
+
+        MirrorWindow window(nullptr, false);
+        window.setKeymapProfileKey(target);
+        window.show();
+        QApplication::processEvents();
+        auto* overlay = window.findChild<KeymapOverlay*>();
+        if (!overlay || overlay->profile().enabled) return 4;
+        int changes = 0;
+        QObject::connect(&window, &MirrorWindow::keymapProfileChanged, &window,
+                         [&](const QString&) { ++changes; });
+
+        auto sendKey = [&window](QEvent::Type type, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                                 bool autoRepeat = false) {
+            QKeyEvent event(type, Qt::Key_F12, modifiers, QString(), autoRepeat);
+            QApplication::sendEvent(&window, &event);
+            QApplication::processEvents();
+        };
+        auto pressF12 = [&sendKey]() {
+            sendKey(QEvent::KeyPress);
+            sendKey(QEvent::KeyRelease);
+        };
+
+        // 第一次只提示，第二次才切换；自动重复和带修饰键的 F12 不触发。
+        pressF12();
+        if (overlay->profile().enabled || changes != 0) return 5;
+        sendKey(QEvent::KeyPress, Qt::NoModifier, true);
+        if (overlay->profile().enabled || changes != 0) return 6;
+        pressF12();
+        if (!overlay->profile().enabled || changes != 1
+            || !KeymapProfile::bindingForTarget(target).enabled
+            || KeymapProfile::loadForTarget(target).controls.size() != 1) return 7;
+
+        pressF12();
+        if (!overlay->profile().enabled || changes != 1) return 8;
+        pressF12();
+        if (overlay->profile().enabled || changes != 2
+            || KeymapProfile::bindingForTarget(target).enabled) return 9;
+
+        sendKey(QEvent::KeyPress, Qt::ShiftModifier);
+        sendKey(QEvent::KeyRelease, Qt::ShiftModifier);
+        sendKey(QEvent::KeyPress, Qt::ShiftModifier);
+        sendKey(QEvent::KeyRelease, Qt::ShiftModifier);
+        if (overlay->profile().enabled || changes != 2) return 10;
+
+        sendKey(QEvent::KeyPress, Qt::NoModifier, true);
+        sendKey(QEvent::KeyPress, Qt::NoModifier, true);
+        if (overlay->profile().enabled || changes != 2) return 11;
+
+        // 未保存配置的目标按两次只给出失败提示，不改变启用状态。
+        window.setKeymapProfileKey(QStringLiteral("com.example.missing"));
+        QApplication::processEvents();
+        const int beforeMissing = changes;
+        pressF12();
+        pressF12();
+        if (changes != beforeMissing
+            || KeymapProfile::bindingForTarget(QStringLiteral("com.example.missing")).enabled) return 12;
+
+        window.close();
+        KeymapProfile::clearAll();
+        QStandardPaths::setTestModeEnabled(false);
+        return 0;
+    }
+
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-close-prompt")) {
+        QTemporaryDir temp;
+        if (!temp.isValid()) return 1;
+        QStandardPaths::setTestModeEnabled(true);
+        QFile::remove(KeymapProfile::databasePath());
+        QDir(KeymapProfile::directoryPath()).removeRecursively();
+
+        const QString key = QStringLiteral("com.example.closeprompt");
+        KeymapProfile seed;
+        seed.package = key;
+        if (!seed.save(key)) return 2;
+        QImage snapshot(320, 200, QImage::Format_RGB32);
+        snapshot.fill(Qt::black);
+
+        auto scheduleDialogButton = [](const QString& text, bool* clicked) {
+            QTimer::singleShot(0, [text, clicked]() {
+                for (QWidget* widget : QApplication::topLevelWidgets()) {
+                    auto* dialog = qobject_cast<ElaContentDialog*>(widget);
+                    if (!dialog || !dialog->isVisible()) continue;
+                    for (auto* button : dialog->findChildren<ElaPushButton*>()) {
+                        if (button->text() == text) {
+                            if (clicked) *clicked = true;
+                            button->click();
+                            return;
+                        }
+                    }
+                }
+            });
+        };
+
+        KeymapEditorWindow editor(key, snapshot);
+        editor.resize(900, 700);
+        editor.show();
+        QApplication::processEvents();
+        if (editor.windowTitle() != QStringLiteral("按键映射 - %1").arg(key)) return 3;
+        editor.canvas()->addControl(KeymapControl::Type::Tap);
+        QApplication::processEvents();
+        if (!editor.windowTitle().endsWith(QStringLiteral(" *"))) return 4;
+
+        // 取消：保留窗口和未保存内容。
+        bool clicked = false;
+        scheduleDialogButton(QStringLiteral("取消"), &clicked);
+        editor.close();
+        QApplication::processEvents();
+        if (!clicked || !editor.isVisible()
+            || !editor.windowTitle().endsWith(QStringLiteral(" *"))) return 5;
+
+        // 不保存：直接关闭，不修改已保存的配置。
+        clicked = false;
+        scheduleDialogButton(QStringLiteral("不保存"), &clicked);
+        editor.close();
+        QApplication::processEvents();
+        if (!clicked || editor.isVisible()) return 6;
+        if (!KeymapProfile::load(key).controls.isEmpty()) return 7;
+
+        // 保存：写入配置后关闭。
+        KeymapEditorWindow saveEditor(key, snapshot);
+        saveEditor.show();
+        QApplication::processEvents();
+        saveEditor.canvas()->addControl(KeymapControl::Type::Tap);
+        QApplication::processEvents();
+        if (!saveEditor.windowTitle().endsWith(QStringLiteral(" *"))) return 8;
+        clicked = false;
+        scheduleDialogButton(QStringLiteral("保存"), &clicked);
+        saveEditor.close();
+        QApplication::processEvents();
+        if (!clicked || saveEditor.isVisible()) return 9;
+        if (KeymapProfile::load(key).controls.size() != 1) return 10;
+
+        // 无未保存更改时不弹提示。
+        KeymapEditorWindow cleanEditor(key, snapshot);
+        cleanEditor.show();
+        QApplication::processEvents();
+        bool unexpectedDialog = false;
+        scheduleDialogButton(QStringLiteral("取消"), &unexpectedDialog);
+        cleanEditor.close();
+        QApplication::processEvents();
+        if (unexpectedDialog || cleanEditor.isVisible()) return 11;
+
+        KeymapProfile::clearAll();
+        QStandardPaths::setTestModeEnabled(false);
         return 0;
     }
 
