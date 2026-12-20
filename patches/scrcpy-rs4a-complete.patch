@@ -1107,7 +1107,7 @@ index bf870be..5e249b4 100644
 +    }
  }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java b/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java
-index 009a239..8548b46 100644
+index 009a239..eadd307 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/audio/AudioPlaybackCapture.java
 @@ -19,10 +19,41 @@ import java.nio.ByteBuffer;
@@ -1131,7 +1131,7 @@ index 009a239..8548b46 100644
 +    /// 动态注册的 AudioPolicy：stop() 时必须反注册，否则重复 start() 会重复注册/泄漏。
 +    private Object audioPolicy;
 +
-+    /// 只采集指定 UID 的音频（0 = 采集所有 media 播放）。
++    /// 只采集指定 UID 的音频（0 = 采集媒体、游戏及未分类播放）。
 +    /// 应用窗口打开时设成该应用的 uid，避免把主屏上别的应用声音一起抓走。
 +    private static volatile int targetUid = 0;
 +
@@ -1153,10 +1153,12 @@ index 009a239..8548b46 100644
  
      public AudioPlaybackCapture(boolean keepPlayingOnDevice) {
          this.keepPlayingOnDevice = keepPlayingOnDevice;
-@@ -45,12 +76,26 @@ public final class AudioPlaybackCapture implements AudioCapture {
+@@ -43,14 +74,31 @@ public final class AudioPlaybackCapture implements AudioCapture {
+             Method setTargetMixRoleMethod = audioMixingRuleBuilderClass.getMethod("setTargetMixRole", int.class);
+             setTargetMixRoleMethod.invoke(audioMixingRuleBuilder, mixRolePlayersConstant);
  
-             AudioAttributes attributes = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
- 
+-            AudioAttributes attributes = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
+-
 -            // audioMixingRuleBuilder.addMixRule(AudioMixingRule.RULE_MATCH_ATTRIBUTE_USAGE, attributes);
 -            int ruleMatchAttributeUsageConstant = audioMixingRuleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null);
 -            Method addMixRuleMethod = audioMixingRuleBuilderClass.getMethod("addMixRule", int.class, Object.class);
@@ -1172,7 +1174,12 @@ index 009a239..8548b46 100644
 +                // audioMixingRuleBuilder.addMixRule(AudioMixingRule.RULE_MATCH_ATTRIBUTE_USAGE, attributes);
 +                int ruleMatchAttributeUsageConstant = audioMixingRuleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null);
 +                Method addMixRuleMethod = audioMixingRuleBuilderClass.getMethod("addMixRule", int.class, Object.class);
-+                addMixRuleMethod.invoke(audioMixingRuleBuilder, ruleMatchAttributeUsageConstant, attributes);
++                // The desktop source includes all capturable playback usages.
++                // Games can simultaneously create MEDIA and GAME tracks.
++                for (int usage : new int[]{AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN}) {
++                    AudioAttributes attributes = new AudioAttributes.Builder().setUsage(usage).build();
++                    addMixRuleMethod.invoke(audioMixingRuleBuilder, ruleMatchAttributeUsageConstant, attributes);
++                }
 +            }
  
              // AudioMixingRule audioMixingRule = builder.build();
@@ -1184,7 +1191,7 @@ index 009a239..8548b46 100644
              Object audioMixingRule = audioMixingRuleBuilderClass.getMethod("build").invoke(audioMixingRuleBuilder);
  
              // audioMixingRuleBuilder.voiceCommunicationCaptureAllowed(true);
-@@ -97,11 +142,15 @@ public final class AudioPlaybackCapture implements AudioCapture {
+@@ -97,11 +145,15 @@ public final class AudioPlaybackCapture implements AudioCapture {
              if (result != 0) {
                  throw new RuntimeException("registerAudioPolicy() returned " + result);
              }
@@ -1201,7 +1208,7 @@ index 009a239..8548b46 100644
              Ln.e("Could not capture audio playback", e);
              throw new AudioCaptureException();
          }
-@@ -127,6 +176,21 @@ public final class AudioPlaybackCapture implements AudioCapture {
+@@ -127,6 +179,21 @@ public final class AudioPlaybackCapture implements AudioCapture {
          if (recorder != null) {
              // Will call .stop() if necessary, without throwing an IllegalStateException
              recorder.release();
@@ -1223,7 +1230,7 @@ index 009a239..8548b46 100644
          }
      }
  
-@@ -135,4 +199,9 @@ public final class AudioPlaybackCapture implements AudioCapture {
+@@ -135,4 +202,9 @@ public final class AudioPlaybackCapture implements AudioCapture {
      public int read(ByteBuffer outDirectBuffer, MediaCodec.BufferInfo outBufferInfo) {
          return reader.read(outDirectBuffer, outBufferInfo);
      }
