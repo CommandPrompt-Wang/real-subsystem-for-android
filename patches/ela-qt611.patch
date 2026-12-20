@@ -150,6 +150,44 @@ index 365e2fa..c55735b 100644
                  painter->restore();
              }
          }
+@@ -197,6 +197,10 @@
+ 
+ QRect ElaComboBoxStyle::subControlRect(ComplexControl cc, const QStyleOptionComplex* opt, SubControl sc, const QWidget* widget) const
+ {
++    // Qt Windows 11 style derives arrow metrics from pointSize(), which is -1
++    // for ELA's pixel-sized fonts. ELA paints the combo itself; only use the
++    // base style's option geometry, without widget-derived font metrics.
++    const QWidget* metricWidget = cc == QStyle::CC_ComboBox ? nullptr : widget;
+     switch (cc)
+     {
+     case QStyle::CC_ComboBox:
+@@ -206,7 +210,7 @@
+         case QStyle::SC_ScrollBarSubLine:
+         {
+             //文字区域
+-            QRect textRect = QProxyStyle::subControlRect(cc, opt, sc, widget);
++            QRect textRect = QProxyStyle::subControlRect(cc, opt, sc, metricWidget);
+             textRect.setLeft(16);
+             textRect.setRight(textRect.right() - 15);
+             return textRect;
+@@ -214,7 +218,7 @@
+         case QStyle::SC_ScrollBarAddPage:
+         {
+             //展开图标区域
+-            QRect expandIconRect = QProxyStyle::subControlRect(cc, opt, sc, widget);
++            QRect expandIconRect = QProxyStyle::subControlRect(cc, opt, sc, metricWidget);
+             expandIconRect.setLeft(expandIconRect.left() - 25);
+             return expandIconRect;
+         }
+@@ -231,7 +235,7 @@
+     }
+     }
+ 
+-    return QProxyStyle::subControlRect(cc, opt, sc, widget);
++    return QProxyStyle::subControlRect(cc, opt, sc, metricWidget);
+ }
+ 
+ QSize ElaComboBoxStyle::sizeFromContents(ContentsType type, const QStyleOption* option, const QSize& size, const QWidget* widget) const
 @@ -246,7 +246,9 @@ QSize ElaComboBoxStyle::sizeFromContents(ContentsType type, const QStyleOption*
      }
      case QStyle::CT_ComboBox:

@@ -109,3 +109,10 @@ set_tests_properties(keymap_key_repeat PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=o
 set_tests_properties(ela_appbar_close PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # 离屏渲染：headless 环境（CI / 远程会话）也能跑，不弹真实窗口。
 set_tests_properties(ela_smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Exercise the Windows 11 native style, where pixel-sized fonts previously
+# produced QFont::setPointSize(-1). Offscreen does not use that style plugin.
+if(WIN32)
+    add_test(NAME native_combo_font COMMAND ela_smoke --native-combo-font)
+    set_tests_properties(native_combo_font PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+endif()

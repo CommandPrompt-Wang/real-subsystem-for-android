@@ -601,6 +601,33 @@ int main(int argc, char **argv)
     }
     eApp->init();
 
+    if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--native-combo-font")) {
+        static int warnings = 0;
+        static QtMessageHandler previous = nullptr;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& context, const QString& message) {
+            if (message.contains(QStringLiteral("QFont::setPointSize"))) ++warnings;
+            if (previous) previous(type, context, message);
+        });
+        bool validGeometry = true;
+        for (int pixels : {12, 16, 20}) {
+            for (bool editable : {false, true}) {
+                ElaComboBox combo;
+                QFont font = combo.font(); font.setPixelSize(pixels); combo.setFont(font);
+                combo.setEditable(editable);
+                combo.addItems({QStringLiteral("Percent"), QStringLiteral("Pixels")});
+                const auto preferred = combo.sizeHint();
+                validGeometry &= preferred.width() > 0 && preferred.height() > 0;
+                combo.resize(200, 40);
+                QImage image(combo.size(), QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                combo.render(&image);
+            }
+        }
+        qInstallMessageHandler(previous);
+        qInfo() << "Native combo font warnings:" << warnings;
+        return warnings == 0 && validGeometry ? 0 : 1;
+    }
+
     if (argc == 2 && QString::fromLatin1(argv[1]) == QStringLiteral("--keymap-editor")) {
         QTemporaryDir temp;
         if (!temp.isValid()) return 1;
