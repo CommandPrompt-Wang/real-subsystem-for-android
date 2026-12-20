@@ -387,6 +387,7 @@ MirrorSession::~MirrorSession()
 
 void MirrorSession::bindWindow()
 {
+    m_keymapManualPaused = false;
     if (m_window)
     {
         m_window->setKeymapProfileKey(m_taskbarAppPackage.isEmpty()
@@ -397,6 +398,10 @@ void MirrorSession::bindWindow()
     {
         connect(m_window, &MirrorWindow::keymapProfileChanged, this,
                 &MirrorSession::reloadKeymapProfile, Qt::UniqueConnection);
+        connect(m_window, &MirrorWindow::keymapManualPauseChanged, this, [this](bool paused) {
+            m_keymapManualPaused = paused;
+            updateKeymapPause();
+        });
     }
     reloadKeymapProfile();
     m_inputRouter.setTargets(AppConfig::inputTargets);
@@ -1151,6 +1156,7 @@ void MirrorSession::reloadKeymapProfile()
         profile = KeymapProfile::loadForTarget(key);
     }
     m_keymapMapper->setProfile(profile);
+    updateKeymapPause();
     syncHardwareTouchscreen();
 }
 
@@ -1319,8 +1325,8 @@ void MirrorSession::updateKeymapPause()
     {
         return;
     }
-    const bool paused = AppConfig::keymapPauseOnEditing
-        && (m_imeEditable || m_localImeComposing);
+    const bool paused = m_keymapManualPaused || (AppConfig::keymapPauseOnEditing
+        && (m_imeEditable || m_localImeComposing));
     m_keymapMapper->setPaused(paused);
 }
 

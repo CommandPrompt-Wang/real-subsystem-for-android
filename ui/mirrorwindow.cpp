@@ -698,6 +698,19 @@ MirrorWindow::MirrorWindow(QWidget* parent, bool gpuRendering)
     {
         m_appBar->raise();
     }
+    m_keymapPauseAction = new QAction(QCoreApplication::translate("rs4a", "暂停按键映射"), this);
+    m_keymapPauseAction->setObjectName(QStringLiteral("KeymapManualPause"));
+    m_keymapPauseAction->setCheckable(true);
+    m_keymapPauseAction->setShortcut(QKeySequence(Qt::Key_Pause));
+    m_keymapPauseAction->setShortcutContext(Qt::WindowShortcut);
+    m_keymapPauseAction->setAutoRepeat(false);
+    addAction(m_keymapPauseAction);
+    connect(m_keymapPauseAction, &QAction::toggled, this, [this](bool paused) {
+        emit keymapManualPauseChanged(paused);
+        Toast::show(this, Toast::Info, QCoreApplication::translate("rs4a", "按键映射"),
+            paused ? QCoreApplication::translate("rs4a", "已暂停按键映射")
+                   : QCoreApplication::translate("rs4a", "已恢复按键映射"));
+    });
     reloadKeymapOverlay();
 #ifdef Q_OS_WIN
     registerWindowsKeyHook(reinterpret_cast<HWND>(winId()), this);
@@ -907,6 +920,11 @@ void MirrorWindow::reloadKeymapOverlay()
     KeymapProfile profile = KeymapProfile::loadForTarget(m_keymapProfileKey);
     m_keymapOverlay->setFrameSize(m_frameSize);
     m_keymapOverlay->setProfile(profile);
+    m_keymapShortcutArmedAt = -1;
+    if (m_keymapPauseAction) {
+        m_keymapPauseAction->setChecked(false);
+        m_keymapPauseAction->setEnabled(profile.enabled);
+    }
     emit keymapProfileChanged(m_keymapProfileKey);
 }
 
@@ -1270,6 +1288,8 @@ void MirrorWindow::showWindowMenu()
             editor->activateWindow();
         }
     });
+
+    menu->addAction(m_keymapPauseAction);
 
     QAction* background = menu->addAction(
         icon(0xe972), QCoreApplication::translate("rs4a", "切换到后台"));
@@ -1969,9 +1989,8 @@ void MirrorWindow::keyPressEvent(QKeyEvent* event)
                         : QCoreApplication::translate("rs4a", "再次按下 F11 将进入全屏"));
         return;
     }
-    if (noModifiers)
     {
-        const QString keyName = KeymapKeys::nameForQtKey(event->key());
+        const QString keyName = KeymapKeys::withModifiers(KeymapKeys::nameForQtKey(event->key()), event->modifiers());
         const QString configuredToggle = m_keymapOverlay
             ? m_keymapOverlay->profile().toggle.trimmed()
             : QString();
@@ -1979,6 +1998,7 @@ void MirrorWindow::keyPressEvent(QKeyEvent* event)
             ? QStringLiteral("F12") : KeymapKeys::canonical(configuredToggle);
         if (!keyName.isEmpty() && toggleKey == keyName)
         {
+            m_keymapToggleHeldKey = event->key();
             event->accept();
             if (event->isAutoRepeat())
             {
@@ -2026,19 +2046,10 @@ void MirrorWindow::keyReleaseEvent(QKeyEvent* event)
         event->accept();
         return;
     }
-    if (noModifiers)
-    {
-        const QString keyName = KeymapKeys::nameForQtKey(event->key());
-        const QString configuredToggle = m_keymapOverlay
-            ? m_keymapOverlay->profile().toggle.trimmed()
-            : QString();
-        const QString toggleKey = configuredToggle.isEmpty()
-            ? QStringLiteral("F12") : KeymapKeys::canonical(configuredToggle);
-        if (!keyName.isEmpty() && toggleKey == keyName)
-        {
-            event->accept();
-            return;
-        }
+    if (event->key() == m_keymapToggleHeldKey) {
+        m_keymapToggleHeldKey = -1;
+        event->accept();
+        return;
     }
     Qt::KeyboardModifiers modifiers = event->modifiers();
 #ifdef Q_OS_WIN

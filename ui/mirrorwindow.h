@@ -18,6 +18,7 @@
 #include "scrcpy/videodecoder.h"
 
 class QLineEdit;
+class QAction;
 class QMenu;
 class ElaToolButton;
 
@@ -117,6 +118,7 @@ signals:
     void closed();
     /// 当前按键映射配置被设置或编辑器保存后发出，会话据此重载映射引擎。
     void keymapProfileChanged(const QString& key);
+    void keymapManualPauseChanged(bool paused);
 
 protected:
     bool event(QEvent* event) override;
@@ -190,6 +192,8 @@ private:
     bool m_maximizedBeforeFullScreen{false};
     qint64 m_fullScreenShortcutArmedAt{-1};
     qint64 m_keymapShortcutArmedAt{-1};
+    int m_keymapToggleHeldKey{-1};
+    QAction* m_keymapPauseAction{nullptr};
     QImage m_image;
     QString m_status;     ///< 无画面时的提示文字
     QString m_keymapProfileKey{QStringLiteral("DESKTOP")};

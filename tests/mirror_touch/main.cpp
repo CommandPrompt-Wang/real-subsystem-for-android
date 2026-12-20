@@ -2,6 +2,9 @@
 // Copyright 2026 CommandPrompt-Wang
 
 #include <QToolButton>
+#include <QAction>
+#include <QStandardPaths>
+#include "ui/keymapprofile.h"
 #include "ui/mirrorwindow.h"
 #include "app/appconfig.h"
 #include "scrcpy/scrcpyprotocol.h"
@@ -31,7 +34,47 @@ public:
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+    QStandardPaths::setTestModeEnabled(true);
+    app.setApplicationName(QStringLiteral("rs4a-keymap-window-test"));
     eApp->init();
+    {
+        KeymapProfile profile;
+        profile.package = QStringLiteral("shortcut-regression");
+        profile.toggle = QStringLiteral("Ctrl+F10");
+        CHECK(profile.save(profile.package));
+        CHECK(KeymapProfile::assignProfileToTarget(profile.package, profile.package));
+        CHECK(KeymapProfile::setTargetEnabled(profile.package, true));
+        MirrorWindow shortcuts;
+        shortcuts.setKeymapProfileKey(profile.package);
+        auto* pause = shortcuts.findChild<QAction*>(QStringLiteral("KeymapManualPause"));
+        CHECK(pause && pause->isEnabled());
+        int pauseChanges = 0;
+        QObject::connect(&shortcuts, &MirrorWindow::keymapManualPauseChanged, &shortcuts, [&](bool) { ++pauseChanges; });
+        pause->trigger(); CHECK(pause->isChecked() && pauseChanges == 1);
+        pause->trigger(); CHECK(!pause->isChecked() && pauseChanges == 2);
+        shortcuts.show(); shortcuts.activateWindow(); app.processEvents();
+        QTest::keyClick(&shortcuts, Qt::Key_Pause);
+        CHECK(pause->isChecked());
+        QTest::keyClick(&shortcuts, Qt::Key_Pause);
+        CHECK(!pause->isChecked());
+        int functionReleases = 0;
+        QObject::connect(&shortcuts, &MirrorWindow::keyInput, &shortcuts, [&](bool down, int key, Qt::KeyboardModifiers, const QString&) {
+            if (!down && key == Qt::Key_F10) ++functionReleases;
+        });
+        const auto toggle = [&] {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_F10, Qt::ControlModifier);
+            QApplication::sendEvent(&shortcuts, &press);
+            // The modifier can be released before the shortcut's main key.
+            QKeyEvent release(QEvent::KeyRelease, Qt::Key_F10, Qt::NoModifier);
+            QApplication::sendEvent(&shortcuts, &release);
+        };
+        toggle();
+        CHECK(KeymapProfile::loadForTarget(profile.package).enabled);
+        toggle();
+        CHECK(!KeymapProfile::loadForTarget(profile.package).enabled);
+        CHECK(functionReleases == 0 && !pause->isEnabled());
+        CHECK(KeymapProfile::remove(profile.package));
+    }
     MirrorWindow window;
     auto* rotate = window.findChild<QToolButton*>("RotateScreenButton");
     CHECK(rotate && rotate->accessibleName() == QStringLiteral("旋转屏幕"));

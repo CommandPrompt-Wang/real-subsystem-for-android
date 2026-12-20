@@ -6196,5 +6196,17 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
         <source>勾选后，鼠标视角锁定（捕获）期间关闭本机输入法；解除锁定后恢复</source>
         <translation>When checked, turns off the local input method while mouse-look is locked (captured) and restores it when the lock is released</translation>
     </message>
+    <message>
+        <source>手动暂停按键映射</source>
+        <translation>Manually pause key mapping</translation>
+    </message>
+    <message>
+        <source>已手动暂停按键映射</source>
+        <translation>Key mapping manually paused</translation>
+    </message>
+    <message>
+        <source>已取消手动暂停按键映射</source>
+        <translation>Manual key mapping pause cleared</translation>
+    </message>
 </context>
 </TS>

@@ -179,6 +179,7 @@ private:
     KeymapMapper* m_keymapMapper = nullptr;
 
     /// 借用的常驻连接仍供屏幕控制使用，收尾时只能断开信号。
+    bool m_keymapManualPaused = false;
     bool m_ownsConnection = true;
     bool m_backgroundTransition = false;
     QElapsedTimer m_backgroundMinimizeClock;
