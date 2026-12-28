@@ -146,3 +146,8 @@ add_test(NAME android_payloads
 install(FILES ${disk_payload} ${disk_licenses} ${android_payloads} "${smb_proxy}" "${smb_pc_host}" "${smb_launcher}"
     DESTINATION "${CMAKE_INSTALL_BINDIR}/smb")
 install(FILES "${smb_license}" DESTINATION "${CMAKE_INSTALL_BINDIR}/smb" RENAME go-smb-server.LICENSE)
+
+add_test(NAME stub_volume_api
+    COMMAND "${CMAKE_COMMAND}" "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+            "-DSOURCE=${smb_src}/diskvolume" "-DTEST_OUTPUT=${PROJECT_BINARY_DIR}/volume-api-test"
+            -P "${PROJECT_SOURCE_DIR}/tests/android_payloads/volume-api.cmake")

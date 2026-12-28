@@ -77,6 +77,23 @@ public final class Rs4aVolume {
         }
     }
 
+    // Android 10 exposes five arguments; newer vold versions add disk flags.
+    static Method stubVolumeCreator(Class<?> api) throws NoSuchMethodException {
+        try {
+            return api.getMethod("createStubVolume", String.class, String.class, String.class,
+                    String.class, String.class, int.class);
+        } catch (NoSuchMethodException legacy) {
+            return api.getMethod("createStubVolume", String.class, String.class, String.class,
+                    String.class, String.class);
+        }
+    }
+
+    static String createStubVolume(Method create, Object vold, String path, String uuid) throws Exception {
+        if (create.getParameterTypes().length == 6)
+            return (String) create.invoke(vold, path, path, "fuse", uuid, "Windows", 72);
+        return (String) create.invoke(vold, path, path, "fuse", uuid, "Windows");
+    }
+
     private static void mount(String[] args, String uuid, Rs4aVolumeState state) throws Exception {
         BufferedReader control = reader(System.in);
         String token = control.readLine();
@@ -87,12 +104,12 @@ public final class Rs4aVolume {
                 .invoke(null, "vold");
         Object vold = Class.forName("android.os.IVold$Stub").getMethod("asInterface",
                 Class.forName("android.os.IBinder")).invoke(null, binder);
-        Method create = api.getMethod("createStubVolume", String.class, String.class, String.class,
-                String.class, String.class, int.class);
+        Method create = stubVolumeCreator(api);
         File mount = new File("/storage", uuid);
         ensureGuard(mount, uuid);
         String id = null;
         Process client = null;
+        Exception primaryFailure = null;
         try {
             state.markActive(uuid);
             client = new ProcessBuilder(args[0], mount.getPath(), args[1])
@@ -111,13 +128,16 @@ public final class Rs4aVolume {
             try (BufferedReader status = reader(child.getInputStream())) {
                 if (!"READY".equals(status.readLine())) throw new IOException("FUSE startup failed");
                 // kUsb | kStubVisible, as defined by vold's Disk::Flags.
-                id = (String)create.invoke(vold, mount.getPath(), mount.getPath(), "fuse",
-                        uuid, "Windows", 72);
+                id = createStubVolume(create, vold, mount.getPath(), uuid);
                 state.markVolume(id);
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
                 while (!findVolume(id, uuid, true) || !documentRootReady(uuid)) {
                     if (!child.isAlive()) throw new IOException("Storage connection closed");
-                    if (System.nanoTime() >= deadline) throw new IOException("Windows volume unavailable in DocumentsProvider; check that the device is unlocked");
+                    if (System.nanoTime() >= deadline) {
+                        if (create.getParameterTypes().length == 5)
+                            throw new IOException("Legacy five-argument StubVolume was created but is not mounted or exposed by DocumentsProvider on this device (" + id + ")");
+                        throw new IOException("Windows volume unavailable in DocumentsProvider; check that the device is unlocked");
+                    }
                     Thread.sleep(250);
                 }
                 System.out.println("READY " + id + " " + uuid);
@@ -125,8 +145,16 @@ public final class Rs4aVolume {
                 while (status.readLine() != null) {}
                 if (child.waitFor() != 0) throw new IOException("FUSE service stopped unexpectedly");
             }
+        } catch (Exception failure) {
+            primaryFailure = failure;
+            throw failure;
         } finally {
-            cleanup(state, uuid, id, mount, client);
+            try {
+                cleanup(state, uuid, id, mount, client);
+            } catch (Exception cleanupFailure) {
+                if (primaryFailure == null) throw cleanupFailure;
+                primaryFailure.addSuppressed(cleanupFailure);
+            }
         }
     }
 

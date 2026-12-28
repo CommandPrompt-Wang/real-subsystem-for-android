@@ -36,7 +36,7 @@ QString digest(const QString& path)
 
 QString diagnostic(QProcess& process)
 {
-    const auto error = QString::fromUtf8(process.readAllStandardError()).trimmed().right(1200);
+    const auto error = QString::fromUtf8(process.readAllStandardError()).trimmed().left(12000);
     return error.isEmpty() ? process.errorString() : error;
 }
 
@@ -169,7 +169,7 @@ void PcDiskSession::run()
     }
     const QString bootstrap = QStringLiteral(
         "set -e; umask 077; mkdir %1; cd %1; "
-        "trap 'rm -f %2 %3; cd /; rmdir %1' EXIT; trap '' HUP; "
+        "trap 'rc=$?; set +e; rm -f %2 %3; rm -rf %1/oat; cd /; rmdir %1; exit $rc' EXIT; trap '' HUP; "
         "cp %4/%2 %2; cp %4/%3 %3; "
         "echo '%5  %2' | sha256sum -c - >/dev/null; echo '%6  %3' | sha256sum -c - >/dev/null; "
         "chmod 500 %2; chmod 400 %3; "
@@ -183,6 +183,7 @@ void PcDiskSession::run()
     timer.restart();
     bool ready = false;
     QString lastMessage;
+    QString deviceErrors;
     QString residueMessage;
     while (!isInterruptionRequested()) {
         device.waitForReadyRead(200);
@@ -223,7 +224,10 @@ void PcDiskSession::run()
             for (const QString& line : stderrText.split(QLatin1Char('\n'))) {
                 if (!isBenignDeviceLine(line)) kept << line;
             }
-            if (!kept.isEmpty()) lastMessage = kept.join(QLatin1Char('\n')).right(1200);
+            if (!kept.isEmpty()) {
+                // Retain the first exception even when cleanup writes later stderr chunks.
+                deviceErrors = (deviceErrors + kept.join(QLatin1Char('\n')) + QLatin1Char('\n')).left(12000);
+            }
         }
         if (!maintenance) host.waitForFinished(1);
         if (maintenance && device.state() == QProcess::NotRunning && ready &&
@@ -239,6 +243,7 @@ void PcDiskSession::run()
                                           ended.exitStatus() == QProcess::NormalExit
                                               ? QCoreApplication::translate("rs4a", "退出码 %1").arg(ended.exitCode())
                                               : QCoreApplication::translate("rs4a", "被强制结束"));
+            if (!deviceErrors.isEmpty()) lastMessage = deviceErrors.trimmed();
             m_failure = !residueMessage.isEmpty() ? residueMessage
                         : lastMessage.isEmpty() ? note
                                                 : note + QCoreApplication::translate("rs4a", "最后输出：") + lastMessage;
