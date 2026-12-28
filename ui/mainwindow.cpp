@@ -1,3 +1,4 @@
+#include "app/notificationwatcher.h"
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CommandPrompt-Wang
 
@@ -261,6 +262,10 @@ void MainWindow::initNavigation()
     // 而且投屏可以开多路（每路一个窗口），不该挤在连接页里。
     // 设备上的桌面应用列表（MAIN/LAUNCHER）也在这一页的“应用”区。
     auto* mirrorPage = new MirrorPage(this);
+    m_homePage->notificationWatcher()->setTargetResolver(
+        [mirrorPage](const QString& serial,const QString& package,const QString& title,QObject* owner,NotificationWatcher::TargetReady ready) {
+            mirrorPage->prepareNotificationDisplay(serial,package,title,owner,std::move(ready));
+        });
     addPageNode(QCoreApplication::translate("rs4a", "投屏"), mirrorPage, ElaIconType::MobileScreen);
 
     // 设置页的 key 要留一份：功能完整性抽屉里的“设置”链接靠它跳转。

@@ -104,16 +104,24 @@ foreach(sdk IN ITEMS "$ENV{ANDROID_HOME}" "$ENV{ANDROID_SDK_ROOT}" "${adb_sdk}")
     endif()
 endforeach()
 find_program(RS4A_D8 NAMES d8.bat REQUIRED)
+get_filename_component(rs4a_build_tools_dir "${RS4A_D8}" DIRECTORY)
+get_filename_component(rs4a_android_sdk "${rs4a_build_tools_dir}/../.." ABSOLUTE)
+file(GLOB rs4a_android_platforms "${rs4a_android_sdk}/platforms/*/android.jar")
+list(SORT rs4a_android_platforms COMPARE NATURAL ORDER DESCENDING)
+list(GET rs4a_android_platforms 0 RS4A_NOTIFICATION_ANDROID_JAR)
+
 add_custom_command(
     OUTPUT "${volume_jar}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${smb_output}/classes"
-    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 8 -d "${smb_output}/classes"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 8 -classpath "${RS4A_NOTIFICATION_ANDROID_JAR}" -d "${smb_output}/classes"
             "${smb_src}/diskvolume/Rs4aVolume.java"
             "${smb_src}/diskvolume/Rs4aVolumeState.java"
+            "${PROJECT_SOURCE_DIR}/notifications/Rs4aNotifications.java"
     COMMAND cmd /c call "${RS4A_D8}" --min-api 26 --output "${volume_jar}"
             "${smb_output}/classes/Rs4aVolume.class"
             "${smb_output}/classes/Rs4aVolumeState.class"
-    DEPENDS "${smb_src}/diskvolume/Rs4aVolume.java" "${smb_src}/diskvolume/Rs4aVolumeState.java"
+            "${smb_output}/classes/Rs4aNotifications.class"
+    DEPENDS "${PROJECT_SOURCE_DIR}/notifications/Rs4aNotifications.java" "${smb_src}/diskvolume/Rs4aVolume.java" "${smb_src}/diskvolume/Rs4aVolumeState.java"
     VERBATIM
 )
 file(GLOB_RECURSE disk_host_sources CONFIGURE_DEPENDS

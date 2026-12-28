@@ -6209,4 +6209,99 @@ Dragging on the canvas automatically snaps to edges and center lines.</translati
         <translation>Manual key mapping pause cleared</translation>
     </message>
 </context>
+<context>
+    <name>rs4a</name>
+    <message>
+        <source>手机通知同步</source>
+        <translation>Phone notification sync</translation>
+    </message>
+    <message>
+        <source>将所选设备的通知同步到电脑；首次载入静默显示，过滤常驻服务通知。</source>
+        <translation>Sync notifications from the selected device to this PC. Initial notifications are silent; ongoing service notifications are filtered.</translation>
+    </message>
+    <message>
+        <source>通知同步使用 Root</source>
+        <translation>Use Root for notifications</translation>
+    </message>
+    <message>
+        <source>读取完整通知对象，并以原始通知动作打开对应页面。需要设备授予 Root。</source>
+        <translation>Read complete notification objects and open their original actions. Requires Root authorization on the device.</translation>
+    </message>
+    <message>
+        <source>通知排除应用</source>
+        <translation>Excluded notification apps</translation>
+    </message>
+    <message>
+        <source>不接收通知的包名，以逗号分隔</source>
+        <translation>Package names to exclude, separated by commas</translation>
+    </message>
+</context>
+<context>
+    <name>NotificationWatcher</name>
+    <message>
+        <source>通知查询超时</source>
+        <translation>Notification query timed out</translation>
+    </message>
+    <message>
+        <source>通知同步：</source>
+        <translation>Notification sync: </translation>
+    </message>
+    <message>
+        <source>缺少通知组件</source>
+        <translation>Notification component is missing</translation>
+    </message>
+    <message>
+        <source>Windows 通知展示失败</source>
+        <translation>Windows notification display failed</translation>
+    </message>
+    <message>
+        <source>Windows 通知组件已退出</source>
+        <translation>Windows notification component exited</translation>
+    </message>
+    <message>
+        <source>通知事件流不可用，改用定时快照</source>
+        <translation>Notification event stream is unavailable; using periodic snapshots</translation>
+    </message>
+    <message>
+        <source>通知对象响应无效</source>
+        <translation>Invalid notification object response</translation>
+    </message>
+    <message>
+        <source>通知快照过大</source>
+        <translation>Notification snapshot is too large</translation>
+    </message>
+    <message>
+        <source>无法读取通知快照（请检查设备连接及 shell 权限）</source>
+        <translation>Cannot read notifications; check device connection and shell permissions</translation>
+    </message>
+    <message>
+        <source>无法启动 ADB 通知查询</source>
+        <translation>Cannot start the ADB notification query</translation>
+    </message>
+    <message>
+        <source>通知已失效</source>
+        <translation>Notification is no longer active</translation>
+    </message>
+    <message>
+        <source>已执行手机通知点击</source>
+        <translation>Phone notification action executed</translation>
+    </message>
+    <message>
+        <source>通知点击需要 Root 或辅助 APK</source>
+        <translation>Notification actions require Root or the helper APK</translation>
+    </message>
+    <message>
+        <source>通知点击未完成：</source>
+        <translation>Notification action did not complete: </translation>
+    </message>
+</context>
+<context><name>NotificationWatcher</name>
+    <message><source>通知投屏接口不可用</source><translation>Notification mirroring is unavailable</translation></message>
+    <message><source>通知目标应用不可用</source><translation>The notification target app is unavailable</translation></message>
+    <message><source>通知投屏未完成：</source><translation>Notification mirroring did not complete: </translation></message>
+    <message><source>已在投屏中执行手机通知点击</source><translation>Phone notification action executed in the mirror</translation></message>
+</context>
+<context><name>rs4a</name>
+    <message><source>等待通知投屏超时</source><translation>Timed out waiting for the notification mirror</translation></message>
+</context>
 </TS>

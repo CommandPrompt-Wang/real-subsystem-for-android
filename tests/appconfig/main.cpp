@@ -72,6 +72,9 @@ void resetGlobals()
     AppConfig::windowsKeyPassthrough = AppConfig::WindowsKeyPassthrough::FullscreenOnly;
     AppConfig::syncWindowCreation = true;
     AppConfig::clipboardSync = false;
+    AppConfig::notificationSync = true;
+    AppConfig::notificationRoot = true;
+    AppConfig::notificationExcludedPackages = QStringLiteral("example.one,example.two");
     AppConfig::appearanceTheme = AppConfig::AppearanceTheme::Light;
     AppConfig::appearanceAccent = AppConfig::AppearanceAccent::Custom;
     AppConfig::appearanceAccentCustom = QStringLiteral("#123456");
@@ -208,6 +211,9 @@ void testRoundTrip()
 
     CHECK(QFile::exists(AppConfig::settingsFilePath()));
 
+    AppConfig::notificationSync = false;
+    AppConfig::notificationRoot = false;
+    AppConfig::notificationExcludedPackages.clear();
     // 把内存改回默认再读，能读回写进去的值才算真往返。
     resetGlobals();
     AppConfig::audioRoutes = {1, 2, 1};
@@ -225,6 +231,9 @@ void testRoundTrip()
     AppConfig::filesystemReadOnly = false;
     AppConfig::load();
 
+    CHECK(AppConfig::notificationSync);
+    CHECK(AppConfig::notificationRoot);
+    CHECK(AppConfig::notificationExcludedPackages == QStringLiteral("example.one,example.two"));
     CHECK(AppConfig::gpuRendering == false);
     CHECK(AppConfig::preserveDisplayOnEncoderLimit == false);
     CHECK(qFuzzyCompare(AppConfig::videoBitRateMbps, 6.5));

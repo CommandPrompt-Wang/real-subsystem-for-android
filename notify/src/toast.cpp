@@ -7,6 +7,28 @@
 
 namespace {
 
+// Windows SDK TypedEventHandler<ToastNotification*, IInspectable*> delegate ABI:
+// IUnknown followed by Invoke (not IInspectable).
+class ActivationHandler final : public IUnknown {
+public:
+    explicit ActivationHandler(std::function<void()> callback):m_callback(std::move(callback)){}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        static const IID handler={0xab54de2d,0x97d9,0x5528,{0xb6,0xad,0x10,0x5a,0xfe,0x15,0x65,0x30}};
+        static const IID agile={0x94ea2b94,0xe9cc,0x49e0,{0xc0,0xff,0xee,0x64,0xca,0x8f,0x5b,0x90}};
+        if(IsEqualIID(iid,IID_IUnknown)||IsEqualIID(iid,handler)||IsEqualIID(iid,agile)){*out=static_cast<IUnknown*>(this);AddRef();return S_OK;}
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override{return InterlockedIncrement(&m_refs);}
+    ULONG STDMETHODCALLTYPE Release() override{ULONG refs=InterlockedDecrement(&m_refs);if(!refs)delete this;return refs;}
+    virtual HRESULT STDMETHODCALLTYPE Invoke(winrt::IToastNotification*,winrt::IInspectableLike*) {
+        try{m_callback();return S_OK;}catch(...){return E_FAIL;}
+    }
+private:
+    LONG m_refs=1;std::function<void()> m_callback;
+};
+
+
 constexpr wchar_t kBaseDisplayName[] = L"Real Subsystem for Android";
 // AUMID 上限 128 字符（实测/文档），超了 Windows 直接不认。
 constexpr size_t kMaxAppUserModelIdLength = 128;
@@ -347,6 +369,16 @@ HRESULT ToastNotifier::createToast(const ToastRequest& request,
     hr = m_toastFactory->CreateToastNotification(document.Get(), toast->GetAddressOf());
     if (FAILED(hr)) {
         return hr;
+    }
+
+    if (activated) {
+        const auto callback=activated;
+        const auto group=request.group, tag=request.tag;
+        auto* handler=new ActivationHandler([callback,group,tag]{callback(group,tag);});
+        EventRegistrationToken registration{};
+        hr=(*toast)->add_Activated(reinterpret_cast<winrt::IInspectableLike*>(handler),&registration);
+        handler->Release();
+        if(FAILED(hr))return hr;
     }
 
     // Tag/Group 在 IToastNotification2 上（IToastNotification 本身没有）。

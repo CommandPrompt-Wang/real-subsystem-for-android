@@ -4,6 +4,7 @@
 #include "adb/androidabi.h"
 #include <QCoreApplication>
 #include "homepage.h"
+#include "app/notificationwatcher.h"
 #include "app/storageforwardcleanup.h"
 #include "uistyle.h"
 
@@ -543,6 +544,7 @@ void HomePage::initStatus()
     m_test = new AdbCommand(this);
     connect(m_test, &AdbCommand::finished, this, &HomePage::onTestFinished);
 
+    m_notifications = new NotificationWatcher([this] { const auto serial=selectedSerial(); return m_deviceStates.value(serial)==QStringLiteral("device")?serial:QString(); }, this);
     m_openShell = new OpenShellLauncher(this);
     connect(m_openShell, &OpenShellLauncher::busyChanged, this, [this](bool) {
         updateActionState();

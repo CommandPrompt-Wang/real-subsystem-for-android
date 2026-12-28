@@ -685,6 +685,11 @@ QString serializeSettings()
     out << QStringLiteral("  # 日志里显示设备树变化与 get-state 结果");
     out << QStringLiteral("  deviceLog: ") + boolText(persistentDebugValue(AppConfig::deviceDebugLog));
     out << QString();
+    out << QStringLiteral("notifications:");
+    out << QStringLiteral("  root: ") + boolText(AppConfig::notificationRoot);
+    out << QStringLiteral("  excludedPackages: ") + quoteIfNeeded(AppConfig::notificationExcludedPackages);
+    out << QStringLiteral("  enabled: ") + boolText(AppConfig::notificationSync);
+    out << QString();
     out << QStringLiteral("clipboard:");
     out << QStringLiteral("  # PC 与设备剪贴板双向共享");
     out << QStringLiteral("  sync: ") + boolText(AppConfig::clipboardSync);
@@ -752,6 +757,9 @@ void applyDefaults()
     AppConfig::audioDebugLog = false;
     AppConfig::deviceDebugLog = false;
     AppConfig::clipboardSync = true;
+    AppConfig::notificationSync = false;
+    AppConfig::notificationRoot = false;
+    AppConfig::notificationExcludedPackages.clear();
     AppConfig::mountFilesystem = true;
     AppConfig::filesystemAutoMount = true;
     AppConfig::pcStorageDefaultDiskMode = false;
@@ -837,6 +845,9 @@ void applyValues(const QHash<QString, QString>& values)
         boolValue(values, QStringLiteral("debug/audioLog"), false);
     AppConfig::deviceDebugLog =
         boolValue(values, QStringLiteral("debug/deviceLog"), false);
+    AppConfig::notificationExcludedPackages = values.value(QStringLiteral("notifications/excludedPackages"));
+    AppConfig::notificationRoot = boolValue(values, QStringLiteral("notifications/root"), false);
+    AppConfig::notificationSync = boolValue(values, QStringLiteral("notifications/enabled"), false);
     AppConfig::clipboardSync =
         boolValue(values, QStringLiteral("clipboard/sync"), true);
     AppConfig::mountFilesystem =

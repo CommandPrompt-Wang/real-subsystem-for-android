@@ -40,6 +40,7 @@ class PcDiskSession;
 class OpenShellLauncher;
 class QShowEvent;
 class QHideEvent;
+class NotificationWatcher;
 
 namespace Ui {
 class HomePageContent;
@@ -78,6 +79,7 @@ public:
     /// 启动顺序是 应用列表&图标 → 手机磁盘 → 电脑磁盘：这两步都由主窗口串联，
     /// 轮到电脑磁盘时才把闸门打开，避免三件重活同时抢 adb。
     void allowAutoStorage();
+    NotificationWatcher* notificationWatcher() const { return m_notifications; }
 
 signals:
     /// “功能完整性”里点了“设置”链接：请求主窗口跳到设置页。
@@ -89,6 +91,9 @@ protected:
     /// 页面显示/隐藏：mDNS 浏览只在“抽屉展开 + 页面可见”时运行。
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
+
+private:
+    NotificationWatcher* m_notifications=nullptr;
 
 private slots:
     /// “添加设备”卡片里的“添加”按钮 —— 走 adb connect 建无线调试连接。

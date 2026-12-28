@@ -61,6 +61,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <memory>
 
 namespace {
 
@@ -2583,6 +2584,77 @@ void MirrorPage::launchAppOnMainDisplay(const DeviceApp& app)
     updateLaunchEnabled();
 }
 
+void MirrorPage::prepareNotificationDisplay(const QString& serial, const QString& package,
+                                            const QString& title, QObject* owner, NotificationTargetReady ready)
+{
+    auto* request = new QObject(owner);
+    auto* poll = new QTimer(request);
+    auto* timeout = new QTimer(request);
+    timeout->setSingleShot(true);
+    struct State { bool done=false, connecting=false, querying=false, created=false; QPointer<MirrorSession> session; };
+    auto state = std::make_shared<State>();
+    auto finish = [request, state, ready](int id, const QString& error) {
+        if (state->done) return;
+        state->done=true;
+        if (id < 0 && state->created && state->session) state->session->stop();
+        ready(id,error);
+        request->deleteLater();
+    };
+    connect(request,&QObject::destroyed,this,[state] {
+        if (!state->done && state->created && state->session) state->session->stop();
+    });
+    connect(timeout,&QTimer::timeout,request,[finish] { finish(-1,QCoreApplication::translate("rs4a","等待通知投屏超时")); });
+    connect(this,&QObject::destroyed,request,[finish] { finish(-1,QStringLiteral("Mirroring closed")); });
+    connect(poll,&QTimer::timeout,request,[this,serial,package,title,request,state,finish] {
+        if (state->done) return;
+        if (SessionBus::instance()->selectedSerial()!=serial) { finish(-1,QStringLiteral("Device selection changed")); return; }
+        auto* conn=SessionBus::instance()->connection();
+        if (!SessionBus::instance()->deviceConnected()) {
+            if (!state->connecting) { state->connecting=true; SessionBus::instance()->requestConnect(); }
+            return;
+        }
+        if (!conn || conn->serial()!=serial) { finish(-1,QStringLiteral("Device connection changed")); return; }
+        if (!Scrcpy::hasVideoDecoder()) { finish(-1,QStringLiteral("Video decoder unavailable")); return; }
+        if (m_deviceSize.isEmpty() || m_deviceSizeSerial!=serial) {
+            if (!state->querying) {
+                state->querying=true;
+                auto* query=new AdbCommand(request);
+                connect(query,&AdbCommand::finished,request,[this,serial,state,finish,query](bool ok,const QString& output,const QString& error) {
+                    query->deleteLater();
+                    if (state->done) return;
+                    const QSize size=Utils::parseWmSize(output);
+                    if (!ok || size.isEmpty()) { finish(-1,error.isEmpty()?QStringLiteral("Cannot read display size"):error); return; }
+                    if (SessionBus::instance()->selectedSerial()!=serial) { finish(-1,QStringLiteral("Device selection changed")); return; }
+                    m_deviceSize=size; m_deviceSizeSerial=serial;
+                });
+                query->start({QStringLiteral("-s"),serial,QStringLiteral("shell"),QStringLiteral("wm"),QStringLiteral("size")});
+            }
+            return;
+        }
+        ensureSmallWindowIdentity(serial);
+        if (!m_smallWindowIdentityLoaded) return;
+        const QString key=displayKey(package,{});
+        if (!state->session) {
+            state->session=appDisplayFor(key);
+            if (!state->session) {
+                if (state->created) { finish(-1,QStringLiteral("Notification mirror ended")); return; }
+                if (!startAppDisplaySession(package,{},title,title,0,false,0,{},true)) { finish(-1,QStringLiteral("Cannot create notification mirror")); return; }
+                state->created=true; state->session=appDisplayFor(key);
+            }
+        }
+        for (const auto& display:std::as_const(m_appDisplays)) {
+            if (display.session!=state->session || display.displayId<0 || !display.videoReady) continue;
+            if (auto* window=state->session->mirrorWindow()) {
+                if (window->isMinimized()) window->showNormal();
+                else window->show();
+                window->raise();window->activateWindow();
+            }
+            finish(display.displayId,{}); return;
+        }
+    });
+    timeout->start(30000); poll->start(50);
+}
+
 void MirrorPage::launchAppInVirtualDisplay(const DeviceApp& app)
 {
     if (!Scrcpy::hasVideoDecoder())
@@ -2746,7 +2818,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                                         const QString& title,
                                         int moveRootTaskId,
                                         bool forked,
-                                        int sourceDisplayId, const QString& shortcutId)
+                                        int sourceDisplayId, const QString& shortcutId, bool externalAction)
 {
     ScrcpyConnection* conn = SessionBus::instance()->connection();
     if (!conn || package.isEmpty())
@@ -2801,7 +2873,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
                           ? QGuiApplication::primaryScreen()->devicePixelRatio()
                           : 1.0;
     const int virtualDpi = qBound(120, qRound(160.0 * dpr), 640);
-    const QJsonArray restoreCandidates = forked ? QJsonArray() : m_backgroundTasks.value(key);
+    const QJsonArray restoreCandidates = (forked || externalAction) ? QJsonArray() : m_backgroundTasks.value(key);
     const QSize displaySize = m_deviceSize;
     params.newDisplay = QStringLiteral("%1x%2/%3")
                             .arg(displaySize.width())
@@ -2856,7 +2928,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
         session->setVirtualBackTarget(backTargetPackage(package, intentArgs));
         log(QCoreApplication::translate("rs4a", "正在恢复 %1 的后台任务…").arg(windowTitle));
     }
-    else if (intentArgs.isEmpty())
+    else if (intentArgs.isEmpty() && !externalAction)
     {
         // 常规启动：由 scrcpy 协议启动应用
         session->setStartApp(package);
@@ -2880,6 +2952,7 @@ bool MirrorPage::startAppDisplaySession(const QString& package,
             [this, session] { backgroundAppSession(session); });
     // 音频定向：应用窗口只抓这个应用的音频，主屏其他应用的声音不会被带过来。
     session->setAudioTargetPackage(package);
+    if (externalAction) session->setVirtualBackTarget(package);
     session->start(conn->serial(), params);
 
     if (moveRootTaskId > 0)

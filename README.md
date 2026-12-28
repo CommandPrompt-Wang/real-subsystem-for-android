@@ -143,7 +143,7 @@ Click or scroll down for more languages:
 | 声音转发 | Android 10 及以上 |
 | 模拟磁盘 | 需要 Root 权限（KernelSU / Magisk / APatch 等） |
 
-除模拟磁盘外，其余功能均不需要 Root。
+模拟磁盘需要 Root；通知原始动作跳转和受限快捷方式提供可选 Root 路径，其余常用功能不需要 Root。
 
 Android 原生存储组件随包构建 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 四种变体，部署时按设备主 ABI 选择。SMB 服务、SMB 转发器和模拟磁盘客户端分别提供对应二进制；scrcpy 服务端与卷管理 JAR 使用通用 DEX，不按 ABI 重复打包。新增架构的构建检查与真机运行验收分别记录，交叉编译通过不代表已完成相应设备验证。
 
@@ -263,7 +263,7 @@ Root 分支已在 TB710FU 的隔离虚拟屏验证；该设备降权对照受到
 
 | 工作 | 目标与范围 |
 | --- | --- |
-| 手机通知同步 | 将手机通知增量接入 Windows 通知，处理同一通知的更新与去重。首阶段仅做手机 → 电脑，不包含回复、已读回传或通知历史归档 |
+| 手机通知同步 | 已接入 Windows 通知展示、应用名、更新去重及撤销；Root 支持复杂正文和原始通知动作；从 Windows 点击时先创建或复用应用投屏窗口，再在对应虚拟屏执行动作。后续补充 APK 通知访问路径，不包含回复、已读回传或历史归档 |
 | 投屏窗口拖放 | 将拖入窗口的文本及已共享文件转换为设备端可用内容，区分模拟磁盘中的本地路径与 SMB 访问入口，并明确显示处理结果 |
 | 应用快捷方式启动 | 验证可用的启动接口与执行身份，改善未导出组件启动失败时的说明，并区分普通权限与 Root 条件下的能力 |
 | 可选的统一 Android 辅助应用 | 评估将确实需要应用身份的能力集中到一个按需启用的辅助 APK，统一部署与授权；现有 ADB shell 服务继续承担镜像、输入等已支持的能力 |
@@ -530,7 +530,7 @@ App virtual-display title bars provide "Move to background": move the existing t
 | Audio forwarding | Android 10 or above |
 | Emulated disk | Root permission required (KernelSU / Magisk / APatch, etc.) |
 
-Except for emulated disk, no feature requires Root.
+Emulated disk requires Root. Original notification actions and restricted shortcuts offer optional Root execution; other common features work without Root.
 
 Native Android storage components are built in four variants: `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`; the primary ABI of the device is selected at deployment time. The SMB service, SMB relay, and emulated-disk client each provide corresponding binaries; the scrcpy server and volume-management JAR use common DEX and are not duplicated per ABI. Build checks for newly added architectures and real-device acceptance are tracked separately; passing cross-compilation does not mean the corresponding device has been validated.
 
@@ -645,7 +645,7 @@ Next, mirroring stability and performance come first, then device interconnectio
 
 | Work | Goal and scope |
 | --- | --- |
-| Phone notification sync | Incrementally forward phone notifications to Windows notifications, handling updates and deduplication. First stage is phone → PC only; no replies, read-state sync, or notification history archiving |
+| Phone notification sync | Windows presentation, app names, updates, deduplication and removal are integrated. Root supports rich bodies and original notification actions. Clicking a Windows notification creates or reuses an app mirror window and sends the original action to that virtual display. A helper APK notification-access path remains planned; replies, read-state sync and history archiving are not included |
 | Mirror-window drag and drop | Convert text dropped into a window and shared files into content usable on the device, distinguish local paths in emulated disks from SMB access entry points, and clearly show results |
 | App shortcut launch | Validate available launch APIs and execution identities, improve messages for non-exported component launch failures, and distinguish normal-permission vs Root-enabled capabilities |
 | Optional unified Android helper app | Evaluate centralizing capabilities that genuinely need app identity into one on-demand helper APK with unified deployment and authorization; the existing ADB shell service continues to handle mirroring, input, and other already-supported capabilities |

@@ -21,6 +21,7 @@
 #include <wrl/client.h>
 
 #include <map>
+#include <functional>
 #include <string>
 
 #include "winrt.h"
@@ -47,6 +48,7 @@ public:
     // RoInitialize + 备好通知器/工厂，并清掉上次进程留下的残留通知。
     HRESULT initialize(const std::wstring& appUserModelIdPrefix);
     HRESULT show(const ToastRequest& request);
+    std::function<void(const std::string&,const std::string&)> activated;
     HRESULT hide(const std::string& group, const std::string& tag);
     void clearGroup(const std::string& group);
     void clearAll();

@@ -58,6 +58,7 @@ qt_add_executable(rs4a
     scrcpy/videodecodeworker.h scrcpy/videodecodeworker.cpp
     scrcpy/yuvconvert.h scrcpy/yuvconvert.cpp
     ui/logpage.h ui/logpage.cpp ui/logpage.ui
+    app/notificationwatcher.h app/notificationwatcher.cpp app/notificationsnapshot.cpp
     app/logbus.h app/logbus.cpp
     app/taskbus.h app/taskbus.cpp
     app/bandwidth.h app/bandwidth.cpp
@@ -570,3 +571,5 @@ if(SCRCPY_BUILD_DECODER_TEST)
         message(STATUS "Skipping scrcpy decoder test: FFmpeg not found")
     endif()
 endif()
+
+add_subdirectory(tests/notification_snapshot)

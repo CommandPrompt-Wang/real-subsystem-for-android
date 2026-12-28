@@ -82,6 +82,11 @@ void saveDebugSetting(bool& setting, bool enabled);
 /// PC 与 Android 设备剪贴板双向共享。
 inline bool clipboardSync = true;
 
+/// 手机通知单向同步到 Windows。
+inline bool notificationSync = false;
+inline bool notificationRoot = false;
+inline QString notificationExcludedPackages;
+
 /// 启用手机文件系统挂载。
 inline bool mountFilesystem = true;
 inline bool filesystemAutoMount = true;

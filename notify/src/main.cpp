@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <string>
 
 #include "json.h"
@@ -44,6 +45,7 @@
 #include "winrt.h"
 
 namespace {
+std::mutex outputMutex;
 
 constexpr wchar_t kAppUserModelId[] = L"RealSubsystem4Android";
 
@@ -90,6 +92,7 @@ std::string escapeJson(const std::string& text)
 
 void respond(bool ok, const std::string& error = std::string())
 {
+    std::lock_guard<std::mutex> lock(outputMutex);
     if (ok) {
         std::cout << "{\"ok\":true}\n";
     } else {
@@ -119,6 +122,7 @@ const char* settingName(INT32 setting)
 
 void respondStatus(const char* setting, size_t live)
 {
+    std::lock_guard<std::mutex> lock(outputMutex);
     std::cout << "{\"ok\":true,\"setting\":\"" << setting << "\",\"live\":" << live << "}\n";
     std::cout.flush();
 }
@@ -138,6 +142,12 @@ int main()
         return 1;
     }
 
+    notifier.activated=[](const std::string& group,const std::string& tag){
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout<<"{\"event\":\"activated\",\"group\":\""<<escapeJson(group)
+                 <<"\",\"tag\":\""<<escapeJson(tag)<<"\"}\n";
+        std::cout.flush();
+    };
     std::string line;
     while (std::getline(std::cin, line)) {
         if (!line.empty() && line.back() == '\r') {

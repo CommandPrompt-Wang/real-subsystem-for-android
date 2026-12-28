@@ -1,9 +1,9 @@
 diff --git a/server/src/main/java/com/genymobile/scrcpy/AppIcons.java b/server/src/main/java/com/genymobile/scrcpy/AppIcons.java
 new file mode 100644
-index 0000000..fea70b6
+index 0000000..0c1168e
 --- /dev/null
 +++ b/server/src/main/java/com/genymobile/scrcpy/AppIcons.java
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,151 @@
 +package com.genymobile.scrcpy;
 +
 +import com.genymobile.scrcpy.device.Device;
@@ -11,12 +11,16 @@ index 0000000..fea70b6
 +
 +import android.content.pm.ApplicationInfo;
 +import android.content.pm.PackageManager;
++import android.content.res.Resources;
++import android.content.res.XmlResourceParser;
 +import android.graphics.Bitmap;
++import android.graphics.BitmapFactory;
 +import android.graphics.Canvas;
 +import android.graphics.drawable.Drawable;
 +import android.util.Base64;
 +
 +import java.io.ByteArrayOutputStream;
++import java.io.InputStream;
 +import java.io.FileDescriptor;
 +import java.io.FileOutputStream;
 +import java.io.PrintStream;
@@ -106,6 +110,31 @@ index 0000000..fea70b6
 +            Canvas canvas = new Canvas(bitmap);
 +            drawable.setBounds(0, 0, ICON_SIZE, ICON_SIZE);
 +            drawable.draw(canvas);
++            // Some OEM theme loaders return a flat placeholder even though the APK
++            // icon resource contains the complete image. Only retry flat results;
++            // keep themed/adaptive rendering when it contains actual artwork.
++            if (isSolid(bitmap) && appInfo.icon != 0) {
++                try (InputStream raw = pm.getResourcesForApplication(appInfo).openRawResource(appInfo.icon)) {
++                    Bitmap original = BitmapFactory.decodeStream(raw);
++                    if (original == null) {
++                        Resources resources = pm.getResourcesForApplication(appInfo);
++                        try (XmlResourceParser xml = resources.getXml(appInfo.icon)) {
++                            Drawable resource = Drawable.createFromXml(resources, xml);
++                            original = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888);
++                            resource.setBounds(0, 0, ICON_SIZE, ICON_SIZE);
++                            resource.draw(new Canvas(original));
++                        }
++                    }
++                    if (original != null) {
++                        try {
++                            if (!isSolid(original)) {
++                                bitmap.eraseColor(0);
++                                canvas.drawBitmap(original, null, drawable.getBounds(), null);
++                            }
++                        } finally { original.recycle(); }
++                    }
++                } catch (Exception e) { Ln.w("Cannot load original icon for " + appInfo.packageName, e); }
++            }
 +
 +            ByteArrayOutputStream bos = new ByteArrayOutputStream();
 +            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, bos)) {
@@ -116,7 +145,17 @@ index 0000000..fea70b6
 +            bitmap.recycle();
 +        }
 +    }
++    private static boolean isSolid(Bitmap bitmap) {
++        int color = bitmap.getPixel(0, 0);
++        for (int y = 0; y < bitmap.getHeight(); ++y) {
++            for (int x = 0; x < bitmap.getWidth(); ++x) {
++                if (bitmap.getPixel(x, y) != color) return false;
++            }
++        }
++        return true;
++    }
 +}
+
 diff --git a/server/src/main/java/com/genymobile/scrcpy/Options.java b/server/src/main/java/com/genymobile/scrcpy/Options.java
 index edf1fa6..86f8926 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/Options.java
@@ -126,22 +165,22 @@ index edf1fa6..86f8926 100644
      private boolean listCameraSizes;
      private boolean listApps;
 +    private boolean appIcons;
- 
+
      // Options not used by the scrcpy client, but useful to use scrcpy-server directly
      private boolean sendDeviceMeta = true; // send device name and size
 @@ -280,7 +281,7 @@ public class Options {
      }
- 
+
      public boolean getList() {
 -        return listEncoders || listDisplays || listCameras || listCameraSizes || listApps;
 +        return listEncoders || listDisplays || listCameras || listCameraSizes || listApps || appIcons;
      }
- 
+
      public boolean getListEncoders() {
 @@ -303,6 +304,10 @@ public class Options {
          return listApps;
      }
- 
+
 +    public boolean getAppIcons() {
 +        return appIcons;
 +    }
@@ -181,7 +220,7 @@ index 1db1641..5818b1e 100644
 +++ b/server/src/main/java/com/genymobile/scrcpy/device/Device.java
 @@ -240,7 +240,7 @@ public final class Device {
      }
- 
+
      @SuppressLint("QueryPermissionsNeeded")
 -    private static List<ApplicationInfo> getLaunchableApps(PackageManager pm) {
 +    public static List<ApplicationInfo> getLaunchableApps(PackageManager pm) {

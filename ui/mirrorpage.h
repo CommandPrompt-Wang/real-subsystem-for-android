@@ -4,6 +4,7 @@
 #ifndef MIRRORPAGE_H
 #define MIRRORPAGE_H
 
+#include <functional>
 #include <QHash>
 #include <QJsonArray>
 #include <QIcon>
@@ -71,6 +72,9 @@ class MirrorPage : public ElaScrollPage
 public:
     explicit MirrorPage(QWidget* parent = nullptr);
     ~MirrorPage() override;
+    using NotificationTargetReady = std::function<void(int, const QString&)>;
+    void prepareNotificationDisplay(const QString& serial, const QString& package,
+                                    const QString& title, QObject* owner, NotificationTargetReady ready);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -329,7 +333,7 @@ private:
                                int moveRootTaskId = 0,
                                bool forked = false,
                                int sourceDisplayId = 0,
-                               const QString& shortcutId = {});
+                               const QString& shortcutId = {}, bool externalAction = false);
 
     /// 某一路虚拟屏报出了 display id：记下来，并把它欠着的 intent 发出去。
     void onAppDisplayIdReady(MirrorSession* session, int displayId);

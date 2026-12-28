@@ -1080,6 +1080,26 @@ SettingsPage::SettingsPage(QWidget* parent)
         root->addWidget(card);
         return toggle;
     };
+    addFilesystemToggle(QCoreApplication::translate("rs4a", "手机通知同步"),
+        QCoreApplication::translate("rs4a", "将所选设备的通知同步到电脑；首次载入静默显示，过滤常驻服务通知。"),
+        AppConfig::notificationSync);
+    addFilesystemToggle(QCoreApplication::translate("rs4a", "通知同步使用 Root"),
+        QCoreApplication::translate("rs4a", "读取完整通知对象，并以原始通知动作打开对应页面。需要设备授予 Root。"),
+        AppConfig::notificationRoot);
+    auto* notificationFilterCard = new ElaScrollPageArea(m_content);
+    auto* notificationFilterLayout = new QHBoxLayout(notificationFilterCard);
+    notificationFilterLayout->setContentsMargins(UiStyle::CardMargin,UiStyle::CardMargin,UiStyle::CardMargin,UiStyle::CardMargin);
+    notificationFilterLayout->addWidget(new ElaText(QCoreApplication::translate("rs4a", "通知排除应用"),UiStyle::FontItemTitle,notificationFilterCard));
+    auto* notificationFilter = new ElaLineEdit(notificationFilterCard);
+    notificationFilterLayout->addWidget(notificationFilter,1);
+    notificationFilter->setPlaceholderText(QCoreApplication::translate("rs4a", "不接收通知的包名，以逗号分隔"));
+    notificationFilter->setText(AppConfig::notificationExcludedPackages);
+    connect(notificationFilter, &QLineEdit::editingFinished, this, [notificationFilter] {
+        QStringList packages;
+        for(const auto& p:notificationFilter->text().split(',',Qt::SkipEmptyParts))packages<<p.trimmed();
+        AppConfig::notificationExcludedPackages=packages.join(',');AppConfig::save();
+    });
+    root->addWidget(notificationFilterCard);
     m_swFilesystemAutoMount = addFilesystemToggle(QCoreApplication::translate("rs4a", "自动挂载手机文件系统"),
                                                   QCoreApplication::translate("rs4a", "所选设备在线后自动挂载"),
                                                   AppConfig::filesystemAutoMount);
